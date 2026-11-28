@@ -34,7 +34,7 @@ export function watchPartyScreen(hub: WatchPartyHub): WatchPartyScreen {
     input.type = "text";
     input.setAttribute("data-focus", "code");
     input.setAttribute("autocomplete", "off");
-    input.setAttribute("autocapitalize", "characters");
+    input.setAttribute("autocapitalize", "off");
     input.spellcheck = false;
     const searchTitle = el("h1", "watch-party-search-title");
     const searchInput = el("input", "browse-input watch-party-search-input");

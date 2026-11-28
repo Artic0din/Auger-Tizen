@@ -597,6 +597,12 @@ test("the socket loop calls tick every 500ms while open and drops to reconnect w
     second.open();
     assert.equal(ticks, 4);
 
+    // Invalid outgoing frame returns false without dropping the healthy open socket.
+    second.send = () => { throw new Error("unexpected send on invalid frame"); };
+    assert.equal(connection.send({ type: "state_report", sessionId: "sess-1", positionSeconds: Number.NaN, isPaused: false }), false, "invalid frame returns false without calling send");
+    assert.equal(second.closedWith, undefined, "healthy socket stays open after encoding failure");
+    assert.equal(statuses.at(-1), "connected");
+
     // Ping send error inside tick also drops and enters reconnect.
     second.send = () => { throw new Error("ping failed"); };
     await clock.advance(2000);

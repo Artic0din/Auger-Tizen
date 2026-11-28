@@ -70,8 +70,7 @@ export function samePlaybackContext(
         && left.selectionRevision === right.selectionRevision
         && left.contentId === right.contentId
         && left.fileId === right.fileId
-        && left.libraryId === right.libraryId
-        && left.startPosition === right.startPosition;
+        && left.libraryId === right.libraryId;
 }
 
 /** Derives the active playback context when the room is playing a known content & positive integer file selection. */

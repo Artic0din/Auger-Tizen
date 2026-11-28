@@ -150,6 +150,7 @@ test("playbackContextFor and samePlaybackContext derive playing title context wi
         startPosition: 123.5,
     });
     assert.equal(samePlaybackContext(playing, { ...playing! }), true);
+    assert.equal(samePlaybackContext(playing, { ...playing!, startPosition: 200 }), true);
     assert.equal(samePlaybackContext(playing, { ...playing!, selectionRevision: 4 }), false);
 
     const paused = playbackContextFor(makeRoom({ is_paused: true, playback_state: "paused", anchor_position_seconds: 120 }), 5000);
@@ -335,7 +336,7 @@ test("WatchPartyPlaybackAdapter delegates to host, gates solo/sent/dropped, and 
         prepareWatchParty: (ctx) => { events.push(`prepare:${ctx.fileId}`); },
         applyWatchPartyTransport: async action => { events.push(`apply:${action.kind}`); return { ...EMPTY_WATCH_PARTY_SNAPSHOT, sessionId: "s1", fileId: "41", isReady: true }; },
         canSeekWatchPartyLocally: () => true,
-        correctWatchPartyPlayback: async pos => ({ ...EMPTY_WATCH_PARTY_SNAPSHOT, sessionId: "s1", sourceTime: pos, isReady: true }),
+        correctWatchPartyPlayback: async (pos, band, ctx) => { events.push(`correct:${pos}:${band}:${ctx.fileId}`); return { ...EMPTY_WATCH_PARTY_SNAPSHOT, sessionId: "s1", fileId: ctx.fileId, sourceTime: pos, isReady: true }; },
         cancelWatchPartyCorrection: () => { events.push("cancel"); },
         noteWatchPartyRoomSeekArrived: pos => { events.push(`arrived:${pos}`); },
         watchPartyRoomCommandStarts: pos => { events.push(`starts:${pos ?? "none"}`); },
@@ -369,7 +370,10 @@ test("WatchPartyPlaybackAdapter delegates to host, gates solo/sent/dropped, and 
 
     assert.equal(adapter.canSeekLocally(50), true);
     assert.equal(adapter.canReachInPlace(50), true);
-    await adapter.correct(55, 5);
+    const corrected = await adapter.correct(55, 5);
+    assert.equal(corrected.sourceTime, 55);
+    assert.equal(corrected.fileId, "41");
+    assert.ok(events.includes("correct:55:5:41"));
     adapter.cancelCorrection();
     adapter.roomSeekArrived(60);
     adapter.roomCommandStarts(60);

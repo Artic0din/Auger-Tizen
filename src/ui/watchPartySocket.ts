@@ -180,8 +180,14 @@ export class RoomConnection {
     /** Sends a frame on the open socket. False while connecting or reconnecting, or when sending fails (which drops the socket to reconnect). */
     send(message: RoomClientMessage): boolean {
         if (this.open === undefined || this.closed) return false;
+        let payload: string;
         try {
-            this.open.send(encodeRoomClientMessage(message));
+            payload = encodeRoomClientMessage(message);
+        } catch {
+            return false;
+        }
+        try {
+            this.open.send(payload);
             return true;
         } catch {
             this.dropOpenSocket();
