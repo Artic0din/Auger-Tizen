@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "Partiye öner",
  "watchParty.picker.watchTogether": "Birlikte izle",
  "watchParty.picker.watchlists": "İzleme listelerinizde",
+ "watchParty.player.reconnecting": "Partiye yeniden bağlanılıyor…",
+ "watchParty.player.syncing": "Partiyle eşitleniyor…",
  "watchParty.player.versionUnavailable": "Watch Party için seçilen medya sürümü kullanılamıyor.",
  "watchParty.presence.nobody": "kimse bağlı değil",
  "watchParty.presence.onlyYou": "şimdilik yalnızca siz",

@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "Ehdota Watch Partylle",
  "watchParty.picker.watchTogether": "Katso yhdessä",
  "watchParty.picker.watchlists": "Katselulistoilla",
+ "watchParty.player.reconnecting": "Yhdistetään uudelleen Watch Partyyn…",
+ "watchParty.player.syncing": "Synkronoidaan Watch Partyn kanssa…",
  "watchParty.player.versionUnavailable": "Watch Partyn valitsema mediaversio ei ole käytettävissä.",
  "watchParty.presence.nobody": "ei ketään yhdistettynä",
  "watchParty.presence.onlyYou": "toistaiseksi vain sinä",

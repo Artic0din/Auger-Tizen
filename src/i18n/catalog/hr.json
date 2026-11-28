@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "Predloži partyju",
  "watchParty.picker.watchTogether": "Gledajte zajedno",
  "watchParty.picker.watchlists": "Na vašim popisima za gledanje",
+ "watchParty.player.reconnecting": "Ponovno povezivanje s partyjem…",
+ "watchParty.player.syncing": "Sinkronizacija s partyjem…",
  "watchParty.player.versionUnavailable": "Verzija medija odabrana za Watch Party nije dostupna.",
  "watchParty.presence.nobody": "nitko nije povezan",
  "watchParty.presence.onlyYou": "zasad samo vi",

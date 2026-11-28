@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "Sugerir a la Watch Party",
  "watchParty.picker.watchTogether": "Ver juntos",
  "watchParty.picker.watchlists": "En tus listas para ver",
+ "watchParty.player.reconnecting": "Reconectando con la Watch Party…",
+ "watchParty.player.syncing": "Sincronizando con la Watch Party…",
  "watchParty.player.versionUnavailable": "La versión del contenido seleccionada para la Watch Party no está disponible.",
  "watchParty.presence.nobody": "nadie conectado",
  "watchParty.presence.onlyYou": "solo tú por ahora",

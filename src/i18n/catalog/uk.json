@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "Запропонувати учасникам",
  "watchParty.picker.watchTogether": "Дивитися разом",
  "watchParty.picker.watchlists": "У ваших списках перегляду",
+ "watchParty.player.reconnecting": "Повторне під’єднання до Watch Party…",
+ "watchParty.player.syncing": "Синхронізація з Watch Party…",
  "watchParty.player.versionUnavailable": "Вибрана для Watch Party версія медіа недоступна.",
  "watchParty.presence.nobody": "ніхто не під’єднаний",
  "watchParty.presence.onlyYou": "поки що лише ви",

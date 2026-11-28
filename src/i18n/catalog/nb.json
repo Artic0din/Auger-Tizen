@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "Foreslå for Watch Party",
  "watchParty.picker.watchTogether": "Se sammen",
  "watchParty.picker.watchlists": "På huskelistene deres",
+ "watchParty.player.reconnecting": "Kobler til Watch Party igjen …",
+ "watchParty.player.syncing": "Synkroniserer med Watch Party …",
  "watchParty.player.versionUnavailable": "Medieversjonen som er valgt for denne Watch Party, er utilgjengelig.",
  "watchParty.presence.nobody": "ingen tilkoblet",
  "watchParty.presence.onlyYou": "bare deg så langt",

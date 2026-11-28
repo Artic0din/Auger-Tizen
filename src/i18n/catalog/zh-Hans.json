@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "推荐给Party",
  "watchParty.picker.watchTogether": "一起看",
  "watchParty.picker.watchlists": "在你们的待看清单中",
+ "watchParty.player.reconnecting": "正在重新连接到Party……",
+ "watchParty.player.syncing": "正在与Party同步……",
  "watchParty.player.versionUnavailable": "Watch Party所选的媒体版本不可用。",
  "watchParty.presence.nobody": "无人连接",
  "watchParty.presence.onlyYou": "目前只有你",

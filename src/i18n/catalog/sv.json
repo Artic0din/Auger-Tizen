@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "Föreslå för Watch Partyn",
  "watchParty.picker.watchTogether": "Titta tillsammans",
  "watchParty.picker.watchlists": "Från bevakningslistor",
+ "watchParty.player.reconnecting": "Återansluter till Watch Partyn…",
+ "watchParty.player.syncing": "Synkroniserar med Watch Partyn…",
  "watchParty.player.versionUnavailable": "Den mediaversion som Watch Partyn har valt är inte tillgänglig.",
  "watchParty.presence.nobody": "ingen ansluten",
  "watchParty.presence.onlyYou": "bara du hittills",

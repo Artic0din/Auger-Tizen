@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "Voorstellen aan de party",
  "watchParty.picker.watchTogether": "Samen kijken",
  "watchParty.picker.watchlists": "Op jullie kijklijsten",
+ "watchParty.player.reconnecting": "Opnieuw verbinden met de party…",
+ "watchParty.player.syncing": "Synchroniseren met de party…",
  "watchParty.player.versionUnavailable": "De gekozen mediaversie van de Watch Party is niet beschikbaar.",
  "watchParty.presence.nobody": "niemand verbonden",
  "watchParty.presence.onlyYou": "tot nu toe alleen jij",
