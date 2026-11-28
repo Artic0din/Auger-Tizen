@@ -5680,6 +5680,49 @@ test("Select held on Up Next Play Now across playback, marker, timer, and comple
     } finally { await page.close(); }
 });
 
+test("Select held on Up Next Play Now cancels when the next candidate changes before release (#991)", async () => {
+    const { page, logs } = await open();
+    try {
+        await stubUpNextImages(page);
+        const replacement = { ...UP_NEXT_EPISODE, contentId: "episode:s1e14", fileId: "44", title: "Chapter 1.4" };
+        const sameContentOtherFile = { ...UP_NEXT_EPISODE, fileId: "45" };
+        const shuffleCompletion: Extract<PlaybackView, { phase: "completion" }> = {
+            phase: "completion",
+            status: "upNext.headingShuffle",
+            state: "ready",
+            retryable: false,
+            shuffle: true,
+            next: UP_NEXT_EPISODE,
+            countdown: 10,
+            autoNext: true,
+        };
+
+        // Completion candidate swap (e.g. an in-flight Pick Another landing while Select is held), including A -> B -> A before release.
+        await show(page, shuffleCompletion);
+        assert.equal(await focused(page), "play-next");
+        await keyEvent(page, "keydown", ENTER);
+        await show(page, { ...shuffleCompletion, next: replacement });
+        await show(page, shuffleCompletion);
+        await keyEvent(page, "keyup", ENTER);
+        assert.deepEqual(await commands(page), []);
+        await remote(page, ENTER);
+        assert.deepEqual(await commands(page), ["playNext"]);
+
+        // Pre-end candidate file swap also cancels the held press until a fresh Enter press.
+        await page.evaluate(() => { window.player.commands.length = 0; });
+        const preEnd = { ...playing(TRACKS), positionSeconds: 700, upNext: { next: UP_NEXT_EPISODE, deck: [], countdown: 30, countdownTotal: 30, status: "Up Next" } };
+        await show(page, preEnd);
+        assert.equal(await focused(page), "play-next");
+        await keyEvent(page, "keydown", ENTER);
+        await show(page, { ...preEnd, upNext: { ...preEnd.upNext, next: sameContentOtherFile } });
+        await keyEvent(page, "keyup", ENTER);
+        assert.deepEqual(await commands(page), []);
+        await remote(page, ENTER);
+        assert.deepEqual(await commands(page), ["playNext"]);
+        assert.deepEqual(logs, []);
+    } finally { await page.close(); }
+});
+
 test("Up Next moves focus cleanly when Play Now becomes unavailable and cleans up all Up Next layers on exit (#991)", async () => {
     const { page, logs } = await open();
     try {

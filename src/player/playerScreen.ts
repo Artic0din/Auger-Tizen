@@ -1146,7 +1146,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
         if (selectHeld !== undefined) {
             const active = document.activeElement;
             const replacement = selectHeld.element?.isConnected === false && selectHeld.key !== null && active?.getAttribute("data-focus") === selectHeld.key ? active : null;
-            if (disabledControl(selectHeld.element) || disabledControl(replacement)) selectHeld = undefined;
+            if (disabledControl(selectHeld.element) || disabledControl(replacement) || (selectHeld.element === next && selectHeld.context !== selectContext())) selectHeld = undefined;
         }
     };
     const draw = (): void => {
@@ -2027,8 +2027,15 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
 
     /** What Select would act on beyond the focused control: a prompt or mode that appears mid-press replaces the press's action. */
     const selectContext = (): string => {
-        // While Up Next is open, background skip markers and overlay-hide timers must not cancel a held Select press.
-        if (view.phase === "completion" || ((view.phase === "playing" || view.phase === "paused") && view.upNext !== undefined)) return "up-next";
+        // While Up Next is open, background skip markers and overlay-hide timers must not cancel a held Select press,
+        // but replacing the Play Now candidate (e.g. an in-flight Pick Another) must invalidate a press started on the old title.
+        if (view.phase === "completion" || ((view.phase === "playing" || view.phase === "paused") && view.upNext !== undefined)) {
+            if (document.activeElement === next) {
+                const candidate = view.phase === "completion" ? view.next : view.upNext?.next;
+                return `up-next:play-next:${JSON.stringify([candidate?.contentId, candidate?.fileId])}`;
+            }
+            return "up-next";
+        }
         return [skipKind, skipTarget, view.phase, false, menuOpen, timeline, holdSeeking, seekPreview !== undefined, holdSeeking ? undefined : autoRate, overlay.classList.contains("player-overlay-hidden"), skipUsable(), bufferingButtons().length, bufferingTarget].join("|");
     };
     const onKey = (event: KeyboardEvent, released = false): void => {
