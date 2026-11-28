@@ -570,6 +570,13 @@ journey("Loading home holds focus on the blank page, and Up and Back reach the b
     beforeReady: async tv => {
         await tv.eventually(async () => await tv.focused() === "loading", "blank Loading home owns focus");
         assert.equal(await tv.page.locator('[aria-label="Loading home"]').count(), 1);
+        const loading = tv.page.locator('[data-view="home:loading"] .home-loading');
+        const wordmark = loading.locator("img.auger-loading-wordmark");
+        await wordmark.waitFor({ state: "visible" });
+        assert.equal(await wordmark.getAttribute("src"), "img/auger-wordmark.png");
+        await tv.eventually(async () => await wordmark.evaluate(node => (node as HTMLImageElement).complete && (node as HTMLImageElement).naturalWidth > 0), "Home loading wordmark decoded");
+        assert.equal(await loading.locator(".marquee-spinner").isVisible(), true);
+        assert.equal(await loading.evaluate(node => (node as HTMLElement).innerText), "");
         await tv.page.keyboard.press("ArrowLeft");
         await tv.page.keyboard.press("ArrowRight");
         await tv.page.keyboard.press("Enter");
@@ -2665,3 +2672,27 @@ journey("failed detail lookup, episode series backfill, audiobook square cover, 
 }, undefined, { beforeMount: tv => {
     void tv.page.route("**/art/404-cover.svg", route => route.abort());
 } });
+
+journey("For You initial loading shows the Auger wordmark and spinner without exposing innerText (#992)", async tv => {
+    const held = tv.fake.hold("/recommendations/discover", true);
+    await tv.page.locator('[data-focus="for_you"]').click();
+    const loading = tv.page.locator('[data-view="for_you"] .home-loading');
+    await loading.waitFor();
+    const wordmark = loading.locator("img.auger-loading-wordmark");
+    assert.equal(await wordmark.isVisible(), true);
+    assert.equal(await wordmark.getAttribute("src"), "img/auger-wordmark.png");
+    await tv.eventually(async () => await wordmark.evaluate(node => (node as HTMLImageElement).complete && (node as HTMLImageElement).naturalWidth > 0), "For You loading wordmark decoded");
+    assert.equal(await loading.locator(".marquee-spinner").isVisible(), true);
+    assert.equal(await tv.page.locator(".browse > .skyline-content").evaluate(node => (node as HTMLElement).innerText), "");
+    held.release();
+    await tv.page.locator('[data-view="for_you"] .browse-card').first().waitFor();
+}, catalog => {
+    const route = catalog.route.bind(catalog);
+    catalog.route = (method, path, profile, body) => {
+        const pathname = new URL(path, "https://fake.invalid").pathname;
+        if (pathname === "/recommendations/discover") {
+            return { status: 200, body: { items: [{ type: "popular", title: "For You", kind: "popular", items: [{ content_id: "movie:m0001", type: "movie", title: "Movie 0001" }] }] } };
+        }
+        return route(method, path, profile, body);
+    };
+});

@@ -12,7 +12,7 @@ import { type AuthorityChange, type LogoutResult, SessionError } from "../sessio
 import { isolated, markEnglishOnly } from "../i18n/direction.ts";
 import { onCatalogLoaded, translate, translateTv } from "../i18n/translate.ts";
 import { pinProblem, pinScreen } from "./pinScreen.ts";
-import { actions, button, type Control, el, type Note, type Screen, ScreenHost } from "./screen.ts";
+import { actions, button, type Control, el, type Note, type Screen, ScreenHost, startupSplash } from "./screen.ts";
 import { FAILURE_ICON, searchState } from "./browseViews.ts";
 import { errorHeadline, errorMessage, errorState } from "./errorState.ts";
 import { logoutCollectedAccount } from "./signIn.ts";
@@ -75,6 +75,11 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
     const clock = options.clock ?? systemClock;
     const session = server.session;
     let host: ScreenHost | undefined;
+    let launchSplash: HTMLElement | undefined;
+    const clearLaunchSplash = (): void => {
+        launchSplash?.remove();
+        launchSplash = undefined;
+    };
     let backdrop: MarqueeBackdrop | undefined;
     let creation: ProfileCreateFlow | undefined;
     /** Increases whenever the screens move on; an answer for an older view is dropped. */
@@ -94,6 +99,7 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
     let redrawer: (() => void) | undefined;
 
     const show = (screen: Screen, focus?: string): void => {
+        clearLaunchSplash();
         if (host === undefined) {
             root.classList.add("signin");
             root.classList.add("profiles-flow");
@@ -115,6 +121,7 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
     };
 
     const release = (): void => {
+        clearLaunchSplash();
         if (host !== undefined) {
             host.destroy();
             host = undefined;
@@ -127,6 +134,7 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
 
     /** Starts a new view: the previous one's request is abandoned and its answer ignored. */
     const begin = (): number => {
+        clearLaunchSplash();
         const oldCreation = creation;
         creation = undefined;
         oldCreation?.destroy();
@@ -648,10 +656,14 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
             return;
         }
         const token = begin();
+        launchSplash = startupSplash(translate("common.loading"));
+        root.appendChild(launchSplash);
+        launchSplash.focus({ preventScroll: true });
         const controller = new AbortController();
         pending = controller;
         void options.launch.restoreOffline(controller.signal).then(profile => {
             if (token !== view) return;
+            clearLaunchSplash();
             if (!profile) { launchOnline(); return; }
             // Offline paint is intentional (#266): temporary unreachability keeps the remembered
             // route; identity/account/profile/PIN rejection clears it once reconcile can ask.
@@ -684,7 +696,7 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
             }); };
             signal.addEventListener("abort", () => cancelReconcile?.(), { once: true });
             reconcile();
-        }, () => { if (token === view) launchOnline(); });
+        }, () => { if (token === view) { clearLaunchSplash(); launchOnline(); } });
     };
     if (options.launch === undefined) showList();
     else launch();

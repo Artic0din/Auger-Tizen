@@ -46,6 +46,32 @@ function augerWordmark(): HTMLElement {
     return wordmark;
 }
 
+/** Decorative Auger wordmark shown on full-screen loading views. */
+export function loadingWordmark(className = "auger-loading-wordmark"): HTMLImageElement {
+    const wordmark = el("img", className);
+    wordmark.src = "img/auger-wordmark.png";
+    wordmark.alt = "";
+    wordmark.setAttribute("aria-hidden", "true");
+    return wordmark;
+}
+
+/** Decorative activity spinner paired with Auger loading wordmarks. */
+export function loadingSpinner(): HTMLSpanElement {
+    const spinner = el("span", "marquee-spinner");
+    spinner.setAttribute("aria-hidden", "true");
+    return spinner;
+}
+
+/** Full-screen branded startup splash shown before the first interactive screen mounts. */
+export function startupSplash(label: string): HTMLElement {
+    const splash = el("div", "auger-startup-splash");
+    splash.tabIndex = 0;
+    splash.setAttribute("role", "status");
+    splash.setAttribute("aria-label", label);
+    splash.append(loadingWordmark(), loadingSpinner());
+    return splash;
+}
+
 export class ScreenHost {
     private readonly root: HTMLElement;
     private readonly wordmark: () => HTMLElement;

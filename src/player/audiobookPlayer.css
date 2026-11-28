@@ -40,6 +40,14 @@
     gap: 28px;
 }
 
+.audio-player-loading-wordmark {
+    display: block;
+    width: 132px;
+    height: auto;
+    object-fit: contain;
+    flex-shrink: 0;
+}
+
 .audio-player-main {
     flex: 1;
     min-width: 0;

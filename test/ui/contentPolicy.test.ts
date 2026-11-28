@@ -8,6 +8,9 @@ import { chromium } from "playwright";
 
 test("the shipped policy renders sign-in grain and confines objects to the app origin", async context => {
     const config = readFileSync(new URL("../../dist/wgt/config.xml", import.meta.url), "utf8");
+    const indexHtml = readFileSync(new URL("../../dist/wgt/index.html", import.meta.url), "utf8");
+    const wordmarkPng = readFileSync(new URL("../../dist/wgt/img/auger-wordmark.png", import.meta.url));
+    assert.match(indexHtml, /class="auger-startup-splash"[\s\S]*src="img\/auger-wordmark\.png"/);
     // Reproduce WRT's default when the package does not override it.
     const policy = config.match(/<tizen:content-security-policy>([^<]+)<\/tizen:content-security-policy>/)?.[1]
         ?? "default-src *; script-src 'self'; style-src 'self'; object-src 'none';";
@@ -29,6 +32,9 @@ test("the shipped policy renders sign-in grain and confines objects to the app o
         } else if (request.url === "/image.svg") {
             response.setHeader("Content-Type", "image/svg+xml");
             response.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+        } else if (request.url === "/img/auger-wordmark.png") {
+            response.setHeader("Content-Type", "image/png");
+            response.end(wordmarkPng);
         } else {
             response.setHeader("Content-Type", "text/html");
             response.end('<!doctype html><body><script src="/app.js"></script>');
@@ -53,6 +59,21 @@ test("the shipped policy renders sign-in grain and confines objects to the app o
             try { await image.decode(); return image.naturalWidth; } catch { return 0; }
         });
         assert.equal(grain, 96, "the real generated grain image loads under the package policy");
+        const wordmarkWidth = await page.evaluate(async () => {
+            const violations: string[] = [];
+            const onViolation = (event: SecurityPolicyViolationEvent): void => { violations.push(event.effectiveDirective); };
+            document.addEventListener("securitypolicyviolation", onViolation);
+            try {
+                const img = document.createElement("img");
+                img.src = "img/auger-wordmark.png";
+                document.body.append(img);
+                await img.decode();
+                return violations.length === 0 ? img.naturalWidth : 0;
+            } finally {
+                document.removeEventListener("securitypolicyviolation", onViolation);
+            }
+        });
+        assert.equal(wordmarkWidth, 764, "the packaged Auger wordmark decodes cleanly under the package policy");
         const objects = await page.evaluate(async () => {
             const own = document.createElement("object");
             own.data = "/image.svg";

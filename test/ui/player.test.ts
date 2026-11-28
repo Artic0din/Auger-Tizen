@@ -371,6 +371,10 @@ async function open(hidden = false, videoDir?: string): Promise<{ page: Page; lo
             await route.fulfill({ status: 200, contentType: "font/woff2", body: readFileSync(new URL("../../app/fonts/InterVariable.woff2", import.meta.url)) });
             return;
         }
+        if (path.startsWith("/img/")) {
+            await route.fulfill({ status: 200, contentType: "image/png", body: readFileSync(new URL(`../../app/img/${path.slice("/img/".length)}`, import.meta.url)) });
+            return;
+        }
         const body = path === "/index.html" ? HTML : path === "/harness.js" ? script : path === "/player.css" ? CSS : undefined;
         if (body === undefined) {
             await route.abort("internetdisconnected");
@@ -1112,6 +1116,56 @@ test("loading spinner waits 500ms before showing, stays for 500ms minimum, fades
         });
         assert.equal(layout.paddingTop, "560px");
         assert.ok(layout.markTop >= 560 && layout.markTop > layout.menuBottom, JSON.stringify(layout));
+    } finally { await page.close(); }
+});
+
+test("player loading screen renders the Auger wordmark above the spinner without covering video frames (#992)", async () => {
+    const { page, logs } = await open();
+    try {
+        await show(page, { phase: "loading", title: "The Movie" });
+        const backdrop = page.locator(".player-backdrop");
+        const wordmark = backdrop.locator(".player-loading-wordmark");
+        assert.equal(await backdrop.evaluate(node => (node as HTMLElement).hidden), false);
+        await wordmark.waitFor({ state: "visible" });
+        assert.equal(await wordmark.getAttribute("src"), "img/auger-wordmark.png");
+        await page.waitForFunction(() => {
+            const img = document.querySelector<HTMLImageElement>(".player-backdrop .player-loading-wordmark");
+            return img !== null && img.complete && img.naturalWidth > 0;
+        });
+        await page.clock.runFor(500);
+        assert.equal(await page.locator(".player-spinner").evaluate(node => (node as HTMLElement).hidden), false);
+        const geometry = await page.evaluate(() => {
+            const markRect = document.querySelector<HTMLElement>(".player-backdrop .player-loading-wordmark")!.getBoundingClientRect();
+            const spinnerRect = document.querySelector<HTMLElement>(".player-spinner-mark")!.getBoundingClientRect();
+            return { width: markRect.width, height: markRect.height, wordmarkBottom: markRect.bottom, spinnerTop: spinnerRect.top };
+        });
+        assert.ok(geometry.width > 0 && geometry.height > 0 && geometry.wordmarkBottom < geometry.spinnerTop, JSON.stringify(geometry));
+
+        await show(page, playing(TRACKS));
+        assert.equal(await backdrop.evaluate(node => (node as HTMLElement).hidden), true);
+        assert.equal(await wordmark.isVisible(), false);
+
+        await show(page, { ...playing(TRACKS), buffering: true });
+        await page.clock.runFor(500);
+        assert.equal(await backdrop.evaluate(node => (node as HTMLElement).hidden), true);
+
+        // Stream replan (loading phase after the first video frame) keeps the backdrop hidden.
+        await show(page, { phase: "loading", title: "The Movie" });
+        assert.equal(await backdrop.evaluate(node => (node as HTMLElement).hidden), true);
+
+        await show(page, { phase: "loading", title: "The Movie", detail: "reconnecting" });
+        assert.equal(await backdrop.evaluate(node => (node as HTMLElement).hidden), true);
+
+        await show(page, { phase: "loading", title: "The Movie", detail: "restoring" });
+        assert.equal(await backdrop.evaluate(node => (node as HTMLElement).hidden), true);
+
+        await show(page, { phase: "error", title: "The Movie", error: { kind: "network" }, retryable: true });
+        assert.equal(await backdrop.evaluate(node => (node as HTMLElement).hidden), true);
+
+        await show(page, { phase: "completion", status: "common.loading", state: "ready", next: undefined, retryable: false });
+        assert.equal(await backdrop.evaluate(node => (node as HTMLElement).hidden), true);
+
+        assert.deepEqual(logs, []);
     } finally { await page.close(); }
 });
 

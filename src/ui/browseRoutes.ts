@@ -9,7 +9,7 @@ import type { CatalogPage, Episode, HomeSection, ItemDetail, Season, SectionColl
 import type { PersonModule } from "./person.ts";
 import type { SearchModule } from "./search.ts";
 import type { DetailsState } from "./detailsState.ts";
-import type { FocusTarget, View } from "./browseFocus.ts";
+import type { FocusItem, FocusTarget, View } from "./browseFocus.ts";
 import { itemView, seasonView, withDetailsAlert } from "./browseDetails.ts";
 import { audiobookLoadingView } from "./audiobookLoading.ts";
 import { detailsLoadingView } from "./detailsLoading.ts";
@@ -20,8 +20,8 @@ import { translate } from "../i18n/translate.ts";
 import type { ErrorState } from "./errorState.ts";
 
 export { errorHeadline, errorMessage, errorState, failureBody, failureState, failureText, unconfirmedWriteMessage, writeFailureMessage, writeMayHaveApplied, type ErrorBody, type ErrorKind, type ErrorState } from "./errorState.ts";
-import { actionButton, homeView, lines, errorView, failureError, pagedGrid, sectionTitle, statusView, type ViewContext, zoneNode } from "./browseViews.ts";
-import { el } from "./screen.ts";
+import { actionButton, errorView, failureError, heading, homeView, lines, pagedGrid, sectionTitle, statusView, type ViewContext, zoneNode } from "./browseViews.ts";
+import { el, loadingSpinner, loadingWordmark } from "./screen.ts";
 import { discoveryState, type BrowseChange, type DiscoveryState, type LibraryMode, type LibrarySource } from "./libraryDiscovery.ts";
 import { collectionRowCards } from "./collectionCards.ts";
 import { discoveryView, resultsView } from "./libraryDiscoveryViews.ts";
@@ -233,17 +233,30 @@ export function routeView(current: Route, handlers: RouteHandlers): View {
     }
     if (current.kind === "item") return detailsLoadingView(current, context, pop);
     if (current.kind === "audiobook") return audiobookLoadingView(current, context, pop);
-    // Other routes keep the slow note. Home returned above: an empty page labelled "Loading home".
+    // Other routes keep the slow note. Home returned above: a loading page labelled "Loading home".
     const waiting = current.slow ? ["Still waiting for the server."] : [];
-    return statusView(`${current.kind}:loading`, translate("common.loading"), waiting, [escape], back);
+    return browseLoadingView(`${current.kind}:loading`, translate("common.loading"), waiting, [escape], back);
 }
 
-/** Apple tvOS HomeView, RecommendationsView, and PersonDetailView while initially loading: a clear `tvPageFocusOwner` page that is only spoken. */
+function browseLoadingView(name: string, title: string, texts: readonly string[], buttons: readonly FocusItem[], back: (() => void) | undefined): View {
+    const container = el("div", "browse-loading");
+    container.append(loadingWordmark(), loadingSpinner(), heading(title), ...lines(texts, "info"), zoneNode("browse-actions", buttons));
+    return {
+        name,
+        content: [container],
+        zones: [{ id: "status", layout: "row", items: buttons }],
+        focus: buttons[0] === undefined ? undefined : { zone: "status", key: buttons[0].key },
+        back,
+    };
+}
+
+/** Apple tvOS HomeView, RecommendationsView, and PersonDetailView while initially loading: a clear page with decorative Auger branding that stays empty to screen readers. */
 export function pageLoadingView(name: string, label: string, back?: () => void): View {
     const page = el("div", "home-loading");
     page.tabIndex = 0;
     page.setAttribute("aria-label", label);
     page.setAttribute("data-focus", "loading");
+    page.append(loadingWordmark(), loadingSpinner());
     return {
         name,
         content: [page],

@@ -9,7 +9,7 @@ import { mountExitDialog, type ExitDialog } from "./ui/exitDialog.ts";
 import { remoteKey } from "./ui/keys.ts";
 import { avatarReference, avatarText } from "./ui/profilePicker.ts";
 import { mountProfiles, type ProfileHandoff, type ProfileScreens } from "./ui/profiles.ts";
-import { actions, button, el, ScreenHost } from "./ui/screen.ts";
+import { actions, button, el, ScreenHost, startupSplash } from "./ui/screen.ts";
 import { mountSignIn, rememberServer, type SignInScreens } from "./ui/signIn.ts";
 import { mountAccounts, type AccountsScreen } from "./ui/accounts.ts";
 import { cachedBranding } from "./ui/brandingCache.ts";
@@ -52,6 +52,18 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
     let accounts: AccountsScreen | undefined;
     let connected: ConnectedServer | undefined;
     let startup: ScreenHost | undefined;
+    let startupSplashNode: HTMLElement | undefined;
+    const clearStartupSplash = (): void => {
+        startupSplashNode?.remove();
+        startupSplashNode = undefined;
+        for (const node of root.querySelectorAll(":scope > .auger-startup-splash")) node.remove();
+    };
+    const showStartupSplash = (): void => {
+        clearStartupSplash();
+        startupSplashNode = startupSplash(translate("common.loading"));
+        root.appendChild(startupSplashNode);
+        startupSplashNode.focus({ preventScroll: true });
+    };
     const diagnostics = new DiagnosticsCollector(
         options.diagnostics ?? { appVersion: options.player?.appVersion ?? APP_VERSION, tvModel: options.core.deviceName ?? "Samsung TV" },
         options.core.clock,
@@ -128,6 +140,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
     };
 
     const showSignIn = (notice?: LogoutResult, chooseServer = false, account?: SavedAccount, address?: string, pickerRequested = false, route?: ProfileRoute): void => {
+        clearStartupSplash();
         stopContent();
         if (connected?.session.activeProfile) connected.session.setProfile(undefined, "profile_cleared");
         profiles?.destroy();
@@ -161,6 +174,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
     };
 
     function showProfiles(server: ConnectedServer, route: ProfileRoute = {}): void {
+        clearStartupSplash();
         connected = server;
         if (server.session.account) liveAccounts.set(liveKey(server.server.http.base.baseUrl, server.session.account.id), server);
         signIn = undefined;
@@ -255,6 +269,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
     };
 
     const showAccounts = (manage = false): void => {
+        clearStartupSplash();
         stopContent();
         profiles?.destroy(); profiles = undefined;
         if (connected?.session.activeProfile) connected.session.setProfile(undefined, "profile_cleared");
@@ -268,6 +283,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
     };
 
     const showBrowse = (server: ConnectedServer, active: ProfileHandoff): void => {
+        clearStartupSplash();
         if (activeServer !== undefined && activeServer !== server) diagnostics.clear();
         diagnostics.setServerVersion(server.server.serverVersion);
         activeServer = server;
@@ -448,6 +464,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
             return;
         }
         destroyed = true;
+        clearStartupSplash();
         autoReportController.abort();
         window.removeEventListener("error", onWindowError);
         window.removeEventListener("unhandledrejection", onUnhandledRejection);
@@ -472,6 +489,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
     document.addEventListener("visibilitychange", onVisibility);
     const migrate = async (): Promise<void> => {
         startup?.destroy(); startup = undefined;
+        showStartupSplash();
         try {
             const directory = new AccountDirectory(options.core.publicStorage, options.core.randomBytes);
             const selected = directory.list().find(row => row.id === directory.selected);
@@ -486,6 +504,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
             else showSignIn(undefined, false, account);
         } catch {
             if (destroyed) return;
+            clearStartupSplash();
             const host = new ScreenHost(root);
             startup = host;
             const draw = (): void => {
