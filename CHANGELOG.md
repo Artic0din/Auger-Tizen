@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.19.1] - 2026-11-28
+
+### Fixes
+
+- **Playback**: Stop requesting HLS subtitle renditions ([#990](https://github.com/Artic0din/Auger-Tizen/pull/990), [`83f244df`](https://github.com/Artic0din/Auger-Tizen/commit/83f244df))
+
+### Refactors & Maintenance
+
+- **Github**: Automate issue types and adopt triage workflow ([#987](https://github.com/Artic0din/Auger-Tizen/pull/987), [`18d73fc4`](https://github.com/Artic0din/Auger-Tizen/commit/18d73fc4))
+
 ## [0.19.0] - 2026-11-28
 
 ### Features
