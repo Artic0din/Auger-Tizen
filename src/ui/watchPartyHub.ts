@@ -11,7 +11,8 @@ import type { Card, Episode, Season } from "../contracts/v2/catalog.ts";
 import type { CreatableSelectionMode, GuestControlPolicy, MemberState, PickerEntry, Room, RoomAccess, RoomSelection, WatchTogetherCapabilities } from "../contracts/v2/watchTogether.ts";
 import type { PlayRequest } from "./browseModel.ts";
 import { type LobbyItem, type MediaChoice, lobbyItemFromDetail } from "./watchPartyChoice.ts";
-import { supportsSynchronizedParty, uuidV4, type WatchPartyApi, watchPartyFailureText } from "./watchPartyApi.ts";
+import { supportsSynchronizedParty, supportsWatchPartySourceFallback, uuidV4, type WatchPartyApi, watchPartyFailureText } from "./watchPartyApi.ts";
+import { parseWatchPartyInvitation, sameServer } from "./watchPartyInvite.ts";
 import { browserSocket, type ConnectionStatus, RoomConnection, type RoomEnd, type RoomSocketFactory, RoomState } from "./watchPartySocket.ts";
 import type { RoomServerMessage, Suggestion } from "../contracts/v2/watchTogether.ts";
 import { RoomVotes, voteWinner } from "./watchPartyVotes.ts";
@@ -190,6 +191,7 @@ export class WatchPartyHub {
     private suggestionsRefreshing = false;
     /** A ballot read was due while a change ran; it runs once that change finishes. */
     private refreshPending = false;
+    private supportsFallback = false;
 
     constructor(api: WatchPartyApi, notify: () => void, options: WatchPartyHubOptions = {}) {
         this.api = api;
@@ -203,6 +205,8 @@ export class WatchPartyHub {
             memberState: undefined, memberStateLoading: false, memberStateError: undefined,
         };
     }
+
+    get supportsSourceFallback(): boolean { return this.supportsFallback; }
 
     /** WatchPartySession.refreshCapabilities. A failed read keeps the last answer and says why. */
     async check(): Promise<void> {
@@ -237,8 +241,16 @@ export class WatchPartyHub {
     async join(invitation: string): Promise<void> {
         const value = invitation.trim();
         if (value === "") { this.fail({ key: "watchParty.error.codeRequired" }); return; }
-        // The native contract joins by code only; invitation links come with the lobby work.
-        if (value.includes("://")) { this.fail({ key: "watchParty.error.invalidInvitation" }); return; }
+        if (value.includes("://")) {
+            const parsed = parseWatchPartyInvitation(value);
+            const joinByToken = this.api.joinByToken;
+            if (parsed === undefined || joinByToken === undefined) {
+                this.fail({ key: "watchParty.error.invalidInvitation" });
+                return;
+            }
+            await this.enter(signal => joinByToken(parsed.joinToken, signal), { invitationServer: parsed.serverUrl });
+            return;
+        }
         await this.enter(signal => this.api.joinByCode(value, signal));
     }
 
@@ -650,6 +662,7 @@ export class WatchPartyHub {
         this.state.recentRoom = undefined;
         this.state.wasReplaced = false;
         this.state.startingPreview = undefined;
+        this.supportsFallback = false;
     }
 
     private requireRoom(): Room {
@@ -1073,6 +1086,7 @@ export class WatchPartyHub {
             const [room, playback] = await Promise.all([this.api.capabilities(this.controller.signal), this.api.playbackCapabilities(this.controller.signal)]);
             if (this.stopped) return false;
             this.state.supported = supportsSynchronizedParty(room, playback);
+            this.supportsFallback = supportsWatchPartySourceFallback(playback);
             this.state.capabilities = room;
             this.state.error = undefined;
             this.options.onSupport?.(this.state.supported);
@@ -1085,10 +1099,20 @@ export class WatchPartyHub {
     }
 
     /** WatchPartySession.enter: support is read again before every create or join. Returns true only when this call entered a room. */
-    private async enter(operation: (signal: AbortSignal) => Promise<RoomAccess>, options: { readonly expectedRoomId?: string; readonly keepPreview?: boolean } = {}): Promise<boolean> {
+    private async enter(operation: (signal: AbortSignal) => Promise<RoomAccess>, options: { readonly expectedRoomId?: string; readonly keepPreview?: boolean; readonly invitationServer?: string } = {}): Promise<boolean> {
         if (this.state.busy || this.stopped) return false;
-        this.state.busy = true;
+        if (this.state.room !== undefined) {
+            this.state.error = { key: "watchParty.error.alreadyInParty" };
+            this.notify();
+            return false;
+        }
         if (options.keepPreview !== true) this.state.startingPreview = undefined;
+        if (options.invitationServer !== undefined && (this.api.serverUrl === undefined || !sameServer(options.invitationServer, this.api.serverUrl))) {
+            this.state.error = { key: "watchParty.error.otherServer" };
+            this.notify();
+            return false;
+        }
+        this.state.busy = true;
         this.state.error = undefined;
         this.notify();
         try {

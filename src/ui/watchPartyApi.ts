@@ -8,7 +8,7 @@ import { watchTogetherOperations } from "../api/watchTogetherOperations.ts";
 import type { CatalogPage, Episode, HomeSection, ItemDetail, Season } from "../contracts/v2/catalog.ts";
 import type { PlaybackCapabilities } from "../contracts/v2/playback.ts";
 import {
-    type CreatableSelectionMode, type GuestControlPolicy, type MemberState, type NewSuggestion, type Picker, type RoomAccess, type RoomSelection, type SuggestionPage,
+    type CreatableSelectionMode, type GuestControlPolicy, type MemberState, type NewSuggestion, type Picker, type RoomAccess, type RoomSelection, type SourceFallbackInput, type SuggestionPage,
     roomSocketHandshake, type WatchTogetherCapabilities, watchTogetherSocketSupported,
 } from "../contracts/v2/watchTogether.ts";
 import type { NativeSession } from "../session/session.ts";
@@ -17,6 +17,7 @@ import type { RoomSocketApi } from "./watchPartySocket.ts";
 
 /** The playback features Apple requires of a server before it offers a synchronized party. */
 const PLAYBACK_FEATURES = ["watch_party_coordinator_v1", "fixed_media_file_v1"] as const;
+export const WATCH_PARTY_SOURCE_FALLBACK_FEATURE = "watch_party_source_fallback_v1";
 /** Apple's picker reads 40 watchlist items when the server has no picker. */
 const WATCHLIST_LIMIT = 40;
 /** Apple's picker reads 24 recently added movies and 24 recently added series. */
@@ -30,11 +31,18 @@ export function supportsSynchronizedParty(room: WatchTogetherCapabilities, playb
         && PLAYBACK_FEATURES.every(feature => playback.features.includes(feature));
 }
 
+export function supportsWatchPartySourceFallback(playback: PlaybackCapabilities): boolean {
+    return playback.state === "available" && playback.allowed && playback.features.includes(WATCH_PARTY_SOURCE_FALLBACK_FEATURE);
+}
+
 export interface WatchPartyApi extends RoomSocketApi {
+    readonly serverUrl?: string;
     capabilities(signal: AbortSignal): Promise<WatchTogetherCapabilities>;
     playbackCapabilities(signal: AbortSignal): Promise<PlaybackCapabilities>;
     createRoom(roomId: string, mode: CreatableSelectionMode, signal: AbortSignal): Promise<RoomAccess>;
     joinByCode(code: string, signal: AbortSignal): Promise<RoomAccess>;
+    joinByToken?(joinToken: string, signal: AbortSignal): Promise<RoomAccess>;
+    sourceFallback?(roomId: string, token: string, input: SourceFallbackInput, signal: AbortSignal): Promise<RoomAccess>;
     closeRoom(roomId: string, signal: AbortSignal): Promise<void>;
     stageSelection(roomId: string, selection: RoomSelection, signal: AbortSignal): Promise<RoomAccess>;
     selectItem(roomId: string, selection: RoomSelection, signal: AbortSignal): Promise<RoomAccess>;
@@ -63,10 +71,13 @@ export interface WatchPartyApi extends RoomSocketApi {
 export function watchPartyApi(session: Pick<NativeSession, "call" | "http">): WatchPartyApi {
     const call = <T>(spec: RequestSpec<T>, signal: AbortSignal): Promise<T> => session.call({ ...spec, profileScoped: true, signal });
     return {
+        serverUrl: session.http.base.baseUrl,
         capabilities: signal => call(watchTogetherOperations.capabilities(), signal),
         playbackCapabilities: signal => call(operations.playbackCapabilities(), signal),
         createRoom: (roomId, mode, signal) => call(watchTogetherOperations.createRoom(roomId, mode), signal),
         joinByCode: (code, signal) => call(watchTogetherOperations.joinByCode(code), signal),
+        joinByToken: (joinToken, signal) => call(watchTogetherOperations.joinByToken(joinToken), signal),
+        sourceFallback: (roomId, token, input, signal) => call(watchTogetherOperations.sourceFallback(roomId, token, input), signal),
         closeRoom: (roomId, signal) => call(watchTogetherOperations.closeRoom(roomId), signal),
         stageSelection: (roomId, selection, signal) => call(watchTogetherOperations.stageSelection(roomId, selection), signal),
         selectItem: (roomId, selection, signal) => call(watchTogetherOperations.selectItem(roomId, selection), signal),

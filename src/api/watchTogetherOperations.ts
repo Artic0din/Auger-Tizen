@@ -18,13 +18,16 @@ import {
     decodeSuggestionPage,
     decodeSuggestionReceipt,
     decodeWatchTogetherCapabilities,
+    isSourceFallbackReason,
     MAX_JOIN_CODE_LENGTH,
+    MAX_JOIN_TOKEN_LENGTH,
     MAX_ROOM_TOKEN_LENGTH,
     type MemberState,
     type Picker,
     type RoomAccess,
     type RoomSelection,
     type RoomSocketTicket,
+    type SourceFallbackInput,
     type GuestControlPolicy,
     type NewSuggestion,
     type SuggestionPage,
@@ -79,6 +82,11 @@ export const watchTogetherOperations = {
         return { method: "POST", path: `${BASE}/join`, retry: "safe", body: { code: trimmed }, decode: decodeRoomAccess };
     },
 
+    joinByToken: (joinToken: string): RequestSpec<RoomAccess> => {
+        if (joinToken.trim() === "" || joinToken.length > MAX_JOIN_TOKEN_LENGTH) throw new RangeError("Invalid room join token");
+        return { method: "POST", path: `${BASE}/join`, retry: "safe", body: { join_token: joinToken }, decode: decodeRoomAccess };
+    },
+
     /** The lobby state. The answer carries a fresh room token. */
     room: (roomId: string, token: string): RequestSpec<RoomAccess> =>
         ({ method: "GET", path: roomPath(roomId), retry: "safe", roomToken: roomToken(token), decode: decodeRoomAccess }),
@@ -108,6 +116,25 @@ export const watchTogetherOperations = {
     /** Returns everyone to the lobby. */
     stopPlayback: (roomId: string): RequestSpec<RoomAccess> =>
         ({ method: "POST", path: `${roomPath(roomId)}/playback/stop`, retry: "safe", decode: decodeRoomAccess }),
+
+    /** Reports an unplayable party file to switch the room to an alternate version when eligible. */
+    sourceFallback: (roomId: string, token: string, input: SourceFallbackInput): RequestSpec<RoomAccess> => {
+        if (!Number.isSafeInteger(input.selectionRevision) || input.selectionRevision < 1) throw new RangeError("Invalid selection revision");
+        if (!POSITIVE_ID.test(input.failedFileId)) throw new RangeError("Invalid failed file id");
+        if (!isSourceFallbackReason(input.reason)) throw new RangeError("Invalid source fallback reason");
+        return {
+            method: "POST",
+            path: `${roomPath(roomId)}/source-fallback`,
+            retry: "safe",
+            roomToken: roomToken(token),
+            body: {
+                selection_revision: input.selectionRevision,
+                failed_file_id: input.failedFileId,
+                reason: input.reason,
+            },
+            decode: decodeRoomAccess,
+        };
+    },
 
     setSelectionMode: (roomId: string, mode: CreatableSelectionMode): RequestSpec<RoomAccess> =>
         ({ method: "PATCH", path: `${roomPath(roomId)}/selection-mode`, retry: "safe", body: { selection_mode: mode }, decode: decodeRoomAccess }),

@@ -13,8 +13,24 @@ type Obj = ReturnType<typeof object>;
 export const ROOM_SOCKET_PROTOCOL = "silo.room.v2";
 /** Longest join code the server accepts (WatchTogetherJoinInputBody.code). */
 export const MAX_JOIN_CODE_LENGTH = 128;
+/** Longest invitation join token the server accepts (WatchTogetherJoinInputBody.join_token). */
+export const MAX_JOIN_TOKEN_LENGTH = 4096;
 /** Longest X-Room-Token the server accepts. */
 export const MAX_ROOM_TOKEN_LENGTH = 4096;
+
+/** Failure reasons eligible for POST /watch-together/rooms/{id}/source-fallback (source_fallback.go). */
+export const SOURCE_FALLBACK_REASONS = [
+    "no_alternate_version",
+    "hdr_transcode_unsupported",
+    "subtitle_conversion_unsupported",
+    "transcoding_disabled",
+] as const;
+
+export type SourceFallbackReason = (typeof SOURCE_FALLBACK_REASONS)[number];
+
+export function isSourceFallbackReason(value: string | undefined): value is SourceFallbackReason {
+    return value !== undefined && (SOURCE_FALLBACK_REASONS as readonly string[]).includes(value);
+}
 
 const CAPABILITY_STATES = ["available", "disabled", "not_configured", "unsupported"] as const;
 const PHASES = ["lobby", "playing", "ended"] as const;
@@ -367,6 +383,12 @@ export interface RoomSelection {
     readonly contentId: string;
     readonly fileId?: string;
     readonly libraryId?: string;
+}
+
+export interface SourceFallbackInput {
+    readonly selectionRevision: number;
+    readonly failedFileId: string;
+    readonly reason: SourceFallbackReason;
 }
 
 // --- Socket ticket ---
