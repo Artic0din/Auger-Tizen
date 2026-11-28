@@ -613,6 +613,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     const next = el("button", "player-button", "Play next");
     next.type = "button";
     next.setAttribute("data-focus", "play-next");
+    next.hidden = true;
     next.addEventListener("click", () => controls.playNext());
     const pickAnother = el("button", "player-button");
     pickAnother.type = "button";
@@ -722,6 +723,8 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     let drawn: string | undefined;
     let drawnBandsKey = "";
     let drawnTicksKey = "";
+    let drawnBackdropStill: string | undefined;
+    let drawnBackdropClip: string | undefined;
     let aiLanguages = false;
     let subtitlePane: SubtitlePane = { kind: "tracks" };
     /** Video's own picker, so opening it leaves the Subtitles pane as it was. */
@@ -1164,7 +1167,8 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
         if (seekPreview === undefined) thumbnail.clear();
         transport.hidden = !active || menuOpen;
         bar.setAttribute("aria-disabled", String(!active));
-        const showing = view.phase === "error" || view.phase === "completion" || prompt !== undefined ? "error" : "overlay";
+        const upNextOpen = view.phase === "completion" || prompt !== undefined;
+        const showing = view.phase === "error" || upNextOpen ? "error" : "overlay";
         failure.style.display = showing === "error" ? "block" : "none";
         overlay.style.display = showing === "overlay" ? "block" : "none";
         if (menuOpen && view.phase !== "playing" && view.phase !== "paused") {
@@ -1174,28 +1178,39 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
         alerts.classList.toggle("player-alerts-hud", menuOpen);
         spinner.classList.toggle("player-spinner-hud", menuOpen);
         tracksButton.setAttribute("aria-expanded", String(menuOpen));
-        next.hidden = true;
-        // Up Next sets the toggle and Pick Another below; hiding or removing them first would drop their focus on every redraw.
-        if (view.phase !== "completion" && prompt === undefined) {
+        keep.hidden = prompt === undefined;
+        eyebrow.hidden = !upNextOpen;
+        synopsis.hidden = !upNextOpen;
+        deck.hidden = !upNextOpen;
+        failure.classList.toggle("player-error-wall", view.phase === "error");
+        failure.classList.toggle("player-next-up", upNextOpen);
+        failureTitle.hidden = view.phase === "error";
+        const clearShuffleBanner = (): void => {
+            shuffleBadge.hidden = true;
+            shuffleError.hidden = true;
+            shuffleError.textContent = "";
+        };
+        const ensureUpNextFocus = (fallback: HTMLButtonElement): void => {
+            if (!failure.contains(document.activeElement) || (document.activeElement instanceof HTMLElement && document.activeElement.hidden)) {
+                fallback.focus();
+            }
+        };
+        // Reset Up Next-only controls and layers only when leaving Up Next; hiding them before re-applying
+        // drops Play Now's focus and retriggers its focus-color CSS transition on every playback tick.
+        if (!upNextOpen) {
+            next.hidden = true;
             autoPlay.hidden = true;
             stopShuffling.hidden = true;
             autoPlayFooter.hidden = true;
             showPickAnother(false);
+            nextSpinner.hidden = true;
+            clearShuffleBanner();
+            nextSeries.hidden = true;
+            nextMeta.hidden = true;
+            nextBackdrop.hidden = true;
+            failureTitle.classList.remove("player-next-episode-title", "player-next-named", "player-next-working");
+            ring.set(undefined, undefined);
         }
-        keep.hidden = prompt === undefined;
-        eyebrow.hidden = view.phase !== "completion" && prompt === undefined;
-        synopsis.hidden = eyebrow.hidden;
-        deck.hidden = eyebrow.hidden;
-        failure.className = view.phase === "error" ? "player-error player-error-wall" : "player-error";
-        failureTitle.hidden = view.phase === "error";
-        nextSpinner.hidden = true;
-        shuffleBadge.hidden = true;
-        shuffleError.hidden = true;
-        nextSeries.hidden = true;
-        nextMeta.hidden = true;
-        nextBackdrop.hidden = true;
-        failureTitle.classList.remove("player-next-episode-title", "player-next-named", "player-next-working");
-        ring.set(undefined, undefined);
         mark.hidden = view.phase !== "error";
         if (view.phase === "error") { back.textContent = translate("player.goBack"); delete back.dataset.symbolLabel; }
         else labelWithSymbol(back, closeIcon(), translate("upNext.close"), { size: 24, gap: 16 });
@@ -1217,18 +1232,24 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
             const cards = view.phase === "completion" ? view.deck ?? [] : prompt?.deck ?? [];
             const seconds = view.phase === "completion" ? view.countdown : prompt?.countdown;
             const nextStatus = view.phase === "completion" ? translate(view.status) : prompt?.status ?? translate("upNext.heading");
-            failure.classList.add("player-next-up");
             eyebrow.textContent = nextStatus;
             synopsis.textContent = candidate?.overview ?? "";
             const still = candidate?.hideBackdrop === true ? undefined : artworkUrl(candidate?.backdropUrl, baseUrl) ?? artworkUrl(cards.find(card => card.hideBackdrop !== true)?.backdropUrl, baseUrl);
             nextBackdrop.hidden = still === undefined;
             if (still !== undefined) {
-                nextBackdropArt.style.backgroundImage = `url("${still}")`;
+                if (drawnBackdropStill !== still) {
+                    drawnBackdropStill = still;
+                    nextBackdropArt.style.backgroundImage = `url("${still}")`;
+                }
                 // The video plays under the page, so while it does the layer leaves the preview clear (Apple draws it above).
                 const left = upNextPreviewLeft(UP_NEXT_SCREEN.width, textIsRightToLeft());
                 const right = left + UP_NEXT_PREVIEW.width;
                 const bottom = UP_NEXT_PREVIEW.top + UP_NEXT_PREVIEW.height;
-                nextBackdrop.style.clipPath = view.phase === "completion" ? "none" : `polygon(evenodd, 0px 0px, ${UP_NEXT_SCREEN.width}px 0px, ${UP_NEXT_SCREEN.width}px ${UP_NEXT_SCREEN.height}px, 0px ${UP_NEXT_SCREEN.height}px, 0px 0px, ${left}px ${UP_NEXT_PREVIEW.top}px, ${right}px ${UP_NEXT_PREVIEW.top}px, ${right}px ${bottom}px, ${left}px ${bottom}px, ${left}px ${UP_NEXT_PREVIEW.top}px)`;
+                const clipPath = view.phase === "completion" ? "none" : `polygon(evenodd, 0px 0px, ${UP_NEXT_SCREEN.width}px 0px, ${UP_NEXT_SCREEN.width}px ${UP_NEXT_SCREEN.height}px, 0px ${UP_NEXT_SCREEN.height}px, 0px 0px, ${left}px ${UP_NEXT_PREVIEW.top}px, ${right}px ${UP_NEXT_PREVIEW.top}px, ${right}px ${bottom}px, ${left}px ${bottom}px, ${left}px ${UP_NEXT_PREVIEW.top}px)`;
+                if (drawnBackdropClip !== clipPath) {
+                    drawnBackdropClip = clipPath;
+                    nextBackdrop.style.clipPath = clipPath;
+                }
             }
             const deckHeading = translate("upNext.onDeck");
             const identity = `${deckHeading}||${cards.map(card => `${card.contentId}:${card.title}:${card.backdropUrl ?? ""}:${card.hideBackdrop === true ? "1" : "0"}:${card.thumbnailPositionSeconds ?? card.watch?.positionSeconds ?? ""}:${card.durationSeconds ?? ""}`).join("|")}`;
@@ -1270,6 +1291,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
             if (view.phase !== "completion") {
                 const loading = prompt?.loading === true;
                 const failed = prompt?.failed === true;
+                clearShuffleBanner();
                 next.hidden = loading || failed || candidate === undefined;
                 labelWithSymbol(next, playIcon(), translate("upNext.playNow"), { size: 32, gap: 18 });
                 showPickAnother(false);
@@ -1280,7 +1302,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
                 failureTitle.classList.toggle("player-next-working", loading);
                 failureText.textContent = loading ? "" : failed ? translate("upNext.lookupFailed") : candidate === undefined ? translate("upNext.noNext") : "";
                 ring.set(loading || failed || candidate === undefined ? undefined : seconds, prompt?.countdownTotal);
-                if (!failure.contains(document.activeElement)) (next.hidden ? keep : next).focus();
+                ensureUpNextFocus(next.hidden ? keep : next);
                 spinnerTimer.reset();
                 spinner.hidden = true;
                 status.hidden = true;
@@ -1310,9 +1332,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
             failureText.textContent = working ? "" : view.state === "failed" ? translate(view.failure === "session" ? "errors.apple.playback.invalidSample" : "upNext.lookupFailedAlone") : view.next?.title ?? translate(view.shuffle === true ? "upNext.shuffleDone" : "upNext.noNext");
             if (view.countdown !== undefined) failureText.textContent = "";
             ring.set(view.countdown, AUTOPLAY_COUNTDOWN_SECONDS);
-            if (!failure.contains(document.activeElement) || (document.activeElement as HTMLElement).hidden) {
-                (!next.hidden ? next : !retry.hidden ? retry : back).focus();
-            }
+            ensureUpNextFocus(!next.hidden ? next : !retry.hidden ? retry : back);
             spinnerTimer.reset();
             spinner.hidden = true;
             status.hidden = true;
@@ -1320,7 +1340,6 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
         }
         if (view.phase === "error") {
             stopEndTick();
-            failure.classList.remove("player-next-up");
             // PlayerViewModel.retryButtonTitle (silo-apple 3289bedb, PlayerViewModel.swift:518-520): lost connection uses "Try again", other errors use "Retry".
             retry.textContent = translate(view.error.kind === "network" && view.error.noResponse !== true ? "common.tryAgain" : "common.retry");
             retry.hidden = view.error.kind !== "settings" && !view.retryable;
@@ -2007,7 +2026,11 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     };
 
     /** What Select would act on beyond the focused control: a prompt or mode that appears mid-press replaces the press's action. */
-    const selectContext = (): string => [skipKind, skipTarget, view.phase, view.phase === "playing" || view.phase === "paused" ? view.upNext !== undefined : false, menuOpen, timeline, holdSeeking, seekPreview !== undefined, holdSeeking ? undefined : autoRate, overlay.classList.contains("player-overlay-hidden"), skipUsable(), bufferingButtons().length, bufferingTarget].join("|");
+    const selectContext = (): string => {
+        // While Up Next is open, background skip markers and overlay-hide timers must not cancel a held Select press.
+        if (view.phase === "completion" || ((view.phase === "playing" || view.phase === "paused") && view.upNext !== undefined)) return "up-next";
+        return [skipKind, skipTarget, view.phase, false, menuOpen, timeline, holdSeeking, seekPreview !== undefined, holdSeeking ? undefined : autoRate, overlay.classList.contains("player-overlay-hidden"), skipUsable(), bufferingButtons().length, bufferingTarget].join("|");
+    };
     const onKey = (event: KeyboardEvent, released = false): void => {
         const key = physicalKey(event);
         // Any other key, remote or not, ends a held Select.

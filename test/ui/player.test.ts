@@ -5447,3 +5447,330 @@ test("Chapters draws single-line rows with play symbol for current chapter and u
         assert.deepEqual(logs, []);
     } finally { await page.close(); }
 });
+
+const UP_NEXT_EPISODE = {
+    contentId: "episode:s1e13",
+    fileId: "43",
+    title: "Harbor Lights chapter 1.3",
+    startSeconds: 0,
+    episode: true as const,
+    seriesTitle: "Harbor Lights",
+    seasonNumber: 1,
+    episodeNumber: 13,
+    overview: "A storm closes the harbor.",
+    airDate: "2022-02-18",
+    runtimeMinutes: 57,
+    backdropUrl: "/images/harbor-113.jpg",
+};
+
+const UP_NEXT_SHUFFLE_COMPLETION: Extract<PlaybackView, { phase: "completion" }> = {
+    phase: "completion",
+    status: "upNext.headingShuffle",
+    state: "ready",
+    retryable: false,
+    next: UP_NEXT_EPISODE,
+    shuffle: true,
+    shuffleScopeLabel: "Season 1",
+    shuffleActionError: "upNext.pickAnotherFailed",
+    countdown: 10,
+    autoNext: true,
+};
+
+const UP_NEXT_OBSERVED_SELECTORS = [
+    ".player-error",
+    '[data-focus="play-next"]',
+    ".player-next-backdrop",
+    ".player-countdown",
+    ".player-next-series",
+    ".player-next-meta",
+    ".player-next-spinner",
+    ".player-shuffle-badge",
+    ".player-shuffle-error",
+    ".player-error .player-title",
+] as const;
+
+async function stubUpNextImages(page: Page): Promise<void> {
+    await page.route("**/images/**", route => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' }));
+}
+
+async function startUpNextObserver(page: Page, selectors: readonly string[] = UP_NEXT_OBSERVED_SELECTORS): Promise<void> {
+    await page.evaluate((targetSelectors) => {
+        const win = window as typeof window & {
+            __upNextEvents?: string[];
+            __upNextMutations?: string[];
+            __upNextObserver?: MutationObserver;
+        };
+        const events: string[] = [];
+        const mutations: string[] = [];
+        win.__upNextEvents = events;
+        win.__upNextMutations = mutations;
+        const playNext = document.querySelector<HTMLElement>('[data-focus="play-next"]')!;
+        for (const type of ["blur", "focus", "focusout", "transitionrun", "transitionstart"] as const) {
+            playNext.addEventListener(type, () => events.push(type));
+        }
+        const observer = new MutationObserver((records) => {
+            for (const record of records) {
+                if (record.type !== "attributes" || record.attributeName === null || !(record.target instanceof Element)) continue;
+                const current = record.target.getAttribute(record.attributeName);
+                if (current !== record.oldValue) {
+                    const tag = record.target.getAttribute("data-focus") ?? record.target.className;
+                    mutations.push(`${tag}:${record.attributeName}:${record.oldValue ?? "null"}->${current ?? "null"}`);
+                }
+            }
+        });
+        for (const selector of targetSelectors) {
+            const node = document.querySelector(selector);
+            if (node !== null) observer.observe(node, { attributes: true, attributeOldValue: true, attributeFilter: ["hidden", "class"] });
+        }
+        win.__upNextObserver = observer;
+    }, [...selectors]);
+}
+
+async function stopUpNextObserver(page: Page): Promise<{ events: string[]; mutations: string[] }> {
+    return page.evaluate(() => {
+        const win = window as typeof window & {
+            __upNextEvents?: string[];
+            __upNextMutations?: string[];
+            __upNextObserver?: MutationObserver;
+        };
+        win.__upNextObserver?.disconnect();
+        return { events: win.__upNextEvents ?? [], mutations: win.__upNextMutations ?? [] };
+    });
+}
+
+async function settlePlayNextFocus(page: Page): Promise<{ backgroundColor: string; color: string }> {
+    return page.locator('[data-focus="play-next"]').evaluate(node => {
+        for (const animation of node.getAnimations()) animation.finish();
+        node.getBoundingClientRect();
+        const css = getComputedStyle(node);
+        return { backgroundColor: css.backgroundColor, color: css.color };
+    });
+}
+
+async function readPlayNextState(page: Page): Promise<{ focused: boolean; animations: number; backgroundColor: string; color: string }> {
+    return page.locator('[data-focus="play-next"]').evaluate(node => {
+        const css = getComputedStyle(node);
+        return {
+            focused: document.activeElement === node,
+            animations: node.getAnimations().length,
+            backgroundColor: css.backgroundColor,
+            color: css.color,
+        };
+    });
+}
+
+async function holdEnterOnPlayNextAcross(page: Page, redraws: () => Promise<void>): Promise<void> {
+    await page.evaluate(() => { window.player.commands.length = 0; });
+    assert.equal(await focused(page), "play-next");
+    await keyEvent(page, "keydown", ENTER);
+    assert.equal(await page.locator('[data-focus="play-next"]').evaluate(node => node.hasAttribute("data-pressed")), true);
+    await redraws();
+    assert.equal(await focused(page), "play-next");
+    assert.equal(await page.locator('[data-focus="play-next"]').evaluate(node => node.hasAttribute("data-pressed")), true);
+    assert.deepEqual(await commands(page), []);
+    await keyEvent(page, "keyup", ENTER);
+    assert.deepEqual(await commands(page), ["playNext"]);
+}
+
+test("Up Next Play Now stays focused and steady without blur, transition, or DOM churn during pre-end ticks (#991)", async () => {
+    const { page, logs } = await open();
+    try {
+        await stubUpNextImages(page);
+        await show(page, { ...playing(TRACKS), positionSeconds: 700, upNext: { next: UP_NEXT_EPISODE, deck: [], countdown: 30, countdownTotal: 30, status: "Up Next" } });
+        assert.equal(await focused(page), "play-next");
+        assert.deepEqual(await settlePlayNextFocus(page), { backgroundColor: "rgb(255, 255, 255)", color: "rgb(0, 0, 0)" });
+        await page.clock.runFor(50);
+
+        await startUpNextObserver(page);
+        for (const tick of [
+            { phase: "playing" as const, positionSeconds: 701, countdown: 29 },
+            { phase: "playing" as const, positionSeconds: 702, countdown: 28 },
+            { phase: "paused" as const, positionSeconds: 702, countdown: 27 },
+        ]) {
+            await show(page, {
+                ...playing(TRACKS),
+                phase: tick.phase,
+                positionSeconds: tick.positionSeconds,
+                upNext: { next: UP_NEXT_EPISODE, deck: [], countdown: tick.countdown, countdownTotal: 30, status: "Up Next" },
+            });
+            assert.deepEqual(await readPlayNextState(page), { focused: true, animations: 0, backgroundColor: "rgb(255, 255, 255)", color: "rgb(0, 0, 0)" });
+            await page.clock.runFor(50);
+        }
+        // Background overlay-hide timer firing while Up Next is open also leaves Play Now steady.
+        await page.clock.runFor(5000);
+        assert.deepEqual(await readPlayNextState(page), { focused: true, animations: 0, backgroundColor: "rgb(255, 255, 255)", color: "rgb(0, 0, 0)" });
+        assert.deepEqual(await stopUpNextObserver(page), { events: [], mutations: [] });
+
+        // Consecutive pre-end loading ticks also avoid flipping spinner/title visibility or classes.
+        await show(page, { ...playing(TRACKS), positionSeconds: 703, upNext: { next: undefined, deck: [], countdown: undefined, status: "Up Next", loading: true } });
+        await page.clock.runFor(50);
+        await startUpNextObserver(page, [".player-next-spinner", ".player-error .player-title"]);
+        await show(page, { ...playing(TRACKS), positionSeconds: 704, upNext: { next: undefined, deck: [], countdown: undefined, status: "Up Next", loading: true } });
+        assert.deepEqual((await stopUpNextObserver(page)).mutations, []);
+        assert.deepEqual(logs, []);
+    } finally { await page.close(); }
+});
+
+test("Up Next Play Now stays focused and steady during completion countdown ticks (#991)", async () => {
+    const { page, logs } = await open();
+    try {
+        await stubUpNextImages(page);
+        const baseCompletion: Extract<PlaybackView, { phase: "completion" }> = {
+            ...UP_NEXT_SHUFFLE_COMPLETION,
+            shuffleActionError: undefined,
+        };
+        await show(page, baseCompletion);
+        assert.equal(await focused(page), "play-next");
+        assert.deepEqual(await settlePlayNextFocus(page), { backgroundColor: "rgb(255, 255, 255)", color: "rgb(0, 0, 0)" });
+        await page.clock.runFor(50);
+
+        await startUpNextObserver(page);
+        for (const countdown of [9, 8]) {
+            await show(page, { ...baseCompletion, countdown });
+            assert.deepEqual(await readPlayNextState(page), { focused: true, animations: 0, backgroundColor: "rgb(255, 255, 255)", color: "rgb(0, 0, 0)" });
+            await page.clock.runFor(50);
+        }
+        assert.deepEqual(await stopUpNextObserver(page), { events: [], mutations: [] });
+
+        // Consecutive completion resolving ticks avoid flipping spinner/badge/title classes.
+        await show(page, { phase: "completion", status: "upNext.headingShuffle", state: "resolving", next: undefined, retryable: false, shuffle: true, shuffleScopeLabel: "Movies" });
+        await page.clock.runFor(50);
+        await startUpNextObserver(page, [".player-next-spinner", ".player-shuffle-badge", ".player-error .player-title"]);
+        await show(page, { phase: "completion", status: "upNext.headingShuffle", state: "resolving", next: undefined, retryable: false, shuffle: true, shuffleScopeLabel: "Movies" });
+        assert.deepEqual((await stopUpNextObserver(page)).mutations, []);
+        assert.deepEqual(logs, []);
+    } finally { await page.close(); }
+});
+
+test("Select held on Up Next Play Now across playback, marker, timer, and completion redraws activates playNext once (#991)", async () => {
+    const { page, logs } = await open();
+    try {
+        await stubUpNextImages(page);
+        const creditsMarker: SkipMarker = { kind: "credits", startSeconds: 700, endSeconds: 730 };
+        const preEndView = { ...playing(TRACKS), positionSeconds: 700, upNext: { next: UP_NEXT_EPISODE, deck: [], countdown: 30, countdownTotal: 30, status: "Up Next" } };
+        const completionReady: Extract<PlaybackView, { phase: "completion" }> = {
+            phase: "completion",
+            status: "upNext.headingEnded",
+            state: "ready",
+            retryable: false,
+            next: UP_NEXT_EPISODE,
+            countdown: 10,
+            autoNext: true,
+        };
+
+        await show(page, preEndView);
+        await holdEnterOnPlayNextAcross(page, async () => {
+            await show(page, { ...preEndView, positionSeconds: 701, skipMarker: creditsMarker, upNext: { ...preEndView.upNext, countdown: 29 } });
+            await show(page, { ...preEndView, phase: "paused", positionSeconds: 701, skipMarker: undefined, upNext: { ...preEndView.upNext, countdown: 28 } });
+            await page.clock.runFor(5000);
+            await show(page, { ...preEndView, positionSeconds: 702, upNext: { ...preEndView.upNext, countdown: 27 } });
+        });
+
+        // Reaching EOF into ready completion while holding Enter on Play Now also preserves the press.
+        await show(page, preEndView);
+        await holdEnterOnPlayNextAcross(page, async () => {
+            await show(page, completionReady);
+        });
+
+        await show(page, completionReady);
+        await holdEnterOnPlayNextAcross(page, async () => {
+            await show(page, { ...completionReady, countdown: 9 });
+        });
+        assert.deepEqual(logs, []);
+    } finally { await page.close(); }
+});
+
+test("Up Next moves focus cleanly when Play Now becomes unavailable and cleans up all Up Next layers on exit (#991)", async () => {
+    const { page, logs } = await open();
+    try {
+        await stubUpNextImages(page);
+
+        // Pre-end fallbacks: loading, failed, and no candidate move focus to Keep Watching.
+        for (const fallback of [
+            { next: undefined, deck: [], countdown: undefined, status: "Up Next", loading: true },
+            { next: undefined, deck: [], countdown: undefined, status: "Up Next", failed: true },
+            { next: undefined, deck: [], countdown: undefined, status: "Up Next" },
+        ]) {
+            await show(page, playing(TRACKS));
+            await show(page, { ...playing(TRACKS), upNext: { next: UP_NEXT_EPISODE, deck: [], countdown: 30, status: "Up Next" } });
+            assert.equal(await focused(page), "play-next");
+            await show(page, { ...playing(TRACKS), upNext: fallback });
+            assert.equal(await page.locator('[data-focus="play-next"]').isHidden(), true);
+            assert.equal(await focused(page), "keep-watching");
+        }
+
+        // Completion fallbacks: retryable failure -> Retry; non-retryable failure / resolving / ready-without-next -> Close.
+        for (const scenario of [
+            { view: { phase: "completion" as const, status: "upNext.headingEnded" as const, state: "failed" as const, retryable: true, next: undefined }, expectedFocus: "settings-retry" },
+            { view: { phase: "completion" as const, status: "upNext.headingEnded" as const, state: "failed" as const, retryable: false, next: undefined }, expectedFocus: "back" },
+            { view: { phase: "completion" as const, status: "upNext.headingEnded" as const, state: "resolving" as const, retryable: false, next: undefined }, expectedFocus: "back" },
+            { view: { phase: "completion" as const, status: "upNext.headingFinished" as const, state: "ready" as const, retryable: false, next: undefined }, expectedFocus: "back" },
+        ]) {
+            await show(page, playing(TRACKS));
+            await show(page, { phase: "completion", status: "upNext.headingEnded", state: "ready", retryable: false, next: UP_NEXT_EPISODE, countdown: 10, autoNext: true });
+            assert.equal(await focused(page), "play-next");
+            await show(page, scenario.view);
+            assert.equal(await page.locator('[data-focus="play-next"]').isHidden(), true);
+            assert.equal(await focused(page), scenario.expectedFocus);
+        }
+
+        // Completion shuffle badges and errors do not leak into a subsequent pre-end Up Next card.
+        await show(page, UP_NEXT_SHUFFLE_COMPLETION);
+        assert.equal(await page.locator(".player-shuffle-badge").isHidden(), false);
+        assert.equal(await page.locator(".player-shuffle-error").isHidden(), false);
+        await show(page, { ...playing(TRACKS), upNext: { next: UP_NEXT_EPISODE, deck: [], countdown: 30, status: "Up Next" } });
+        assert.equal(await page.locator(".player-shuffle-badge").isHidden(), true);
+        assert.equal(await page.locator(".player-shuffle-error").isHidden(), true);
+
+        const assertUpNextCleanedUp = async (): Promise<void> => {
+            const state = await page.evaluate(() => {
+                const failure = document.querySelector<HTMLElement>(".player-error")!;
+                const title = failure.querySelector<HTMLElement>(".player-title")!;
+                const hiddenSelectors = [
+                    '[data-focus="play-next"]',
+                    ".player-next-backdrop",
+                    ".player-countdown",
+                    ".player-next-spinner",
+                    ".player-shuffle-badge",
+                    ".player-shuffle-error",
+                    ".player-next-series",
+                    ".player-next-meta",
+                    ".player-autoplay-footer",
+                ];
+                return {
+                    hasNextUpClass: failure.classList.contains("player-next-up"),
+                    pickAnotherCount: document.querySelectorAll('[data-focus="pick-another"]').length,
+                    allHidden: hiddenSelectors.every(selector => document.querySelector<HTMLElement>(selector)?.hidden === true),
+                    leakedTitleClasses: ["player-next-episode-title", "player-next-named", "player-next-working"].filter(name => title.classList.contains(name)),
+                };
+            });
+            assert.deepEqual(state, { hasNextUpClass: false, pickAnotherCount: 0, allHidden: true, leakedTitleClasses: [] });
+        };
+
+        // Leave Up Next -> normal playback.
+        await show(page, UP_NEXT_SHUFFLE_COMPLETION);
+        await show(page, playing(TRACKS));
+        assert.equal(await page.locator(".player-error").evaluate(node => getComputedStyle(node).display), "none");
+        await assertUpNextCleanedUp();
+        assert.equal(await focused(page), "position");
+
+        // Leave Up Next -> error wall.
+        await show(page, { ...playing(TRACKS), upNext: { next: UP_NEXT_EPISODE, deck: [], countdown: 30, status: "Up Next" } });
+        await show(page, { phase: "error", title: "The Movie", error: { kind: "network" }, retryable: true });
+        assert.equal(await page.locator(".player-error").evaluate(node => node.classList.contains("player-error-wall")), true);
+        await assertUpNextCleanedUp();
+        assert.equal(await focused(page), "settings-retry");
+
+        // Leave Up Next -> loading and closed.
+        await show(page, { ...playing(TRACKS), upNext: { next: UP_NEXT_EPISODE, deck: [], countdown: 30, status: "Up Next" } });
+        await show(page, { phase: "loading", title: "Next" });
+        await assertUpNextCleanedUp();
+        assert.equal(await focused(page), "player");
+
+        await show(page, { ...playing(TRACKS), upNext: { next: UP_NEXT_EPISODE, deck: [], countdown: 30, status: "Up Next" } });
+        await show(page, { phase: "closed" });
+        assert.equal(await page.locator(".player-error").evaluate(node => getComputedStyle(node).display), "none");
+        await assertUpNextCleanedUp();
+        assert.deepEqual(logs, []);
+    } finally { await page.close(); }
+});
