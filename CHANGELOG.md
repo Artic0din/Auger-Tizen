@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.19.2] - 2026-11-28
+
+### Fixes
+
+- **Playback**: Stop Up Next Play Now button from flashing during playback ([#995](https://github.com/Artic0din/Auger-Tizen/pull/995), [`eff13e40`](https://github.com/Artic0din/Auger-Tizen/commit/eff13e40))
+
 ## [0.19.1] - 2026-11-28
 
 ### Fixes
