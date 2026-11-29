@@ -3404,6 +3404,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         attempt.buffering = false;
         attempt.resuming = true;
         this.showLoading(attempt, "reconnecting");
+        if (this.isSyncedWatchParty(attempt)) this.publishWatchPartySnapshot();
         this.arm(attempt, false, attempt.replacementBody === undefined ? "replan" : "start");
     }
 
@@ -3426,6 +3427,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         }
         this.closeTransport();
         attempt.started = false;
+        if (this.isSyncedWatchParty(attempt)) this.publishWatchPartySnapshot();
         const action = recovery.retryLater(this.deps.clock.now());
         if (action.kind === "give_up") {
             enterStage(attempt.trace, "reconnect");
@@ -3460,6 +3462,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         attempt.started = false;
         attempt.resuming = true;
         this.showLoading(attempt, "reconnecting");
+        if (this.isSyncedWatchParty(attempt)) this.publishWatchPartySnapshot();
         this.arm(attempt, false, "start", true);
     }
 
@@ -3711,17 +3714,23 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 recovery?.end(false, this.deps.clock.now());
                 this.fail(attempt, { kind: "installation_changed" }, false);
                 return;
-            case "ended":
+            case "ended": {
                 recovery?.end(false, this.deps.clock.now());
+                const isWatchParty = this.isSyncedWatchParty(attempt);
                 this.resetWatchPartyState(false);
                 this.leave(attempt, "abandon");
                 if (this.attempt !== attempt) {
                     return;
                 }
                 this.attempt = undefined;
+                if (isWatchParty) {
+                    this.watchPartyAdapter.update(EMPTY_WATCH_PARTY_SNAPSHOT);
+                    this.watchPartyAdapter.playerDidExit();
+                }
                 this.show({ phase: "closed" });
                 this.deps.exits.onEnd("ended_by_server");
                 return;
+            }
             case "revoked":
                 recovery?.end(false, this.deps.clock.now());
                 this.fail(attempt, { kind: "revoked" }, false);
@@ -3746,6 +3755,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         this.shownError = error;
         this.show({ phase: "error", title: attempt.request.title, error, retryable: true });
         if (this.isSyncedWatchParty(attempt)) {
+            this.watchPartyAdapter.update(EMPTY_WATCH_PARTY_SNAPSHOT);
             this.watchPartyAdapter.notifyFailure("network", translate("player.error.connectionLost"));
         }
     }
@@ -4815,9 +4825,12 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             return snapshot;
         }
         if (Math.abs(drift) <= IN_PLACE_SEEK_SECONDS) this.watchPartyReloadBudget.settle();
+        const roomPos = Math.max(0, snapshot.sourceTime + drift);
+        if (Math.abs(drift) > IN_PLACE_SEEK_SECONDS && !this.watchPartyTargetReachableInPlace(roomPos)) {
+            return this.loadWatchPartyCorrection(roomPos, context);
+        }
         const led = this.watchPartyInPlaceCatchup.step(drift, snapshot.sourceTime, nowMs);
         if (led === undefined) return snapshot;
-        const roomPos = Math.max(0, snapshot.sourceTime + drift);
         const target = this.watchPartyTargetReachableInPlace(led)
             ? led
             : this.watchPartyTargetReachableInPlace(roomPos)

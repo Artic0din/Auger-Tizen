@@ -838,6 +838,7 @@ export class WatchPartyHub {
                 if (status === "connected") this.refreshSuggestions();
             },
             tick: () => { this.sync.onSocketTick(); },
+            clockUpdated: () => { this.sync.onClockUpdated(); },
             end: reason => { this.terminate(reason); },
         }, { socket: this.options.socket ?? browserSocket, clock: this.options.clock ?? systemClock });
     }

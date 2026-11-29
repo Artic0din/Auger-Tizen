@@ -52,6 +52,8 @@ export interface RoomHandlers {
     end(reason: RoomEnd): void;
     /** Called on open and every 500ms while open for synchronized playback heartbeats. */
     tick?(): void;
+    /** Called when a pong updates the estimated server clock offset. */
+    clockUpdated?(): void;
 }
 
 export interface RoomConnectionDeps {
@@ -293,7 +295,10 @@ export class RoomConnection {
                         return;
                     }
                     if (message.type === "pong") {
-                        if (this.clock.record(message.clientSentAt, message.serverReceivedAt, message.serverSentAt, receivedAt)) samples++;
+                        if (this.clock.record(message.clientSentAt, message.serverReceivedAt, message.serverSentAt, receivedAt)) {
+                            samples++;
+                            this.handlers.clockUpdated?.();
+                        }
                     } else this.handlers.message(message);
                 };
                 tick();
