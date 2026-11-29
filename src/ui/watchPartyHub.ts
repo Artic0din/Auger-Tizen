@@ -552,8 +552,7 @@ export class WatchPartyHub {
         return added;
     }
 
-    /** Build the Watch Party PlayRequest for an active playback context. */
-    playbackRequestFor(context: WatchPartyPlaybackContext): PlayRequest {
+    private basePlaybackRequestFor(context: WatchPartyPlaybackContext): PlayRequest {
         const title = this.state.selected !== undefined && this.state.selected.contentId === context.contentId
             ? this.state.selected.title()
             : translate("watchParty.title");
@@ -564,6 +563,13 @@ export class WatchPartyHub {
             startSeconds: context.startPosition,
             allowAlternateVersions: false,
             watchParty: true,
+        };
+    }
+
+    /** Build the Watch Party PlayRequest for an active playback context. */
+    playbackRequestFor(context: WatchPartyPlaybackContext): PlayRequest {
+        return {
+            ...this.basePlaybackRequestFor(context),
             watchPartyContext: context,
         };
     }
@@ -572,7 +578,11 @@ export class WatchPartyHub {
     resume(): void {
         const context = this.playbackContext();
         if (context === undefined) return;
-        this.options.onPlay?.(this.playbackRequestFor(context));
+        this.options.onPlay?.(
+            this.options.onPlaybackContextChange === undefined
+                ? this.basePlaybackRequestFor(context)
+                : this.playbackRequestFor(context),
+        );
     }
 
     async stopPlayback(): Promise<boolean> {

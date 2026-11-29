@@ -4423,8 +4423,9 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     }
 
     private clearWatchPartySettleCancels(): void {
-        for (const cancel of this.watchPartySettleCancels) cancel();
+        const cancels = Array.from(this.watchPartySettleCancels);
         this.watchPartySettleCancels.clear();
+        for (const cancel of cancels) cancel();
     }
 
     private resetWatchPartyState(clearError: boolean): void {
@@ -4869,15 +4870,19 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         }
         const deadlineMs = this.deps.clock.now() + ROOM_SEEK_SETTLE_TIMEOUT_MS;
         return new Promise<void>((resolve, reject) => {
-            let cancel: (() => void) | undefined;
-            const cleanup = (): void => {
-                if (cancel !== undefined) {
-                    this.watchPartySettleCancels.delete(cancel);
-                    cancel = undefined;
-                }
+            let cancelTimer: (() => void) | undefined;
+            let settled = false;
+            const finish = (outcome: () => void): void => {
+                if (settled) return;
+                settled = true;
+                this.watchPartySettleCancels.delete(abort);
+                cancelTimer?.();
+                cancelTimer = undefined;
+                outcome();
             };
+            const abort = (): void => { finish(() => reject(new WatchPartyPlaybackError("invalidated"))); };
             const poll = (): void => {
-                cleanup();
+                cancelTimer = undefined;
                 if (
                     this.attempt !== attempt
                     || !attempt.live
@@ -4887,22 +4892,21 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                     || attempt.restoring
                     || this.shownError !== undefined
                 ) {
-                    reject(new WatchPartyPlaybackError("invalidated"));
+                    finish(() => reject(new WatchPartyPlaybackError("invalidated")));
                     return;
                 }
                 if (ready()) {
-                    resolve();
+                    finish(resolve);
                     return;
                 }
                 if (this.deps.clock.now() >= deadlineMs) {
-                    reject(new WatchPartyPlaybackError("not_ready"));
+                    finish(() => reject(new WatchPartyPlaybackError("not_ready")));
                     return;
                 }
-                cancel = this.deps.clock.schedule(poll, ROOM_SEEK_POLL_MS);
-                this.watchPartySettleCancels.add(cancel);
+                cancelTimer = this.deps.clock.schedule(poll, ROOM_SEEK_POLL_MS);
             };
-            cancel = this.deps.clock.schedule(poll, ROOM_SEEK_POLL_MS);
-            this.watchPartySettleCancels.add(cancel);
+            this.watchPartySettleCancels.add(abort);
+            cancelTimer = this.deps.clock.schedule(poll, ROOM_SEEK_POLL_MS);
         });
     }
 

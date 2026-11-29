@@ -811,3 +811,141 @@ test("solo playback remains unaffected when Watch Party infrastructure is presen
     assert.equal(afterEof.phase, "completion");
     controller.destroy();
 });
+
+test("premature stream completion during a waiting room seek rejects the settle waiter so commands resume after remount", async () => {
+    const rig = await setupParty({ durationSeconds: 1800 });
+    rig.playbackServer.next.push({
+        durationSeconds: 1800,
+        effectiveFileId: "42",
+        serverFeatures: ["buffering_quality_v1", "fixed_media_file_v1"],
+        timeline: {
+            source_start_seconds: 120,
+            player_start_seconds: 120,
+            timeline_offset_seconds: 0,
+            seekable_start_seconds: 0,
+            seekable_end_seconds: 1800,
+        },
+    });
+    const firstSessionId = await mountPartyPlayback(rig);
+    const socket = rig.sockets[rig.sockets.length - 1]!;
+    rig.snapshotFrames({ attached_session_id: firstSessionId });
+    await settle();
+
+    // Start a room seek whose AVPlay seekTo does not complete before premature EOF remounts playback.
+    socket.frame({
+        type: "transport_command",
+        command: wireCommand({
+            commandId: "cmd-seek-before-eof",
+            sessionId: firstSessionId,
+            action: "seek",
+            positionSeconds: 600,
+            playbackState: "waiting",
+            executeAt: rig.clock.now(),
+            issuedAt: rig.clock.now(),
+        }, rig.clock.now()),
+    });
+    await rig.clock.advance(0);
+    assert.ok(rig.avplay.calls.some(call => call.startsWith("seekTo 600000")));
+
+    // Premature EOF at 120s (< 1800s duration) remounts playback and calls clearWatchPartySettleCancels().
+    rig.avplay.listener?.onstreamcompleted();
+    await settle();
+    assert.equal(rig.hub.state.error, undefined);
+
+    // Complete the abandoned AVPlay seek so deferred closeTransport() opens the replacement transport.
+    rig.avplay.finishSeek();
+    await rig.clock.advance(0);
+    await settle();
+
+    rig.avplay.finishPrepare();
+    await rig.clock.advance(0);
+    if (rig.avplay.calls[rig.avplay.calls.length - 1]?.startsWith("seekTo") === true) {
+        rig.avplay.finishSeek();
+        await rig.clock.advance(0);
+    }
+    const replacementSessionId = [...rig.playbackServer.sessions.keys()].pop()!;
+    assert.notEqual(replacementSessionId, firstSessionId);
+
+    rig.snapshotFrames({ attached_session_id: replacementSessionId });
+    await rig.clock.advance(0);
+    // Because waitForWatchPartySettle rejected on remount, applyingCommandId cleared and cmd-seek-before-eof retries on the replacement session.
+    assert.ok(rig.avplay.calls[rig.avplay.calls.length - 1]?.startsWith("seekTo 600000"));
+    rig.avplay.finishSeek();
+    await rig.clock.advance(COMMAND_REPORT_QUIET_MS + READY_RETRY_MS);
+    assert.ok(rig.sentOf("ready", socket).some(msg => msg.command_id === "cmd-seek-before-eof" && msg.session_id === replacementSessionId));
+
+    socket.frame({
+        type: "transport_command",
+        command: wireCommand({
+            commandId: "cmd-play-after-remount",
+            sessionId: replacementSessionId,
+            action: "play",
+            positionSeconds: 600,
+            playbackState: "playing",
+            executeAt: rig.clock.now(),
+            issuedAt: rig.clock.now() + 10,
+        }, rig.clock.now()),
+    });
+    rig.snapshotFrames({ attached_session_id: replacementSessionId, playback_state: "playing", is_paused: false, anchor_position_seconds: 600 });
+    await rig.clock.advance(0);
+    await rig.clock.advance(COMMAND_REPORT_QUIET_MS + STATE_REPORT_INTERVAL_MS);
+
+    assert.equal(rig.avplay.state, "PLAYING");
+    assert.ok(rig.sentOf("state_report", socket).some(msg => msg.command_id === "cmd-play-after-remount" && msg.session_id === replacementSessionId && msg.is_ready === true));
+
+    rig.controller.destroy();
+    rig.hub.stop();
+    assert.equal(rig.clock.scheduled, 0);
+});
+
+test("WatchPartyHub.resume omits watchPartyContext without onPlaybackContextChange while playbackRequestFor preserves it", async () => {
+    const h = await connected();
+    await signIn(h);
+    const played: ReturnType<WatchPartyHub["playbackRequestFor"]>[] = [];
+    const api: WatchPartyApi = {
+        ...unusedLobbyOperations,
+        serverUrl: "https://silo.example",
+        capabilities: async () => roomCapabilities({ staged_selection: true, stop_playback: true }),
+        playbackCapabilities: async () => playbackCapabilities(),
+        createRoom: async () => roomAccess(wireRoom()),
+        joinByCode: async () => roomAccess(wireRoom()),
+        closeRoom: async () => undefined,
+        room: async () => roomAccess(wireRoom()),
+        item: async () => decodeItemDetail({ ...fixture("get_catalog_item_ok"), id: "movie-1", title: "Solaris" }),
+    };
+
+    const unboundHub = new WatchPartyHub(api, () => undefined, {
+        supported: true,
+        clock: h.clock,
+        onPlay: req => { played.push(req); },
+    });
+    await unboundHub.check();
+    await unboundHub.join("K7M2QX");
+    await settle();
+    const ctx = unboundHub.playbackContext();
+    assert.ok(ctx !== undefined);
+    assert.equal(played.length, 0);
+    assert.equal(unboundHub.playbackRequestFor(ctx).watchPartyContext?.roomId, ctx.roomId);
+
+    unboundHub.resume();
+    assert.equal(played.length, 1);
+    assert.equal(played[0]?.watchParty, true);
+    assert.equal(played[0]?.watchPartyContext, undefined);
+    unboundHub.stop();
+
+    const boundPlayed: ReturnType<WatchPartyHub["playbackRequestFor"]>[] = [];
+    const boundHub = new WatchPartyHub(api, () => undefined, {
+        supported: true,
+        clock: h.clock,
+        onPlay: req => { boundPlayed.push(req); },
+        onPlaybackContextChange: () => undefined,
+    });
+    await boundHub.check();
+    await boundHub.join("K7M2QX");
+    await settle();
+    assert.equal(boundPlayed.length, 0);
+    boundHub.resume();
+    assert.equal(boundPlayed.length, 1);
+    assert.equal(boundPlayed[0]?.watchPartyContext?.roomId, boundHub.playbackContext()?.roomId);
+    boundHub.stop();
+});
