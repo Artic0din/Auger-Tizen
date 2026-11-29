@@ -155,7 +155,7 @@ File pointers are repository-relative.
 | Info / stats HUD | 🟡 | ✅ | ✅ | The player panel has Info and Stats tabs. Stats show the playback plan (engine, protocol, codecs, resolution, configured bitrate), not measured buffer, network or frame figures ([Player HUD](docs/player-hud.md)). Apple: `TVPlayerInfoHUD`. Android: `TvPlayerHud` |
 | In-player aspect mode, auto-play switch, subtitle appearance and delay | 🟡 | ✅ | ✅ | #103. The Video tab has Aspect (Fit, Stretch) and Auto-play next, and the Subtitles tab has Appearance and Delay. Fill is missing: AVPlay has no crop mode for it. Apple: `TVPlayerInfoHUD`. Android: `TvPlayerHud` |
 | HDR, Dolby Vision, 4K, audio passthrough | 🟡 | ✅ | ✅ | HDR10 is claimed when `webapis.avinfo.isHdrTvSupport()` is true and the HDR setting is on. HDR10+ and HLG stay unclaimed: the probe is one boolean, and Samsung does not document those formats for every Tizen 8.0 TV. Dolby Vision is not a Playback row: Samsung exposes no Dolby Vision support check and this client claims no Dolby Vision profile. Resolution is 2160p when `webapis.productinfo.isUdPanelSupported()` returns true, and 1080p otherwise. No passthrough and no DTS (`src/player/capabilities.ts`). Android: `MediaCodecCapabilitiesProbe`, `DisplayHdrProbe`, `AudioCapabilityManager`; Dolby Vision profiles are 🟡 in silo-android |
-| Watch Party | 🚧 | 🟡 | 🟡 | #54. Apple: opt-in under Extra Features. Android: experimental, behind Settings → Experimental → Watch Party |
+| Watch Party | 🟡 | 🟡 | 🟡 | #54. Off by default under Extra Features; synchronized AVPlay playback, in-player capsule, permission gating, and room panel are built (`docs/features/watch-party.md`), pending mixed-client live validation on a physical Samsung S95C. Apple: opt-in under Extra Features. Android: experimental, behind Settings → Experimental → Watch Party |
 | Phone "Play on TV" / remote control | ➖ | ✅ | ✅ | Apple: `TVControlReceiver`. Android: `TvSiloCastReceiver` |
 | Smart Hub / Top Shelf row | ➖ | ✅ | ✅ | Apple: [`iosApp/TopShelf`](https://github.com/Silo-Server/silo-apple/tree/main/iosApp/TopShelf). Android: Watch Next row (`WatchNextRepository`) |
 
@@ -218,7 +218,7 @@ File pointers are repository-relative.
 **Tizen** is a Skyline-style 10-foot client for sign-in, profiles, Movies and Series browsing, details, search, lists, calendar, requests, opt-in audiobooks, and AVPlay playback with audio, text subtitles and AI subtitles.
 It has no music browsing or Smart Hub row, and audiobook playback minimizes to the background on Back with a top-bar Now Playing shortcut until explicitly stopped or handed off to video or profile changes.
 Its playback speed is limited to 1× and 2× on direct-file plans.
-Watch Party is partly built and off by default: the lobby, Ready and voting work, and synchronized playback waits on #13 ([Watch Party](docs/features/watch-party.md)).
+Watch Party is built and kept off by default under Extra Features: lobby/vote rooms, synchronized playback, in-player status capsule, permission controls, and room panel await mixed-client validation on a physical S95C (#54, [Watch Party](docs/features/watch-party.md)).
 
 **Android TV** is a 10-foot D-pad client built on Media3/ExoPlayer, with the same top-bar layout as tvOS: Home, library-type tabs, For You and Calendar, with Requests in the profile menu.
 It covers audiobooks, trailers, the subtitle suite, player extras, diagnostics, the notifications inbox and a Watch Next row.

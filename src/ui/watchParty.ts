@@ -8,7 +8,7 @@ import type { EpisodeSpoilerSettings } from "./episodeSpoilers.ts";
 import { spinner } from "./marquee.ts";
 import { el } from "./screen.ts";
 import { backdrop, banner, enabled, eyebrow, pill, plusIcon, reloadIcon } from "./watchPartyParts.ts";
-import { endView, inviteView, lobbyView, optionsView, suggestionMenuView } from "./watchPartyLobby.ts";
+import { type LobbyPanelOptions, endView, inviteView, lobbyView, optionsView, suggestionMenuView } from "./watchPartyLobby.ts";
 import { choiceView, episodesView, pickerView, searchView } from "./watchPartyPicker.ts";
 import { noticeText, type RecentRoom, type WatchPartyHub } from "./watchPartyHub.ts";
 import type { LobbyItem } from "./watchPartyChoice.ts";
@@ -34,7 +34,7 @@ export function watchPartyScreen(hub: WatchPartyHub): WatchPartyScreen {
     input.type = "text";
     input.setAttribute("data-focus", "code");
     input.setAttribute("autocomplete", "off");
-    input.setAttribute("autocapitalize", "characters");
+    input.setAttribute("autocapitalize", "off");
     input.spellcheck = false;
     const searchTitle = el("h1", "watch-party-search-title");
     const searchInput = el("input", "browse-input watch-party-search-input");
@@ -58,7 +58,13 @@ export function watchPartyScreen(hub: WatchPartyHub): WatchPartyScreen {
 /** The IME Done key on the Tizen keyboard. */
 const IME_DONE = 65376;
 
-export function watchPartyView(screen: WatchPartyScreen, back: () => void, baseUrl: string, spoilers?: EpisodeSpoilerSettings): View {
+export function watchPartyView(
+    screen: WatchPartyScreen,
+    back: () => void,
+    baseUrl: string,
+    spoilers?: EpisodeSpoilerSettings,
+    panel?: LobbyPanelOptions,
+): View {
     const { hub } = screen;
     if (hub.state.startingPreview !== undefined) return startingView(hub.state.startingPreview, back, baseUrl);
     const room = hub.state.room;
@@ -66,15 +72,15 @@ export function watchPartyView(screen: WatchPartyScreen, back: () => void, baseU
     const context = { hub, baseUrl, ...(spoilers === undefined ? {} : { spoilers }) };
     const page = hub.state.page;
     switch (page.kind) {
-        case "options": return optionsView(context, room);
-        case "end": return endView(context, room);
+        case "options": return optionsView(context, room, panel);
+        case "end": return endView(context, room, panel);
         case "invite": return inviteView(context, room);
-        case "suggestionMenu": return suggestionMenuView(context, room, page.suggestion);
+        case "suggestionMenu": return suggestionMenuView(context, room, page.suggestion, panel);
         case "picker": return pickerView(context);
         case "search": return searchView(context, screen.search);
         case "choice": return choiceView(context, page.choice, page.from);
         case "episodes": return episodesView(context, page.series, page.season, page.from, page.initialEpisodeId);
-        case "lobby": return lobbyView(context, room, back);
+        case "lobby": return lobbyView(context, room, back, panel);
     }
 }
 

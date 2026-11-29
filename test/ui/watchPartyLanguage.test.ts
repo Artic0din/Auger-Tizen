@@ -80,7 +80,7 @@ test("the hub reads in German: headline, sections, buttons and the code field", 
 test("the hub's own errors read in German: an invitation link and a missing server answer", async () => {
     await inLanguage("de", async tv => {
         await openHub(tv);
-        await tv.page.locator('[data-focus="code"]').fill("https://silo.example.test/rooms/join?token=x");
+        await tv.page.locator('[data-focus="code"]').fill("https://silo.example.test/not-an-invite");
         await button(tv, "join").click();
         await tv.eventually(async () => (await tv.page.locator(".watch-party-banner-text").allTextContents()).includes(text("watchParty.error.invalidInvitation", "de")), "invalid invitation in German");
     });
@@ -325,7 +325,7 @@ test("a chosen episode and a raised notice read English while German's file is o
     const heldNotice = new Promise<void>(resolve => { releaseNotice = resolve; });
     await inLanguage("de", async tv => {
         await openHub(tv);
-        await tv.page.locator('[data-focus="code"]').fill("https://silo.example.test/rooms/join?token=x");
+        await tv.page.locator('[data-focus="code"]').fill("https://silo.example.test/not-an-invite");
         await button(tv, "join").click();
         await tv.eventually(async () => (await tv.page.locator(".watch-party-banner-text").allTextContents()).includes(text("watchParty.error.invalidInvitation", "en")), "the notice in English");
         releaseNotice();

@@ -100,7 +100,7 @@ function unavailableRow(button: HTMLButtonElement): HTMLButtonElement {
  * VideoPane (TVPlayerInfoHUD.swift:795-957, silo-apple 198a3e90): PICTURE always shows Aspect (plus Quality when offered),
  * PLAYBACK always shows Speed and Auto-play next; unsupported controls stay rendered as disabled rows instead of replacing the pane with a note.
  */
-export function fillVideoPane(list: HTMLElement, hud: PlayerHUD | undefined, tracks: TrackView): void {
+export function fillVideoPane(list: HTMLElement, hud: PlayerHUD | undefined, tracks: TrackView, watchParty = false): void {
     const columns = el("div", "player-menu-columns player-menu-columns-video");
     const picture = paneColumn(heading("player.hud.picture"), "player-menu-column-picture");
     const playback = paneColumn(heading("player.hud.playback"), "player-menu-column-playback");
@@ -112,6 +112,16 @@ export function fillVideoPane(list: HTMLElement, hud: PlayerHUD | undefined, tra
     const autoNextOn = hud?.autoNext === true;
     const autoNextRow = settingRow("auto-next", translate("options.autoplayNext"), hud?.autoNext === undefined ? "" : translate(autoNextOn ? "options.on" : "options.off"), { chevron: false, pressed: autoNextOn });
     playback.rows.append(hud?.autoNext !== undefined ? autoNextRow : unavailableRow(autoNextRow));
+    if (watchParty) {
+        // TVPlayerInfoHUD.swift:886-888: keep column space so Picture keeps half-width while hiding Playback from sight and focus.
+        playback.column.classList.add("player-menu-column-hidden");
+        playback.column.setAttribute("aria-hidden", "true");
+        playback.column.inert = true;
+        for (const row of playback.column.querySelectorAll<HTMLElement>("[data-focus]")) {
+            row.setAttribute("data-focus-skip", "true");
+            row.tabIndex = -1;
+        }
+    }
     columns.append(picture.column, playback.column);
     list.append(columns);
 }

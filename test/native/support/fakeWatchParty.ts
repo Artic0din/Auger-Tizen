@@ -49,6 +49,11 @@ export class FakeWatchParty extends FakeRequests {
     readonly capabilityReads: string[] = [];
     readonly createdRooms: Record<string, unknown>[] = [];
     readonly joined: string[] = [];
+    readonly joinedTokens: string[] = [];
+    readonly sourceFallbacks: { readonly body: Record<string, unknown> | undefined; readonly roomToken: string | undefined }[] = [];
+    sourceFallbackFailure: Reply | undefined;
+    fallbackFileId = "9002";
+    selectionRevision = 0;
     readonly closedRooms: string[] = [];
     /** Every mutation as "METHOD /suffix", with its body when it has one. */
     readonly roomChanges: { readonly call: string; readonly body: Record<string, unknown> | undefined; readonly roomToken: string | undefined }[] = [];
@@ -200,7 +205,7 @@ export class FakeWatchParty extends FakeRequests {
         const host = this.role === "host";
         return {
             room_id: ROOM_ID, phase: this.phase, playback_state: this.phase === "playing" ? "playing" : "idle", selection_mode: this.selectionMode,
-            selection_revision: this.selectedContentId === undefined ? 0 : 1, code: this.code,
+            selection_revision: this.selectedContentId === undefined ? 0 : Math.max(1, this.selectionRevision), code: this.code,
             ...(this.selectedContentId === undefined ? {} : { selected_content_id: this.selectedContentId }),
             ...(this.selectedFileId === undefined ? {} : { selected_file_id: this.selectedFileId }),
             guest_control_policy: this.guestControlPolicy, is_paused: this.phase !== "playing", anchor_position_seconds: 0, anchor_updated_at: "2026-11-10T01:02:03.123Z",
@@ -251,8 +256,21 @@ export class FakeWatchParty extends FakeRequests {
         }
         if (method === "POST" && pathname === "/watch-together/join") {
             if (this.joinFailure !== undefined) return this.joinFailure;
+            const joinToken = typeof body?.join_token === "string" ? body.join_token : undefined;
+            if (joinToken !== undefined) {
+                this.joinedTokens.push(joinToken);
+                return { status: 200, body: { room: this.room(), room_access_token: ROOM_TOKEN } };
+            }
             this.joined.push(String(body?.code));
             return { status: 200, body: { room: this.room(), room_access_token: ROOM_TOKEN } };
+        }
+        if (method === "POST" && pathname === `${ROOM_PATH}/source-fallback`) {
+            this.sourceFallbacks.push({ body, roomToken: headers?.["x-room-token"] });
+            if (this.sourceFallbackFailure !== undefined) return this.sourceFallbackFailure;
+            this.generation++;
+            this.selectionRevision = Math.max(1, this.selectionRevision) + 1;
+            this.selectedFileId = this.fallbackFileId;
+            return this.access();
         }
         if (method === "DELETE" && pathname === ROOM_PATH) {
             if (this.closeFailure !== undefined) return this.closeFailure;

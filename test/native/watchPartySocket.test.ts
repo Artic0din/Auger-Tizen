@@ -549,3 +549,65 @@ test("leaving while the opening room read is still out drops its answer", async 
     assert.equal(r.hub.state.room, undefined);
     assert.equal(r.sockets.length, 0);
 });
+
+test("the socket loop calls tick every 500ms while open and drops to reconnect when send throws", async () => {
+    const clock = new ManualClock();
+    const sockets: FakeSocket[] = [];
+    const statuses: ConnectionStatus[] = [];
+    let ticks = 0;
+    let token = "room-proof";
+    const api: RoomSocketApi = {
+        room: async () => roomAccess(),
+        socketTicket: async () => TICKET,
+        socketHandshake: (id, ticket) => ({ url: `wss://silo.example/api/v2/watch-together/rooms/${id}/ws`, protocols: ["silo.room.v2", `silo.ticket.${ticket.ticket}`] }),
+    };
+    const connection = new RoomConnection(ROOM_ID, api, {
+        token: () => token,
+        receipt: () => 0,
+        access: answer => { token = answer.roomAccessToken; },
+        message: () => undefined,
+        status: status => { statuses.push(status); },
+        end: () => undefined,
+        tick: () => { ticks++; },
+    }, { clock, socket: (url, protocols) => { const socket = new FakeSocket(url, protocols); sockets.push(socket); return socket; } });
+
+    await settle();
+    const first = sockets[0];
+    assert.ok(first);
+    first.open();
+    assert.equal(ticks, 1, "tick runs immediately on open");
+    await clock.advance(500);
+    assert.equal(ticks, 2);
+    await clock.advance(500);
+    assert.equal(ticks, 3);
+
+    first.send = () => { throw new Error("socket broken"); };
+    assert.equal(connection.send({ type: "lobby_ready", ready: true }), false, "send failure drops the socket and reports false");
+    await settle();
+    assert.equal(first.closedWith, 1000);
+    assert.equal(statuses.at(-1), "reconnecting");
+    await clock.advance(500);
+    assert.equal(ticks, 3, "dropped socket stops ticking while reconnecting");
+
+    await clock.advance(500);
+    await settle();
+    assert.equal(sockets.length, 2, "reconnects after backoff");
+    const second = sockets[1];
+    assert.ok(second);
+    second.open();
+    assert.equal(ticks, 4);
+
+    // Invalid outgoing frame returns false without dropping the healthy open socket.
+    second.send = () => { throw new Error("unexpected send on invalid frame"); };
+    assert.equal(connection.send({ type: "state_report", sessionId: "sess-1", positionSeconds: Number.NaN, isPaused: false }), false, "invalid frame returns false without calling send");
+    assert.equal(second.closedWith, undefined, "healthy socket stays open after encoding failure");
+    assert.equal(statuses.at(-1), "connected");
+
+    // Ping send error inside tick also drops and enters reconnect.
+    second.send = () => { throw new Error("ping failed"); };
+    await clock.advance(2000);
+    await settle();
+    assert.equal(second.closedWith, 1000);
+    assert.equal(statuses.at(-1), "reconnecting");
+    connection.close();
+});

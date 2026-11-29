@@ -656,6 +656,54 @@
     pointer-events: none;
 }
 
+.player-status.player-status-shifted {
+    top: 120px;
+}
+
+.player-watch-party-capsule {
+    position: absolute;
+    top: 64px;
+    inset-inline-end: 80px;
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(28, 28, 30, 0.78);
+    backdrop-filter: blur(20px);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 7px 18px rgba(0, 0, 0, 0.45);
+    color: rgba(255, 255, 255, 0.82);
+    font-size: calc(20px * var(--silo-sf-cap-scale));
+    font-weight: 500;
+    pointer-events: none;
+}
+
+.player-watch-party-capsule[hidden] {
+    display: none;
+}
+
+.player-watch-party-capsule-spinner {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    color: #ffffff;
+    animation: player-spin 1s linear infinite;
+}
+
+.player-watch-party-capsule-spinner svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .player-watch-party-capsule-spinner {
+        animation: none;
+    }
+}
+
 .player-spinner {
     position: absolute;
     inset: 0;
@@ -1736,6 +1784,11 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+}
+
+.player-menu-column-hidden {
+    opacity: 0;
+    pointer-events: none;
 }
 
 .player-menu-column-tracks {

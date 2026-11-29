@@ -6,6 +6,7 @@ import { isPermittedUrl } from "../api/serverUrl.ts";
 import type { Card, ItemDetail, PlayableFile, UserLibrary } from "../contracts/v2/catalog.ts";
 import type { CatalogSubtitleTrack, SubtitleIntent, SubtitlePreferences } from "../contracts/v2/preplaySubtitles.ts";
 import { displayVersion } from "../contracts/v2/versions.ts";
+import type { WatchPartyPlaybackContext } from "../player/watchPartySync.ts";
 
 /** What the player needs to call startPlayback: the item, one file and where to start. */
 export interface PlayRequest {
@@ -28,6 +29,7 @@ export interface PlayRequest {
     readonly subtitlePreferences?: SubtitlePreferences;
     readonly allowAlternateVersions?: false;
     readonly watchParty?: true;
+    readonly watchPartyContext?: WatchPartyPlaybackContext | undefined;
     /** Source seconds; zero starts over, omission lets the server resume. */
     readonly startSeconds: number | undefined;
 }

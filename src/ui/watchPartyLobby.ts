@@ -10,7 +10,7 @@ import type { FocusItem, View, Zone } from "./browseFocus.ts";
 import { actionButton } from "./browseViews.ts";
 import { qrCode } from "./qr.ts";
 import { el } from "./screen.ts";
-import { backdrop, banner, checkIcon, circleButton, codeText, ellipsisIcon, eyebrow, labelled, playIcon, plusIcon } from "./watchPartyParts.ts";
+import { backdrop, banner, checkIcon, circleButton, codeText, ellipsisIcon, eyebrow, labelled, playIcon, plusIcon, returnToLobbyIcon } from "./watchPartyParts.ts";
 import { ballotRow, hostPickSuggestions, serverPoster } from "./watchPartyBallot.ts";
 import { inviteUrl } from "./watchPartyInvite.ts";
 import { type PrimaryAction, primaryAction, waitingNames } from "./watchPartyPolicy.ts";
@@ -19,6 +19,7 @@ import { noticeText, type WatchPartyHub } from "./watchPartyHub.ts";
 import type { LobbyItem } from "./watchPartyChoice.ts";
 
 export interface LobbyContext { readonly hub: WatchPartyHub; readonly baseUrl: string }
+export interface LobbyPanelOptions { readonly onReturnToPlayback?: () => void; readonly playbackEnded?: boolean }
 
 /** The host's name as the server sent it, isolated inside an Arabic sentence; Apple's "The host" when no member is the host. */
 const hostName = (room: Room): string => {
@@ -127,7 +128,7 @@ function readyIcon(): SVGSVGElement {
 const suggestButton = (hub: WatchPartyHub, label: string, kind: "primary" | "secondary"): FocusItem =>
     labelled("suggest", label, kind, () => { if (!hub.state.busy) void hub.openPicker("suggest"); }, plusIcon());
 
-function primaryButton(hub: WatchPartyHub, room: Room, action: PrimaryAction): FocusItem | undefined {
+function primaryButton(hub: WatchPartyHub, room: Room, action: PrimaryAction, panel?: LobbyPanelOptions): FocusItem | undefined {
     switch (action) {
         case "chooseTitle": return labelled("choose", translate(room.selectedContentId === undefined ? "watchParty.button.chooseTitle" : "watchParty.button.changeTitle"), "primary", () => { void hub.openPicker(); });
         case "start": {
@@ -138,8 +139,13 @@ function primaryButton(hub: WatchPartyHub, room: Room, action: PrimaryAction): F
         }
         case "waitingForVotes": return suggestButton(hub, translate("watchParty.button.suggestTitle"), "primary");
         case "ready": return readyButton(hub, room);
-        case "returnToPlayback": return labelled("resume", translate("watchParty.button.returnToPlayback"), "primary", () => { hub.resume(); }, playIcon());
-        case "returnToLobby": return labelled("return-lobby", translate("watchParty.button.returnToLobby"), "primary", () => { void hub.stopPlayback(); });
+        case "returnToPlayback": return labelled("resume", translate("watchParty.button.returnToPlayback"), "primary", () => {
+            if (panel?.onReturnToPlayback !== undefined) panel.onReturnToPlayback();
+            else hub.resume();
+        }, playIcon());
+        case "returnToLobby": return labelled("return-lobby", translate("watchParty.button.returnToLobby"), "primary", () => {
+            if (!hub.state.busy) void hub.stopPlayback();
+        }, returnToLobbyIcon());
         case "none": return undefined;
     }
 }
@@ -154,10 +160,10 @@ function secondaryButton(hub: WatchPartyHub, room: Room, action: PrimaryAction):
 }
 
 /** The lobby behind every room page. `interactive` is false behind an overlay, which owns focus. */
-function lobbyPage(context: LobbyContext, room: Room, interactive: boolean): { node: HTMLElement; items: { top: FocusItem[]; ballot: readonly FocusItem[]; suggestions: readonly FocusItem[]; seats: FocusItem[]; actions: FocusItem[] }; defaultKey: string } {
+function lobbyPage(context: LobbyContext, room: Room, interactive: boolean, panel?: LobbyPanelOptions): { node: HTMLElement; items: { top: FocusItem[]; ballot: readonly FocusItem[]; suggestions: readonly FocusItem[]; seats: FocusItem[]; actions: FocusItem[] }; defaultKey: string } {
     const { hub } = context;
     const item = hub.state.selected;
-    const action = primaryAction(room, hub.state.capabilities, hub.canStart(), hub.state.selectedUnavailable);
+    const action = primaryAction(room, hub.state.capabilities, hub.canStart(), hub.state.selectedUnavailable, panel?.playbackEnded === true);
     const page = el("div", "watch-party-room watch-party-ui");
     const state = connection(hub, room);
     const status = el("span", `watch-party-connection watch-party-connection-${state.tone}`);
@@ -199,7 +205,7 @@ function lobbyPage(context: LobbyContext, room: Room, interactive: boolean): { n
 
     const seats = seatsRow(room.members, room.phase, () => { hub.show({ kind: "invite" }); });
     if (ballot !== undefined) seats.node.classList.add("watch-party-here-compact");
-    const primary = primaryButton(hub, room, action);
+    const primary = primaryButton(hub, room, action, panel);
     const secondary = secondaryButton(hub, room, action);
     const actions = el("div", "watch-party-room-actions");
     const buttons = el("div", "watch-party-room-buttons");
@@ -230,8 +236,8 @@ function roomBackdrop(context: LobbyContext): HTMLElement {
     return backdrop(reference, context.baseUrl, item?.backdropUrl === undefined);
 }
 
-export function lobbyView(context: LobbyContext, room: Room, dismiss: () => void): View {
-    const page = lobbyPage(context, room, true);
+export function lobbyView(context: LobbyContext, room: Room, dismiss: () => void, panel?: LobbyPanelOptions): View {
+    const page = lobbyPage(context, room, true, panel);
     const zones: Zone[] = [
         { id: "lobby-top", layout: "row", items: page.items.top },
         ...(page.items.ballot.length === 0 ? [] : [{ id: "lobby-ballot", layout: "row" as const, items: [...page.items.ballot] }]),
@@ -243,7 +249,7 @@ export function lobbyView(context: LobbyContext, room: Room, dismiss: () => void
 }
 
 /** Long-press context menu for ballot cards ("Start this one", "Remove suggestion") and host-pick suggestion cards ("Remove suggestion"). */
-export function suggestionMenuView(context: LobbyContext, room: Room, suggestion: Suggestion): View {
+export function suggestionMenuView(context: LobbyContext, room: Room, suggestion: Suggestion, panel?: LobbyPanelOptions): View {
     const { hub } = context;
     const rows: FocusItem[] = [];
     if (room.selectionMode === "vote" && hub.canStartSuggestion(suggestion)) {
@@ -259,7 +265,7 @@ export function suggestionMenuView(context: LobbyContext, room: Room, suggestion
     card.append(el("h2", "watch-party-sheet-title", suggestion.title), ...rows.map(row => row.element));
     const scrim = el("div", "watch-party-scrim watch-party-ui");
     scrim.appendChild(card);
-    const behind = lobbyPage(context, room, false);
+    const behind = lobbyPage(context, room, false, panel);
     return {
         name: "watchParty:suggestionMenu",
         content: [roomBackdrop(context), behind.node, scrim],
@@ -280,7 +286,7 @@ function optionRow(key: string, title: string, value: string | undefined, destru
 }
 
 /** WatchPartyHostControlsOverlay: the only focus owner while it is up; Back closes it. */
-export function optionsView(context: LobbyContext, room: Room): View {
+export function optionsView(context: LobbyContext, room: Room, panel?: LobbyPanelOptions): View {
     const { hub } = context;
     const capabilities = hub.state.capabilities;
     const rows: FocusItem[] = [];
@@ -302,7 +308,7 @@ export function optionsView(context: LobbyContext, room: Room): View {
     card.append(el("h2", "watch-party-sheet-title", translate("watchParty.options.title")), ...rows.map(row => row.element));
     const scrim = el("div", "watch-party-scrim watch-party-ui");
     scrim.appendChild(card);
-    const behind = lobbyPage(context, room, false);
+    const behind = lobbyPage(context, room, false, panel);
     return {
         name: "watchParty:options",
         content: [roomBackdrop(context), behind.node, scrim],
@@ -313,7 +319,7 @@ export function optionsView(context: LobbyContext, room: Room): View {
 }
 
 /** WatchPartyEndConfirmation. */
-export function endView(context: LobbyContext, room: Room): View {
+export function endView(context: LobbyContext, room: Room, panel?: LobbyPanelOptions): View {
     const { hub } = context;
     const cancel = labelled("cancel", translate("common.cancel"), "secondary", () => { hub.show({ kind: "lobby" }); });
     const confirm = labelled("confirm-end", translate("watchParty.end.confirm"), "secondary", () => { hub.show({ kind: "lobby" }); void hub.endParty(); });
@@ -323,7 +329,7 @@ export function endView(context: LobbyContext, room: Room): View {
     card.append(el("h2", "watch-party-sheet-title", translate("watchParty.end.confirmTitle")), row);
     const scrim = el("div", "watch-party-scrim watch-party-ui");
     scrim.appendChild(card);
-    const behind = lobbyPage(context, room, false);
+    const behind = lobbyPage(context, room, false, panel);
     return {
         name: "watchParty:end",
         content: [roomBackdrop(context), behind.node, scrim],

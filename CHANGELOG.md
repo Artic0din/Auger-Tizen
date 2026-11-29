@@ -6,6 +6,24 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.22.0] - 2026-11-29
+
+### Features
+
+- **Watch Party**: Add synchronized player HUD, room panel, and app lifecycle ([#998](https://github.com/Artic0din/Auger-Tizen/pull/998), [`f7f48466`](https://github.com/Artic0din/Auger-Tizen/commit/f7f48466))
+
+## [0.21.0] - 2026-11-29
+
+### Features
+
+- **Watch Party**: Orchestrate synchronized playback through AVPlay controller ([#996](https://github.com/Artic0din/Auger-Tizen/pull/996), [`c11bd240`](https://github.com/Artic0din/Auger-Tizen/commit/c11bd240))
+
+## [0.20.0] - 2026-11-29
+
+### Features
+
+- **Watch Party**: Add invitation links, source fallback, and sync state machine ([#994](https://github.com/Artic0din/Auger-Tizen/pull/994), [`803e597d`](https://github.com/Artic0din/Auger-Tizen/commit/803e597d))
+
 ## [0.19.2] - 2026-11-28
 
 ### Fixes

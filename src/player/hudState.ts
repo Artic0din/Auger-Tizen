@@ -66,14 +66,18 @@ export class HUDState {
         } catch { this.message = "This video setting is unavailable for this stream. Try another option."; }
     }
 
-    restore(avplay: AVPlay, plan: PlaybackPlan): void {
-        const speed = this.speed !== undefined && videoOptions(true, false, plan.streamProtocol).speeds.includes(this.speed) ? this.speed : 1;
-        try {
-            avplay.setSpeed?.(speed);
-            this.speed = speed;
-        } catch {
-            this.speed = undefined;
-            this.message = "Could not restore video settings. Select them again.";
+    restore(avplay: AVPlay, plan: PlaybackPlan, restoreSpeed = true): void {
+        if (restoreSpeed) {
+            const speed = this.speed !== undefined && videoOptions(true, false, plan.streamProtocol).speeds.includes(this.speed) ? this.speed : 1;
+            try {
+                avplay.setSpeed?.(speed);
+                this.speed = speed;
+            } catch {
+                this.speed = undefined;
+                this.message = "Could not restore video settings. Select them again.";
+            }
+        } else {
+            this.speed = 1;
         }
         const aspect = this.aspect ?? "Fit";
         try {

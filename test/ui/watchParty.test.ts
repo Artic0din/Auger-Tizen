@@ -414,17 +414,30 @@ test("Start a party, vote and Join party are all disabled and unfocusable while 
     } finally { await tv.page.context().close(); }
 });
 
-test("a link instead of a code gets Apple's invalid-invitation text and sends nothing", async () => {
+test("invalid and foreign invitation links get Apple's rejection text and valid links join by token", async () => {
     const tv = await openTv(browser, { app: "browse" });
     try {
         const fake = await start(tv);
         await tv.eventually(async () => (await menuTitles(tv)).includes("Watch Party"), "entry offered");
         await openHub(tv);
-        await tv.page.locator('[data-focus="code"]').fill("https://silo.example.test/rooms/join?token=abc");
+        await tv.page.locator('[data-focus="code"]').fill("https://silo.example.test/not-an-invite");
         await button(tv, "join").click();
         await tv.page.locator(".watch-party-banner").waitFor();
         assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "This Watch Party invitation is invalid.");
-        assert.deepEqual(fake.joined, []);
+        assert.deepEqual(fake.joinedTokens, []);
+
+        await tv.page.locator('[data-focus="code"]').fill("https://other.example.test/rooms/join?token=abc");
+        await button(tv, "join").click();
+        await tv.eventually(
+            async () => (await tv.page.locator(".watch-party-banner").textContent()) === "This invitation is for another server. Select that server and open the invitation again.",
+            "foreign-server banner",
+        );
+        assert.deepEqual(fake.joinedTokens, []);
+
+        await tv.page.locator('[data-focus="code"]').fill("auger://watch-party?server=https%3A%2F%2Fsilo.example.test&token=tok-app");
+        await button(tv, "join").click();
+        await tv.page.locator('.browse[data-view="watchParty:lobby"]').waitFor();
+        assert.deepEqual(fake.joinedTokens, ["tok-app"]);
     } finally { await tv.page.context().close(); }
 });
 
