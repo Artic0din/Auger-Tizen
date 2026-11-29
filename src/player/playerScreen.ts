@@ -721,6 +721,7 @@ export function mountPlayerScreen(
     let revealedInitialPlay = false;
     let menuOpen = false;
     let roomPanel: WatchPartyRoomPanel | undefined;
+    let roomPanelEnded = false;
     let capsuleActive = false;
     let capsuleVisible = false;
     let cancelCapsuleTimer: (() => void) | undefined;
@@ -2138,6 +2139,7 @@ export function mountPlayerScreen(
             const panelHost = section.parentElement ?? section;
             const hostedInRoot = panelHost !== section;
             setPlayerBackdropInert(true, hostedInRoot);
+            roomPanelEnded = watchParty.isEnded();
             let alive = true;
             const panel = mountWatchPartyRoomPanel(panelHost, {
                 hub: watchParty.hub,
@@ -2146,7 +2148,10 @@ export function mountPlayerScreen(
                 playbackEnded: watchParty.isEnded,
                 onDismiss: () => {
                     alive = false;
-                    if (roomPanel === panel) roomPanel = undefined;
+                    if (roomPanel === panel) {
+                        roomPanel = undefined;
+                        roomPanelEnded = false;
+                    }
                     setPlayerBackdropInert(false, hostedInRoot);
                     if (view.phase !== "closed") {
                         render();
@@ -2487,6 +2492,13 @@ export function mountPlayerScreen(
             reveal();
         }
         render();
+        if (roomPanel !== undefined && watchParty !== undefined) {
+            const ended = watchParty.isEnded();
+            if (ended !== roomPanelEnded) {
+                roomPanelEnded = ended;
+                roomPanel.refresh();
+            }
+        }
     });
 
     /** An open picker keeps the title and options it was built with; built again from its field it reads in the language now shown, on the same origin, and its option ids keep the focus. */
@@ -2515,6 +2527,7 @@ export function mountPlayerScreen(
         destroy() {
             roomPanel?.destroy();
             roomPanel = undefined;
+            roomPanelEnded = false;
             setPlayerBackdropInert(false);
             cancelCapsuleTimer?.();
             cancelCapsuleTimer = undefined;

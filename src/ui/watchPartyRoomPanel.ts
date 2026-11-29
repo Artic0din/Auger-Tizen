@@ -11,6 +11,7 @@ import { watchPartyScreen, watchPartyView } from "./watchParty.ts";
 import type { WatchPartyHub } from "./watchPartyHub.ts";
 
 export interface WatchPartyRoomPanel {
+    refresh(): void;
     destroy(): void;
 }
 
@@ -113,6 +114,7 @@ export function mountWatchPartyRoomPanel(root: HTMLElement, options: WatchPartyR
     render(true);
 
     return {
+        refresh: () => { render(false); },
         destroy: cleanup,
     };
 }

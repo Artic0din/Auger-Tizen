@@ -227,6 +227,7 @@ async function setupAppWithParty(options: {
     readonly role?: "host" | "guest";
     readonly policy?: "host_only" | "guest_play_pause";
     readonly withChaptersAndIntro?: boolean;
+    readonly singleProfile?: boolean;
 } = {}): Promise<{ tv: Tv; party: SyncFakeWatchParty; playback: FakePlayback; advance: (ms: number) => Promise<void> }> {
     let clockMs = BASE_TIME;
     const tv = await openTv(browser, { app: "application", time: BASE_TIME });
@@ -239,6 +240,14 @@ async function setupAppWithParty(options: {
     party.guestControlPolicy = options.policy ?? "host_only";
     party.withChaptersAndIntro = options.withChaptersAndIntro === true;
     tv.fake.catalog = party;
+    if (options.singleProfile === true) {
+        const items = Array.isArray(tv.fake.profiles.items) ? tv.fake.profiles.items : [];
+        const owner = items.find((item): item is { readonly id: string } =>
+            typeof item === "object" && item !== null && "id" in item && item.id === "p-owner");
+        assert.ok(owner !== undefined);
+        tv.fake.profiles = { ...tv.fake.profiles, items: [owner] };
+        delete tv.fake.profiles.max_profiles;
+    }
     new FakeSettings(tv.fake);
     const playback = new FakePlayback(tv.fake);
     const audio = playback.files.get("42")?.audio ?? [];
@@ -253,11 +262,15 @@ async function setupAppWithParty(options: {
     await tv.page.locator('[data-screen="code"]').waitFor();
     const code = [...tv.fake.devices.keys()].pop();
     assert.ok(code !== undefined);
+    await tv.page.evaluate(() => window.appHarness.storage.setItem("silo.experimental.watchParty", "true"));
     tv.fake.approve(code);
     await advance(5000);
-    await tv.page.locator('[data-screen="profiles"]').first().waitFor();
-    await tv.page.locator('[data-focus="profile:p-owner"]').click();
-    await tv.page.evaluate(() => window.appHarness.storage.setItem("silo.experimental.watchParty", "true"));
+    if (options.singleProfile === true) {
+        await tv.page.locator('[data-screen="remember-profile"]').waitFor();
+    } else {
+        await tv.page.locator('[data-screen="profiles"]').first().waitFor();
+        await tv.page.locator('[data-focus="profile:p-owner"]').click();
+    }
     await tv.page.locator('[data-focus="ask-every-launch"]').click();
     await tv.page.locator('[data-view="home"] [data-focus="movie:m0001"]').first().waitFor();
     await tv.eventually(async () => party.capabilityReads.length >= 2, "Watch Party capabilities loaded");
@@ -784,6 +797,79 @@ test("cancels deferred Watch Party playback when the room returns to lobby befor
         await afterPaint(tv);
         assert.equal(await tv.page.locator('[data-screen="player"]').count(), 0);
         assert.equal(tv.fake.requests.filter(r => r.path === "/playback/start").length, 0);
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("updates an already-open WatchPartyRoomPanel to Return everyone to lobby as soon as playback reaches EOF", async () => {
+    const { tv, party } = await setupAppWithParty({ role: "host", withChaptersAndIntro: true });
+    try {
+        await openWatchPartyLobby(tv, party, "create");
+        await button(tv, "choose").click();
+        await button(tv, "movie:m0004").click();
+        await button(tv, "confirm").click();
+        await tv.page.locator('[data-view="watchParty:lobby"]').waitFor();
+
+        party.autoCommandOnAttach = { action: "play", playbackState: "playing", positionSeconds: 0 };
+        await button(tv, "start").click();
+        await preparePartyPlayback(tv);
+        await tv.eventually(async () => party.sentOf("attach_session").length >= 1, "session attached");
+        party.playbackState = "playing";
+        party.isPaused = false;
+        party.snapshot();
+        await tv.eventually(() => tv.page.evaluate(() => window.appHarness.avplay.state === "PLAYING"), "playing");
+
+        await tv.remote(BACK);
+        await tv.remote(BACK);
+        await tv.page.locator('[data-screen="watch-party-panel"]').waitFor();
+        assert.equal(await button(tv, "resume").count(), 1);
+
+        await tv.page.evaluate(() => { window.appHarness.avplay.tick(7195000); window.appHarness.avplay.listener?.onstreamcompleted(); });
+        const returnLobbyButton = button(tv, "return-lobby");
+        await returnLobbyButton.waitFor();
+        assert.equal(await returnLobbyButton.textContent(), "Return everyone to lobby");
+        assert.equal(await button(tv, "resume").count(), 0);
+        assert.equal(await tv.focused(), "return-lobby");
+
+        await returnLobbyButton.click();
+        await tv.page.locator('[data-screen="player"]').waitFor({ state: "detached" });
+        await tv.page.locator('[data-view="watchParty:lobby"]').waitFor();
+        assert.equal(party.phase, "lobby");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("defers Watch Party playback takeover while Add Profile is open and starts it on dismiss", async () => {
+    const { tv, party } = await setupAppWithParty({ role: "guest", singleProfile: true });
+    try {
+        await openWatchPartyLobby(tv, party, "join");
+        await tv.remote(BACK);
+        await tv.page.locator('[data-view="home"]').waitFor();
+
+        await button(tv, "profiles").click();
+        await button(tv, "add-profile").click();
+        await tv.page.locator('[data-screen="profile-create"]').waitFor();
+
+        party.phase = "playing";
+        party.playbackState = "waiting";
+        party.isPaused = true;
+        party.selectedContentId = "movie:m0004";
+        party.selectedFileId = ROOM_FILE_ID;
+        party.selectionRevision = 1;
+        party.snapshot();
+        await afterPaint(tv);
+
+        assert.equal(await tv.page.locator('[data-screen="player"]').count(), 0);
+        assert.equal(await tv.page.locator('[data-screen="profile-create"]').isVisible(), true);
+
+        await tv.remote(BACK);
+        await tv.page.locator('[data-screen="profile-create"]').waitFor({ state: "detached" });
+        await preparePartyPlayback(tv);
+        assert.equal(await tv.page.locator('[data-screen="player"]').count(), 1);
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();
