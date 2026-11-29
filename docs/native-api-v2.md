@@ -435,7 +435,7 @@ The packaged `.wgt` sends `Origin: file://` on the handshake; the server's origi
 | stopPlayback | `POST /watch-together/rooms/{id}/playback/stop`, host only | safe |
 | setSelectionMode | `PATCH /watch-together/rooms/{id}/selection-mode` with `{ "selection_mode": ... }`, host only | safe |
 | setGuestControlPolicy | `PATCH /watch-together/rooms/{id}/policy` with `{ "guest_control_policy": ... }`, host only | safe |
-| sourceFallback | `POST /watch-together/rooms/{id}/source-fallback` with `{ "selection_revision", "failed_file_id", "reason" }` | safe |
+| sourceFallback | `POST /watch-together/rooms/{id}/source-fallback` with `{ "selection_revision": 2, "failed_file_id": "41", "reason": "hdr_transcode_unsupported" }` (`reason` in `SOURCE_FALLBACK_REASONS`) | safe |
 | picker | `GET /watch-together/rooms/{id}/picker` | safe |
 | memberState | `POST /watch-together/rooms/{id}/member-state` with `{ "content_ids": ... }` | safe |
 | socketTicket | `POST /watch-together/rooms/{id}/ws-ticket` | safe |
