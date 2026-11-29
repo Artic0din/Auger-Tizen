@@ -5,6 +5,7 @@ import { artworkUrl } from "../ui/browseModel.ts";
 import { formatHMS } from "../ui/audiobookDetail.ts";
 import { physicalKey, remoteKey, type RemoteKey } from "../ui/keys.ts";
 import { isFreshSelect, listenSelectRelease, swallowSelect } from "../ui/selectRelease.ts";
+import { loadingWordmark } from "../ui/screen.ts";
 import { SkylineScroll } from "../ui/skylineScroll.ts";
 import type { AudiobookChapterEntry, AudiobookController, AudiobookPlaybackView } from "./audiobookController.ts";
 import { DEFAULT_AUDIO_COVER_PALETTE, extractCoverPalette } from "./audiobookPalette.ts";
@@ -311,6 +312,7 @@ export function mountAudiobookPlayerScreen(container: HTMLElement, deps: Audiobo
         phaseGroup = "loading";
         screen.innerHTML = "";
         const shell = el("div", "audio-player-shell is-centered");
+        shell.appendChild(loadingWordmark("audio-player-loading-wordmark"));
         const frame = el("div", "audio-player-art-frame");
         mountArtwork(frame, view.posterUrl);
         const meta = el("div", "audio-player-meta");

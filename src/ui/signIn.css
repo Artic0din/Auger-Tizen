@@ -866,6 +866,33 @@
     animation: marquee-spin 900ms linear infinite;
 }
 
+.auger-loading-wordmark {
+    display: block;
+    width: 132px;
+    height: auto;
+    object-fit: contain;
+}
+
+.auger-startup-splash {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 20px;
+    background: var(--silo-background);
+    color: var(--silo-text);
+    outline: none;
+}
+
+.auger-startup-splash .marquee-spinner {
+    width: 34px;
+    height: 34px;
+    border-width: 3.6px;
+}
+
 .signin-qr-frame .marquee-spinner {
     width: 50px;
     height: 50px;
@@ -1150,7 +1177,8 @@
         scroll-behavior: auto;
     }
 
-    .signin-shake {
+    .signin-shake,
+    .marquee-spinner {
         animation: none;
     }
 

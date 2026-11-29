@@ -1974,6 +1974,12 @@ appTest("Home Continue uses the existing app player owner once and returns witho
     await tv.page.locator('.skyline-continue[data-focus="movie:m0001"]').focus();
     await tv.remote(415);
     await tv.page.locator('[data-view="resume:loading"]').waitFor();
+    const loading = tv.page.locator('[data-view="resume:loading"] .browse-loading');
+    const wordmark = loading.locator("img.auger-loading-wordmark");
+    assert.equal(await wordmark.isVisible(), true);
+    assert.equal(await wordmark.getAttribute("src"), "img/auger-wordmark.png");
+    await tv.eventually(async () => await wordmark.evaluate(node => (node as HTMLImageElement).complete && (node as HTMLImageElement).naturalWidth > 0), "resume loading wordmark decoded");
+    assert.equal(await loading.locator(".marquee-spinner").isVisible(), true);
     assert.equal(await tv.page.locator('[data-view^="item:"]').count(), 0);
     detail.release();
     await prepare(tv);
@@ -2772,4 +2778,155 @@ appTest("playback stats and structured playback errors flow into Settings Diagno
     assert.equal(crashJson.auto, true);
     assert.equal(crashJson.err, "RangeError");
     assert.ok(!autoPayloads[1]!.includes("Private Title") && !autoPayloads[1]!.includes("bob"), "uncaught error messages must never leave the TV");
+});
+
+appTest("cold startup shows the Auger startup splash while migrating saved accounts and clears it on load (#992)", async tv => {
+    await signIn(tv, false);
+    const mountHeldMigration = async (): Promise<void> => {
+        await tv.page.evaluate(() => {
+            const text = "https://silo.example.test";
+            let hash = 0x811c9dc5;
+            for (let i = 0; i < text.length; i++) {
+                hash ^= text.charCodeAt(i);
+                hash = Math.imul(hash, 0x01000193) >>> 0;
+            }
+            const legacyKey = `silo.native.v1.${(hash + 0x100000000).toString(16).slice(1)}.a`;
+            const items = window.appHarness.keyManager.items;
+            const legacyEntry = [...items.entries()].find(([key]) => key.startsWith("silo.native.v1."));
+            if (legacyEntry === undefined) throw new Error("missing saved credential");
+            for (const key of [...items.keys()]) {
+                if (key.startsWith("silo.native.v1.")) items.delete(key);
+            }
+            items.set(legacyKey, legacyEntry[1]);
+            window.appHarness.storage.removeItem("silo.native.accounts.v1");
+            window.appHarness.storage.setItem("silo.native.server", text);
+            Reflect.set(globalThis, "__heldMigrationSaves", window.appHarness.keyManager.holdSaves());
+            window.appHarness.mount();
+        });
+    };
+    await mountHeldMigration();
+    const splash = tv.page.locator(".auger-startup-splash");
+    await splash.waitFor({ state: "visible" });
+    const wordmark = splash.locator("img.auger-loading-wordmark");
+    assert.equal(await wordmark.isVisible(), true);
+    assert.equal(await wordmark.getAttribute("src"), "img/auger-wordmark.png");
+    await tv.eventually(async () => await wordmark.evaluate(node => (node as HTMLImageElement).complete && (node as HTMLImageElement).naturalWidth > 0), "startup splash wordmark decoded");
+    const spinner = splash.locator(".marquee-spinner");
+    assert.equal(await spinner.isVisible(), true);
+    const splashState = await splash.evaluate(node => ({
+        color: getComputedStyle(node).color,
+        focused: document.activeElement === node,
+        spinnerBorderColor: getComputedStyle(node.querySelector(".marquee-spinner")!).borderTopColor,
+        lang: node.getAttribute("lang"),
+        dir: node.getAttribute("dir"),
+        listeners: window.appHarness.catalogListeners(),
+    }));
+    assert.equal(splashState.color, "rgb(237, 237, 237)");
+    assert.equal(splashState.spinnerBorderColor, "rgb(237, 237, 237)");
+    assert.equal(splashState.focused, true);
+    assert.equal(splashState.lang, "en");
+    assert.equal(splashState.dir, "ltr");
+    assert.equal(splashState.listeners, 1);
+
+    await tv.page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await spinner.evaluate(node => getComputedStyle(node).animationName), "none");
+    await tv.page.emulateMedia({ reducedMotion: "no-preference" });
+
+    // Back during the startup splash opens the Exit dialog above the splash and returns focus on Cancel.
+    await tv.remote(10009);
+    const exitDialog = tv.page.getByRole("dialog", { name: "Exit Auger?" });
+    await exitDialog.waitFor({ state: "visible" });
+    const stacking = await tv.page.evaluate(() => {
+        const dialog = document.querySelector<HTMLElement>(".app-exit")!;
+        const panel = document.querySelector<HTMLElement>(".app-exit-panel")!;
+        const splashEl = document.querySelector<HTMLElement>(".auger-startup-splash")!;
+        const rect = panel.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return {
+            exitZ: Number(getComputedStyle(dialog).zIndex),
+            splashZ: Number(getComputedStyle(splashEl).zIndex),
+            hitInDialog: hit !== null && dialog.contains(hit),
+        };
+    });
+    assert.ok(stacking.exitZ > stacking.splashZ && stacking.hitInDialog, JSON.stringify(stacking));
+    await tv.page.keyboard.press("Enter");
+    await exitDialog.waitFor({ state: "detached" });
+    assert.equal(await splash.evaluate(node => document.activeElement === node), true);
+
+    await tv.page.evaluate(() => {
+        window.appHarness.showLanguage("de");
+        window.appHarness.landLanguage("de", { "common.loading": "Wird geladen" });
+    });
+    assert.equal(await splash.getAttribute("aria-label"), "Wird geladen");
+    assert.equal(await splash.getAttribute("lang"), "de");
+    assert.equal(await splash.getAttribute("dir"), "ltr");
+    await tv.page.evaluate(() => { window.appHarness.showLanguage(null); });
+
+    await tv.page.evaluate(() => {
+        (Reflect.get(globalThis, "__heldMigrationSaves") as { release(): void }).release();
+        Reflect.deleteProperty(globalThis, "__heldMigrationSaves");
+    });
+    await tv.page.locator('[data-screen="profiles"]').waitFor();
+    assert.equal(await splash.count(), 0);
+    assert.equal(await tv.page.evaluate(() => window.appHarness.catalogListeners()), 1, "clearStartupSplash releases the splash catalog listener once profiles mount");
+
+    await tv.page.evaluate(() => { window.appHarness.destroy(); });
+    assert.equal(await tv.page.evaluate(() => window.appHarness.catalogListeners()), 0);
+
+    await mountHeldMigration();
+    await splash.waitFor({ state: "visible" });
+    assert.equal(await tv.page.evaluate(() => window.appHarness.catalogListeners()), 1);
+    await tv.page.evaluate(() => {
+        window.appHarness.destroy();
+        (Reflect.get(globalThis, "__heldMigrationSaves") as { release(): void }).release();
+        Reflect.deleteProperty(globalThis, "__heldMigrationSaves");
+    });
+    assert.equal(await splash.count(), 0);
+    assert.equal(await tv.page.evaluate(() => window.appHarness.catalogListeners()), 0, "app.destroy releases the startup splash catalog listener while migration is pending");
+});
+
+appTest("remembered-profile cold launch shows the Auger startup splash during offline restore and removes it before Home (#992)", async tv => {
+    await tv.page.fill("#signin-address", "silo.example.test");
+    await tv.page.getByRole("button", { name: "Connect", exact: true }).click();
+    await tv.page.locator('[data-screen="code"]').waitFor();
+    const code = [...tv.fake.devices.keys()].pop();
+    assert.ok(code !== undefined);
+    await approveSignIn(tv, code);
+    await tv.page.locator('[data-focus="profile:p-kid"]').click();
+    await pressPin(tv.page, "2468");
+    await tv.page.locator('[data-focus="remember"]').click();
+    await tv.page.locator('[data-view="home"] .browse-card').first().waitFor();
+    await tv.page.evaluate(() => {
+        const root = document.getElementById("root")!;
+        const seen: { wordmarkSrc: string | null; hasSpinner: boolean }[] = [];
+        const observer = new MutationObserver(mutations => {
+            for (const mutation of mutations) {
+                for (const node of mutation.addedNodes) {
+                    if (node instanceof HTMLElement && node.classList.contains("auger-startup-splash")) {
+                        seen.push({
+                            wordmarkSrc: node.querySelector("img.auger-loading-wordmark")?.getAttribute("src") ?? null,
+                            hasSpinner: node.querySelector(".marquee-spinner") !== null,
+                        });
+                    }
+                }
+            }
+        });
+        observer.observe(root, { childList: true });
+        Reflect.set(globalThis, "__splashObserver", observer);
+        Reflect.set(globalThis, "__splashSeen", seen);
+        window.appHarness.mount();
+    });
+    await tv.page.locator('[data-view="home"] .browse-card').first().waitFor({ timeout: 5000 });
+    const seen = await tv.page.evaluate(() => {
+        (Reflect.get(globalThis, "__splashObserver") as MutationObserver).disconnect();
+        const records = Reflect.get(globalThis, "__splashSeen") as { wordmarkSrc: string | null; hasSpinner: boolean }[];
+        Reflect.deleteProperty(globalThis, "__splashObserver");
+        Reflect.deleteProperty(globalThis, "__splashSeen");
+        return records;
+    });
+    assert.ok(seen.length >= 2, `expected startup and remembered-launch splashes, saw ${seen.length}`);
+    for (const entry of seen) {
+        assert.deepEqual(entry, { wordmarkSrc: "img/auger-wordmark.png", hasSpinner: true });
+    }
+    assert.equal(await tv.page.locator(".auger-startup-splash").count(), 0);
 });

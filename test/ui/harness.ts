@@ -4,6 +4,8 @@
 // `?flow=profiles` continues into the profile screens and a stand-in for the browse screens.
 
 import { loadShownLanguage } from "../../src/i18n/load.ts";
+import { SHIPPED_LANGUAGES, setAppLanguage } from "../../src/i18n/language.ts";
+import { catalogListenerCount, registerCatalog } from "../../src/i18n/translate.ts";
 import type { ConnectedServer } from "../../src/session/core.ts";
 import type { LogoutResult, Persistence, RestoreResult } from "../../src/session/session.ts";
 import { mountProfiles, type ProfileHandoff, type ProfileScreens } from "../../src/ui/profiles.ts";
@@ -58,6 +60,9 @@ export interface SignInHarness {
     expiries: number;
     /** Profile flow: an authenticated read, so a revoked session expires. */
     expire(): Promise<void>;
+    showLanguage(tag: string | null): void;
+    landLanguage(tag: string, catalog: Record<string, string>): void;
+    catalogListeners(): number;
 }
 
 declare global {
@@ -154,6 +159,9 @@ const harness: SignInHarness = {
         }
         profileScreens?.switchProfile();
     },
+    showLanguage(tag) { setAppLanguage(tag, SHIPPED_LANGUAGES, ["en-AU"]); },
+    landLanguage(tag, catalog) { registerCatalog(tag, catalog); },
+    catalogListeners: catalogListenerCount,
     mount(signedOut, chooseServer, returnToAccounts) {
         screens?.destroy();
         profileScreens?.destroy();

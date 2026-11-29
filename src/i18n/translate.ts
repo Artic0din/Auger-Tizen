@@ -27,6 +27,10 @@ export function onCatalogLoaded(listener: (tag: string) => void): () => void {
     return () => { listeners.delete(listener); };
 }
 
+export function catalogListenerCount(): number {
+    return listeners.size;
+}
+
 export function isCatalogLoaded(tag: string): boolean {
     return Object.hasOwn(catalogs, tag);
 }

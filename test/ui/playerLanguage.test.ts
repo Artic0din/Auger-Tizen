@@ -83,6 +83,7 @@ async function open(language: string | undefined): Promise<Page> {
     await page.route("**/*", async route => {
         const path = new URL(route.request().url()).pathname;
         if (path === "/fonts/InterVariable.woff2") { await route.fulfill({ status: 200, contentType: "font/woff2", body: readFileSync(new URL("../../app/fonts/InterVariable.woff2", import.meta.url)) }); return; }
+        if (path.startsWith("/img/")) { await route.fulfill({ status: 200, contentType: "image/png", body: readFileSync(new URL(`../../app/img/${path.slice(5)}`, import.meta.url)) }); return; }
         const body = path === "/index.html" ? HTML : path === "/harness.js" ? script : path === "/player.css" ? CSS : undefined;
         if (body === undefined) { await route.abort("internetdisconnected"); return; }
         await route.fulfill({ status: 200, contentType: path.endsWith(".js") ? "application/javascript" : path.endsWith(".css") ? "text/css" : "text/html", body });

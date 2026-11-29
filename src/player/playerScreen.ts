@@ -1,5 +1,5 @@
 // Full-screen playback: the AVPlay surface plus a readable overlay for loading, progress and
-// errors. Opening is a spinner on black. Remote matches the Apple TV transport: Left/Right
+// errors. Opening is the Auger wordmark and spinner on black. Remote matches the Apple TV transport: Left/Right
 // step the profile skip interval, Select enters timeline scrub, Select again commits or
 // resumes, Menu cancels, and a held arrow auto-seeks. Down from the scrubber focuses
 // Play/Pause and Up returns. Up from hidden controls reveals that transport on the scrubber;
@@ -22,7 +22,7 @@ import type { PublicStorage, RandomBytes } from "../session/deviceIdentity.ts";
 import { blurEpisodeStill, type EpisodeSpoilerSettings } from "../ui/episodeSpoilers.ts";
 import { physicalKey, remoteKey } from "../ui/keys.ts";
 import { isFreshSelect, lateRedraw, listenSelectRelease, swallowSelect } from "../ui/selectRelease.ts";
-import { el } from "../ui/screen.ts";
+import { el, loadingWordmark } from "../ui/screen.ts";
 import { artworkUrl } from "../ui/browseModel.ts";
 import { artwork, thumbnailProgress } from "../ui/browseViews.ts";
 import { artworkSymbol, defaultArtwork } from "../ui/defaultArtwork.ts";
@@ -382,6 +382,7 @@ export function mountPlayerScreen(
     surface.setAttribute("aria-hidden", "true");
     const backdrop = el("div", "player-backdrop");
     backdrop.hidden = true;
+    backdrop.appendChild(loadingWordmark("player-loading-wordmark"));
     const overlay = el("div", "player-overlay");
     overlay.setAttribute("data-focus", "player");
     overlay.tabIndex = -1;

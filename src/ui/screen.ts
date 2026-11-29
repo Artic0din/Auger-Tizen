@@ -5,6 +5,7 @@
 
 import { applyScreenDirection } from "../i18n/direction.ts";
 import { SOURCE_LANGUAGE } from "../i18n/language.ts";
+import { translate } from "../i18n/translate.ts";
 import { remoteKey } from "./keys.ts";
 import { listenSelectRelease } from "./selectRelease.ts";
 
@@ -44,6 +45,38 @@ function augerWordmark(): HTMLElement {
     wordmark.src = "img/auger-wordmark.png";
     wordmark.alt = "Auger";
     return wordmark;
+}
+
+/** Decorative Auger wordmark shown on full-screen loading views. */
+export function loadingWordmark(className = "auger-loading-wordmark"): HTMLImageElement {
+    const wordmark = el("img", className);
+    wordmark.src = "img/auger-wordmark.png";
+    wordmark.alt = "";
+    wordmark.setAttribute("aria-hidden", "true");
+    return wordmark;
+}
+
+/** Decorative activity spinner paired with Auger loading wordmarks. */
+export function loadingSpinner(): HTMLSpanElement {
+    const spinner = el("span", "marquee-spinner");
+    spinner.setAttribute("aria-hidden", "true");
+    return spinner;
+}
+
+/** Updates a startup splash's accessible label and language metadata to match the active catalog. */
+export function syncStartupSplash(splash: HTMLElement): void {
+    splash.setAttribute("aria-label", translate("common.loading"));
+    applyScreenDirection(splash);
+}
+
+/** Full-screen branded startup splash shown before the first interactive screen mounts. */
+export function startupSplash(): HTMLElement {
+    const splash = el("div", "auger-startup-splash");
+    splash.tabIndex = 0;
+    splash.setAttribute("role", "status");
+    syncStartupSplash(splash);
+    splash.append(loadingWordmark(), loadingSpinner());
+    return splash;
 }
 
 export class ScreenHost {

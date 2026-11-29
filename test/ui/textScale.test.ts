@@ -987,10 +987,13 @@ class WatchPartyBadgeFake extends FakeWatchParty {
 }
 
 async function fontStyle(tv: { page: Page }, selector: string): Promise<{ fontFamily: string; fontSize: string; fontWeight: string }> {
-    return tv.page.locator(selector).first().evaluate(node => {
+    await tv.page.locator(selector).first().waitFor({ state: "attached" });
+    return tv.page.evaluate(sel => {
+        const node = document.querySelector(sel);
+        if (node === null) throw new Error(`Missing ${sel}`);
         const style = getComputedStyle(node);
         return { fontFamily: style.fontFamily, fontSize: style.fontSize, fontWeight: style.fontWeight };
-    });
+    }, selector);
 }
 
 test("Watch Party hub, lobby, sheets, invite, picker, search, choice, episodes, and voting use Apple's points times the cap scale", async () => {
@@ -1521,6 +1524,10 @@ async function openPlayer(): Promise<{
             }
             if (url.pathname.startsWith("/art/")) {
                 await route.fulfill({ status: 200, contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="500" height="280"><rect width="500" height="280" fill="#345"/></svg>' });
+                return;
+            }
+            if (url.pathname.startsWith("/tv/img/")) {
+                await route.fulfill({ status: 200, contentType: "image/png", body: readFileSync(new URL(`../../app/img/${url.pathname.slice(8)}`, import.meta.url)) });
                 return;
             }
             const body = url.pathname === "/tv/index.html" ? HTML : url.pathname === "/tv/harness.js" ? script : url.pathname === "/tv/player.css" ? CSS : undefined;

@@ -62,6 +62,10 @@ async function open(): Promise<{ page: Page; logs: string[] }> {
             await route.fulfill({ status: 200, contentType: "font/woff2", body: readFileSync(new URL("../../app/fonts/InterVariable.woff2", import.meta.url)) });
             return;
         }
+        if (path.startsWith("/img/")) {
+            await route.fulfill({ status: 200, contentType: "image/png", body: readFileSync(new URL(`../../app/img/${path.slice("/img/".length)}`, import.meta.url)) });
+            return;
+        }
         const body = path === "/index.html" ? HTML : path === "/harness.js" ? script : path === "/player.css" ? CSS : undefined;
         if (body === undefined) {
             await route.abort("internetdisconnected");
