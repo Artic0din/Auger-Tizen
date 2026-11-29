@@ -863,7 +863,6 @@ test("premature stream completion during a waiting room seek rejects the settle 
         type: "transport_command",
         command: wireCommand({
             commandId: "cmd-seek-before-eof",
-            sessionId: firstSessionId,
             action: "seek",
             positionSeconds: 600,
             playbackState: "waiting",
@@ -1503,7 +1502,7 @@ test("server clock calibration via pong reschedules an already-queued transport 
     assert.ok(pings.length >= 1);
     const clientSentAt = String(pings[pings.length - 1]!.client_sent_at);
 
-    // Queue play 60.5 s in the future relative to uncalibrated TV clock (serverOffset = 0).
+    // Queue play 60.25 s in the future relative to uncalibrated TV clock (serverOffset = 0).
     socket.frame({
         type: "transport_command",
         command: wireCommand({
@@ -1512,14 +1511,14 @@ test("server clock calibration via pong reschedules an already-queued transport 
             action: "play",
             positionSeconds: 120,
             playbackState: "playing",
-            executeAt: rig.clock.now() + 60500,
+            executeAt: rig.clock.now() + 60250,
             issuedAt: rig.clock.now(),
         }, rig.clock.now()),
     });
     await rig.clock.advance(100);
     assert.equal(rig.avplay.state, "PAUSED");
 
-    // Server pong reveals server clock is 60 s ahead of TV clock -> remaining delay drops to ~400 ms.
+    // Server pong reveals server clock is ~60 s ahead -> remaining delay shrinks under 150 ms; check before the 500 ms heartbeat tick.
     const skewedServerIso = new Date(rig.clock.now() + 60000).toISOString();
     socket.frame({
         type: "pong",
@@ -1527,10 +1526,73 @@ test("server clock calibration via pong reschedules an already-queued transport 
         server_received_at: skewedServerIso,
         server_sent_at: skewedServerIso,
     });
-    await rig.clock.advance(500);
+    await rig.clock.advance(200);
     await settle();
 
     assert.equal(rig.avplay.state, "PLAYING");
+
+    rig.controller.destroy();
+    rig.hub.stop();
+    assert.equal(rig.clock.scheduled, 0);
+});
+
+test("session-scoped pending command targeting retired session does not execute on recovery replacement session", async () => {
+    const rig = await setupParty({ durationSeconds: 1800 });
+    rig.playbackServer.next.push({
+        durationSeconds: 1800,
+        effectiveFileId: "42",
+        timeline: {
+            source_start_seconds: 120,
+            player_start_seconds: 120,
+            timeline_offset_seconds: 0,
+            seekable_start_seconds: 0,
+            seekable_end_seconds: 1800,
+        },
+    });
+    const firstSessionId = await mountPartyPlayback(rig);
+    const socket = rig.sockets[rig.sockets.length - 1]!;
+    rig.snapshotFrames({ attached_session_id: firstSessionId });
+    await settle();
+
+    // Pause unready state (connection error -> recovery reconnecting) while queueing a seek addressed specifically to firstSessionId.
+    rig.h.fake.scripted.set(`/playback/${firstSessionId}/replan`, [{ status: 404, body: { code: "playback_session_not_found", message: "Missing" } }]);
+    rig.avplay.listener?.onerror("PLAYER_ERROR_CONNECTION_FAILED");
+    await settle();
+    assert.equal(rig.controller.watchPartyAdapter.snapshot.isReady, false);
+
+    const seeksBefore = rig.avplay.calls.filter(c => c.startsWith("seekTo")).length;
+    socket.frame({
+        type: "transport_command",
+        command: wireCommand({
+            commandId: "cmd-retired-session-seek",
+            sessionId: firstSessionId,
+            action: "seek",
+            positionSeconds: 700,
+            playbackState: "playing",
+            executeAt: rig.clock.now(),
+            issuedAt: rig.clock.now(),
+        }, rig.clock.now()),
+    });
+
+    // Advance recovery timer -> 404 -> start replacement session -> prepareAsync completes.
+    await rig.clock.advance(1000);
+    await settle();
+    rig.avplay.finishPrepare();
+    await rig.clock.advance(0);
+    if (rig.avplay.calls[rig.avplay.calls.length - 1]?.startsWith("seekTo") === true) {
+        rig.avplay.finishSeek();
+        await rig.clock.advance(0);
+    }
+    const replacementSessionId = [...rig.playbackServer.sessions.keys()].pop()!;
+    assert.notEqual(replacementSessionId, firstSessionId);
+
+    rig.snapshotFrames({ attached_session_id: replacementSessionId });
+    await rig.clock.advance(COMMAND_REPORT_QUIET_MS + STATE_REPORT_INTERVAL_MS);
+
+    assert.equal(rig.avplay.state, "PAUSED");
+    assert.equal(rig.avplay.calls.slice(seeksBefore).some(c => c.startsWith("seekTo 700000")), false);
+    assert.equal(rig.sentOf("ready", socket).some(m => m.command_id === "cmd-retired-session-seek"), false);
+    assert.equal(rig.sentOf("state_report", socket).some(m => m.command_id === "cmd-retired-session-seek"), false);
 
     rig.controller.destroy();
     rig.hub.stop();
