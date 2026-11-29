@@ -10,8 +10,11 @@ import {
     decodeRoomSocketTicket,
     decodeWatchTogetherCapabilities,
     encodeRoomClientMessage,
+    isSourceFallbackReason,
+    MAX_JOIN_TOKEN_LENGTH,
     parseRoomServerMessage,
     roomSocketHandshake,
+    SOURCE_FALLBACK_REASONS,
     watchTogetherAvailable,
     watchTogetherSocketSupported,
 } from "../../src/contracts/v2/watchTogether.ts";
@@ -379,4 +382,70 @@ test("the transport sends the room token and profile proof, and decodes room, ti
     for (const request of sent.slice(1, 3)) assert.equal(request.headers["X-Room-Token"], TOKEN);
     assert.equal(sent[3]?.headers["X-Room-Token"], undefined, "closing a room is by host account and profile");
     for (const request of sent.slice(1)) assert.equal(request.body, null);
+});
+
+test("source fallback reasons reject room_source_unavailable and unknown values", () => {
+    assert.equal(MAX_JOIN_TOKEN_LENGTH, 4096);
+    assert.deepEqual(SOURCE_FALLBACK_REASONS, [
+        "no_alternate_version",
+        "hdr_transcode_unsupported",
+        "subtitle_conversion_unsupported",
+        "transcoding_disabled",
+    ]);
+    for (const reason of SOURCE_FALLBACK_REASONS) assert.equal(isSourceFallbackReason(reason), true);
+    for (const bad of [undefined, "", "room_source_unavailable", "unknown_reason"]) assert.equal(isSourceFallbackReason(bad), false);
+});
+
+test("joinByToken and sourceFallback validate inputs and send exact /api/v2 requests", async () => {
+    assert.throws(() => operations.joinByToken("   "), RangeError);
+    assert.throws(() => operations.joinByToken("x".repeat(MAX_JOIN_TOKEN_LENGTH + 1)), RangeError);
+    assert.throws(() => operations.sourceFallback("", TOKEN, { selectionRevision: 1, failedFileId: "41", reason: "no_alternate_version" }), RangeError);
+    assert.throws(() => operations.sourceFallback(ROOM_ID, "bad token", { selectionRevision: 1, failedFileId: "41", reason: "no_alternate_version" }), RangeError);
+    assert.throws(() => operations.sourceFallback(ROOM_ID, TOKEN, { selectionRevision: 0, failedFileId: "41", reason: "no_alternate_version" }), RangeError);
+    assert.throws(() => operations.sourceFallback(ROOM_ID, TOKEN, { selectionRevision: 1, failedFileId: "file-41", reason: "no_alternate_version" }), RangeError);
+    assert.throws(() => operations.sourceFallback(ROOM_ID, TOKEN, { selectionRevision: 1, failedFileId: "41", reason: "room_source_unavailable" as never }), RangeError);
+
+    const joinSpec = operations.joinByToken("join-tk-1");
+    assert.equal(joinSpec.method, "POST");
+    assert.equal(joinSpec.path, "/watch-together/join");
+    assert.equal(joinSpec.retry, "safe");
+    assert.deepEqual(joinSpec.body, { join_token: "join-tk-1" });
+    assert.throws(() => operations.joinByToken(` ${"x".repeat(MAX_JOIN_TOKEN_LENGTH)} `), RangeError);
+
+    const fallbackSpec = operations.sourceFallback(ROOM_ID, TOKEN, { selectionRevision: 2, failedFileId: "41", reason: "hdr_transcode_unsupported" });
+    assert.equal(fallbackSpec.method, "POST");
+    assert.equal(fallbackSpec.path, `/watch-together/rooms/${ROOM_ID}/source-fallback`);
+    assert.equal(fallbackSpec.retry, "safe");
+    assert.equal(fallbackSpec.roomToken, TOKEN);
+    assert.deepEqual(fallbackSpec.body, { selection_revision: 2, failed_file_id: "41", reason: "hdr_transcode_unsupported" });
+
+    const sent: { method: string; url: string; headers: Record<string, string>; body: string | null }[] = [];
+    const clock = new ManualClock();
+    const fetchStub = async (input: string, init?: RequestInit): Promise<Response> => {
+        const headers: Record<string, string> = {};
+        if (init?.headers instanceof Headers) init.headers.forEach((v, k) => { headers[k] = v; });
+        else if (init?.headers && !Array.isArray(init.headers)) Object.assign(headers, init.headers);
+        sent.push({ method: init?.method ?? "GET", url: input, headers, body: typeof init?.body === "string" ? init.body : null });
+        return new Response(JSON.stringify({ room: roomBody({ generation: 4, selection_revision: 3, selected_file_id: "42" }), room_access_token: `${TOKEN}-next` }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+        });
+    };
+    const parsed = parseServerUrl("https://silo.example.test/media");
+    assert.ok(parsed.ok);
+    const http = new NativeHttp(parsed.base, { id: "abababab", name: "Living room TV", platform: "tizen" }, fetchStub, clock);
+    const profile = { id: "p-me", token: undefined };
+
+    const joined = await http.send({ ...joinSpec, bearer: "access", profile });
+    assert.equal(joined.roomAccessToken, `${TOKEN}-next`);
+    const fallback = await http.send({ ...fallbackSpec, bearer: "access", profile });
+    assert.equal(fallback.room.selectionRevision, 3);
+    assert.equal(fallback.room.selectedFileId, "42");
+
+    assert.deepEqual(sent.map(r => [r.method, r.url]), [
+        ["POST", "https://silo.example.test/media/api/v2/watch-together/join"],
+        ["POST", `https://silo.example.test/media/api/v2/watch-together/rooms/${ROOM_ID}/source-fallback`],
+    ]);
+    assert.equal(sent[0]?.headers["X-Room-Token"], undefined);
+    assert.equal(sent[1]?.headers["X-Room-Token"], TOKEN);
 });

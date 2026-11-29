@@ -50,6 +50,8 @@ export interface RoomHandlers {
     message(message: RoomServerMessage): void;
     status(status: ConnectionStatus): void;
     end(reason: RoomEnd): void;
+    /** Called on open and every 500ms while open for synchronized playback heartbeats. */
+    tick?(): void;
 }
 
 export interface RoomConnectionDeps {
@@ -165,6 +167,7 @@ export class RoomConnection {
     private readonly deps: RoomConnectionDeps;
     /** The socket while it is open; frames are sent only on it. */
     private open: RoomWebSocket | undefined;
+    private dropCurrent: (() => void) | undefined;
 
     constructor(roomId: string, api: RoomSocketApi, handlers: RoomHandlers, deps: RoomConnectionDeps) {
         this.roomId = roomId;
@@ -174,11 +177,27 @@ export class RoomConnection {
         void this.run();
     }
 
-    /** Sends a frame on the open socket. False while connecting or reconnecting: the frame is dropped, as Apple's send. */
+    /** Sends a frame on the open socket. False while connecting or reconnecting, or when sending fails (which drops the socket to reconnect). */
     send(message: RoomClientMessage): boolean {
         if (this.open === undefined || this.closed) return false;
-        this.open.send(encodeRoomClientMessage(message));
-        return true;
+        let payload: string;
+        try {
+            payload = encodeRoomClientMessage(message);
+        } catch {
+            return false;
+        }
+        try {
+            this.open.send(payload);
+            return true;
+        } catch {
+            this.dropOpenSocket();
+            return false;
+        }
+    }
+
+    /** Drops the active open socket so the connection loop enters normal reconnect backoff. */
+    dropOpenSocket(): void {
+        this.dropCurrent?.();
     }
 
     /** Leave, sign-out, profile switch or the room ending: the socket closes and nothing reconnects. */
@@ -221,32 +240,46 @@ export class RoomConnection {
         return new Promise<void>((resolve, reject) => {
             const socket = this.deps.socket(url, [...protocols]);
             socket.binaryType = "arraybuffer";
+            let settled = false;
             let cancelTick: (() => void) | undefined;
             const finish = (error?: unknown): void => {
+                if (settled) return;
+                settled = true;
                 socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
                 if (this.open === socket) this.open = undefined;
+                if (this.dropCurrent === drop) this.dropCurrent = undefined;
                 cancelTick?.();
                 this.controller.signal.removeEventListener("abort", abort);
                 if (error === undefined) resolve(); else reject(error);
             };
-            const abort = (): void => { socket.close(NORMAL_CLOSURE); finish(); };
+            const abort = (): void => { finish(); try { socket.close(NORMAL_CLOSURE); } catch {} };
+            const drop = (): void => { finish(new SocketClosed()); try { socket.close(NORMAL_CLOSURE); } catch {} };
             this.controller.signal.addEventListener("abort", abort, { once: true });
             socket.onopen = () => {
                 if (socket.protocol !== ROOM_SOCKET_PROTOCOL) { socket.close(NORMAL_CLOSURE); finish(new UnsupportedProtocol()); return; }
                 attempt.openedAt = clock.now();
                 this.open = socket;
+                this.dropCurrent = drop;
                 this.handlers.status("connected");
-                if (this.closed) return;
+                if (this.closed || settled) return;
                 // Pings run fast until this socket has a few clock samples, then slowly; a clock step discards samples and warms up again.
                 let samples = 0;
                 let lastPing = -Infinity;
                 const tick = (): void => {
+                    if (settled || this.closed || this.open !== socket) return;
                     const now = clock.now();
                     const warming = Math.min(samples, this.clock.count) < RoomClock.WARMUP_SAMPLES;
                     if (now - lastPing >= (warming ? RoomClock.WARMUP_INTERVAL_MS : RoomClock.INTERVAL_MS)) {
                         lastPing = now;
-                        socket.send(encodeRoomClientMessage({ type: "ping", clientSentAt: now }));
+                        try {
+                            socket.send(encodeRoomClientMessage({ type: "ping", clientSentAt: now }));
+                        } catch {
+                            drop();
+                            return;
+                        }
                     }
+                    this.handlers.tick?.();
+                    if (settled || this.closed || this.open !== socket) return;
                     cancelTick = clock.schedule(tick, REPORT_TICK_MS);
                 };
                 socket.onmessage = event => {
