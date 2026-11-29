@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.21.0] - 2026-11-29
+
+### Features
+
+- **Watch Party**: Orchestrate synchronized playback through AVPlay controller ([#996](https://github.com/Artic0din/Auger-Tizen/pull/996), [`c11bd240`](https://github.com/Artic0din/Auger-Tizen/commit/c11bd240))
+
 ## [0.20.0] - 2026-11-29
 
 ### Features
