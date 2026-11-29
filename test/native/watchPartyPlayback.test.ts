@@ -13,6 +13,7 @@ import {
     READY_RETRY_MS,
     RELOAD_MIN_INTERVAL_MS,
     RELOAD_STALE_AFTER_MS,
+    ROOM_SEEK_POLL_MS,
     STALL_GRACE_MS,
     STATE_REPORT_INTERVAL_MS,
 } from "../../src/player/watchPartySync.ts";
@@ -763,13 +764,39 @@ test("remounts premature stream completion, stays paused on suspend/resume, retu
     assert.equal(fbRig.hub.state.room?.selectionRevision, 2);
     assert.equal(fbRig.hub.state.room?.selectedFileId, "43");
 
-    // Re-running on same (revision, fileId) does NOT call sourceFallback a second time; authority change/stop leaves zero dangling timers.
-    fbRig.controller.watchPartyAdapter.notifyFailure("no_alternate_version", "retry blocked");
+    // Keep the original selection active when sourceFallback rejects so the second failure tests attemptedFallbacks while still attached.
+    let rejectFallback!: (reason?: unknown) => void;
+    const dedupRig = await setupParty({
+        supportsSourceFallback: true,
+        roomOverrides: { self_role: "guest", self_can_control_transport: false },
+        fallbackHandler: () => new Promise<RoomAccess>((_resolve, reject) => { rejectFallback = reject; }),
+    });
+    dedupRig.playbackServer.next[0] = { terminal: "no_alternate_version", retryable: false };
+    await dedupRig.hub.join("K7M2QX");
     await settle();
-    assert.equal(fbRig.fallbackCalls.length, 1);
-    fbRig.controller.destroy();
-    fbRig.hub.stop();
-    assert.equal(fbRig.clock.scheduled, 0);
+    const dedupSocket = dedupRig.sockets[dedupRig.sockets.length - 1]!;
+    dedupSocket.open();
+    await settle();
+    const dedupCtx = dedupRig.hub.playbackContext()!;
+    dedupRig.hub.bindPlayback(dedupRig.controller.watchPartyAdapter);
+    dedupRig.controller.play(dedupRig.hub.playbackRequestFor(dedupCtx));
+    await dedupRig.clock.advance(0);
+    await settle();
+
+    assert.equal(dedupRig.fallbackCalls.length, 1);
+    assert.equal(dedupRig.hub.state.room?.selectionRevision, 1);
+    assert.ok(dedupRig.controller.watchPartyAdapter.onFailure !== undefined);
+
+    // Trigger a second failure on the still-attached adapter with the same (revision=1, fileId="42") while fallback is rejected.
+    rejectFallback(new Error("fallback failed"));
+    await settle();
+    assert.ok(dedupRig.controller.watchPartyAdapter.onFailure !== undefined);
+    dedupRig.controller.watchPartyAdapter.notifyFailure("no_alternate_version", "retry blocked");
+    await settle();
+    assert.equal(dedupRig.fallbackCalls.length, 1);
+    dedupRig.controller.destroy();
+    dedupRig.hub.stop();
+    assert.equal(dedupRig.clock.scheduled, 0);
 });
 
 test("solo playback remains unaffected when Watch Party infrastructure is present", async () => {
@@ -948,4 +975,320 @@ test("WatchPartyHub.resume omits watchPartyContext without onPlaybackContextChan
     assert.equal(boundPlayed.length, 1);
     assert.equal(boundPlayed[0]?.watchPartyContext?.roomId, boundHub.playbackContext()?.roomId);
     boundHub.stop();
+});
+
+test("failed AVPlay seek does not acknowledge room command as ready", async () => {
+    const rig = await setupParty({ durationSeconds: 1800 });
+    const sessionId = await mountPartyPlayback(rig);
+    const socket = rig.sockets[rig.sockets.length - 1]!;
+    rig.snapshotFrames({ attached_session_id: sessionId });
+    await settle();
+
+    socket.frame({
+        type: "transport_command",
+        command: wireCommand({
+            commandId: "cmd-fail-seek",
+            sessionId,
+            action: "seek",
+            positionSeconds: 300,
+            playbackState: "waiting",
+            executeAt: rig.clock.now(),
+            issuedAt: rig.clock.now(),
+        }, rig.clock.now()),
+    });
+    await rig.clock.advance(0);
+    assert.ok(rig.avplay.calls.some(call => call.startsWith("seekTo 300000")));
+
+    rig.avplay.finishSeek("PLAYER_ERROR_INVALID_OPERATION");
+    await rig.clock.advance(ROOM_SEEK_POLL_MS);
+    await settle();
+
+    assert.equal(noticeText(rig.hub.state.error ?? ""), translate("watchParty.error.waitingForPlayer"));
+    await rig.clock.advance(COMMAND_REPORT_QUIET_MS + READY_RETRY_MS);
+    assert.equal(rig.sentOf("ready", socket).some(msg => msg.command_id === "cmd-fail-seek"), false);
+
+    rig.controller.destroy();
+    rig.hub.stop();
+    assert.equal(rig.clock.scheduled, 0);
+});
+
+test("HTTP 410 session termination invalidates Watch Party adapter and exits party cleanly", async () => {
+    const rig = await setupParty({ durationSeconds: 1800 });
+    const sessionId = await mountPartyPlayback(rig);
+    const socket = rig.sockets[rig.sockets.length - 1]!;
+    rig.snapshotFrames({ attached_session_id: sessionId });
+    socket.frame({
+        type: "transport_command",
+        command: wireCommand({
+            commandId: "cmd-410-play",
+            sessionId,
+            action: "play",
+            positionSeconds: 120,
+            playbackState: "playing",
+            executeAt: rig.clock.now(),
+            issuedAt: rig.clock.now(),
+        }, rig.clock.now()),
+    });
+    rig.snapshotFrames({ attached_session_id: sessionId, playback_state: "playing", is_paused: false, anchor_position_seconds: 120 });
+    await rig.clock.advance(0);
+
+    rig.playbackServer.endByAdmin(sessionId);
+    await rig.clock.advance(10000);
+    await settle();
+
+    assert.equal(rig.controller.watchPartyAdapter.snapshot.sessionId, undefined);
+    assert.equal(rig.controller.watchPartyAdapter.snapshot.isReady, false);
+    assert.deepEqual(rig.leftRooms, ["left"]);
+    assert.deepEqual(rig.exits, ["end:ended_by_server"]);
+
+    const reportsAfter410 = rig.sentOf("state_report", socket).length;
+    await rig.clock.advance(STATE_REPORT_INTERVAL_MS * 2);
+    assert.equal(rig.sentOf("state_report", socket).length, reportsAfter410);
+
+    rig.controller.destroy();
+    rig.hub.stop();
+    assert.equal(rig.clock.scheduled, 0);
+});
+
+test("attempt failure invalidates Watch Party snapshot so stale state reports stop", async () => {
+    const rig = await setupParty({ durationSeconds: 1800 });
+    const sessionId = await mountPartyPlayback(rig);
+    const socket = rig.sockets[rig.sockets.length - 1]!;
+    rig.snapshotFrames({ attached_session_id: sessionId });
+    socket.frame({
+        type: "transport_command",
+        command: wireCommand({
+            commandId: "cmd-before-fail",
+            sessionId,
+            action: "play",
+            positionSeconds: 120,
+            playbackState: "playing",
+            executeAt: rig.clock.now(),
+            issuedAt: rig.clock.now(),
+        }, rig.clock.now()),
+    });
+    rig.snapshotFrames({ attached_session_id: sessionId, playback_state: "playing", is_paused: false, anchor_position_seconds: 120 });
+    await rig.clock.advance(0);
+    assert.equal(rig.avplay.state, "PLAYING");
+
+    // Terminal playback failure after becoming ready (no source fallback supported).
+    rig.playbackServer.next.push({ terminal: "no_alternate_version", retryable: false });
+    rig.avplay.listener?.onerror("PLAYER_ERROR_NOT_SUPPORTED_FORMAT");
+    await settle();
+    await rig.clock.advance(0);
+    await settle();
+
+    assert.equal(rig.views[rig.views.length - 1]?.phase, "error");
+    assert.equal(rig.controller.watchPartyAdapter.snapshot.sessionId, undefined);
+    assert.equal(rig.controller.watchPartyAdapter.snapshot.isReady, false);
+    assert.equal(rig.controller.watchPartyAdapter.snapshot.isPlaying, false);
+
+    const reportsAtFailure = rig.sentOf("state_report", socket).length;
+    const readiesAtFailure = rig.sentOf("ready", socket).length;
+    await rig.clock.advance(STATE_REPORT_INTERVAL_MS * 3);
+    assert.equal(rig.sentOf("state_report", socket).length, reportsAtFailure);
+    assert.equal(rig.sentOf("ready", socket).length, readiesAtFailure);
+
+    rig.controller.destroy();
+    rig.hub.stop();
+    assert.equal(rig.clock.scheduled, 0);
+});
+
+test("room seek from natural EOF completes with final play on replacement session without re-seeking", async () => {
+    const rig = await setupParty({ durationSeconds: 1800 });
+    const firstSessionId = await mountPartyPlayback(rig);
+    const socket = rig.sockets[rig.sockets.length - 1]!;
+    rig.snapshotFrames({ attached_session_id: firstSessionId });
+    socket.frame({
+        type: "transport_command",
+        command: wireCommand({
+            commandId: "cmd-initial-play",
+            sessionId: firstSessionId,
+            action: "play",
+            positionSeconds: 120,
+            playbackState: "playing",
+            executeAt: rig.clock.now(),
+            issuedAt: rig.clock.now(),
+        }, rig.clock.now()),
+    });
+    rig.snapshotFrames({ attached_session_id: firstSessionId, playback_state: "playing", is_paused: false, anchor_position_seconds: 120 });
+    await rig.clock.advance(0);
+
+    rig.avplay.tick(1796000);
+    rig.avplay.listener?.onstreamcompleted();
+    await rig.clock.advance(0);
+    assert.equal(lastPlaybackView(rig.views).watchParty?.playbackEnded, true);
+
+    const callsBeforeEofSeek = rig.avplay.calls.length;
+    socket.frame({
+        type: "transport_command",
+        command: wireCommand({
+            commandId: "cmd-eof-rewind-play",
+            action: "seek",
+            positionSeconds: 900,
+            playbackState: "playing",
+            executeAt: rig.clock.now(),
+            issuedAt: rig.clock.now() + 10,
+        }, rig.clock.now()),
+    });
+    await rig.clock.advance(0);
+    rig.avplay.finishPrepare();
+    await rig.clock.advance(0);
+    if (rig.avplay.calls.slice(callsBeforeEofSeek).some(call => call.startsWith("seekTo"))) {
+        while (rig.avplay.calls[rig.avplay.calls.length - 1]?.startsWith("seekTo") === true) {
+            rig.avplay.finishSeek();
+            await rig.clock.advance(0);
+        }
+    }
+    await rig.clock.advance(ROOM_SEEK_POLL_MS);
+    await settle();
+
+    const replacementSessionId = [...rig.playbackServer.sessions.keys()].pop()!;
+    assert.notEqual(replacementSessionId, firstSessionId);
+    assert.equal(rig.avplay.state, "PLAYING");
+
+    const seeksAfterSettle = rig.avplay.calls.filter(call => call.startsWith("seekTo")).length;
+    rig.snapshotFrames({ attached_session_id: replacementSessionId, playback_state: "playing", is_paused: false, anchor_position_seconds: 900 });
+    await rig.clock.advance(COMMAND_REPORT_QUIET_MS + STATE_REPORT_INTERVAL_MS);
+
+    assert.equal(rig.avplay.calls.filter(call => call.startsWith("seekTo")).length, seeksAfterSettle, "completed EOF seek must not replay after reattachment");
+    assert.ok(rig.sentOf("state_report", socket).some(msg => msg.command_id === "cmd-eof-rewind-play" && msg.session_id === replacementSessionId));
+
+    rig.controller.destroy();
+    rig.hub.stop();
+    assert.equal(rig.clock.scheduled, 0);
+});
+
+test("socket disconnect resets pending and completed command state across reconnect", async () => {
+    const rig = await setupParty({ durationSeconds: 1800 });
+    const sessionId = await mountPartyPlayback(rig);
+    const socket = rig.sockets[rig.sockets.length - 1]!;
+    rig.snapshotFrames({ attached_session_id: sessionId });
+    socket.frame({
+        type: "transport_command",
+        command: wireCommand({
+            commandId: "cmd-before-drop",
+            sessionId,
+            action: "play",
+            positionSeconds: 120,
+            playbackState: "playing",
+            executeAt: rig.clock.now(),
+            issuedAt: rig.clock.now(),
+        }, rig.clock.now()),
+    });
+    await rig.clock.advance(0);
+    await rig.clock.advance(COMMAND_REPORT_QUIET_MS + STATE_REPORT_INTERVAL_MS);
+    assert.equal(rig.avplay.state, "PLAYING");
+    assert.ok(rig.sentOf("state_report", socket).some(msg => msg.command_id === "cmd-before-drop"));
+
+    // Queue a delayed command just before dropping the socket.
+    socket.frame({
+        type: "transport_command",
+        command: wireCommand({
+            commandId: "cmd-stale-queued",
+            sessionId,
+            action: "pause",
+            positionSeconds: 120,
+            playbackState: "paused",
+            executeAt: rig.clock.now() + 500,
+            issuedAt: rig.clock.now() + 10,
+        }, rig.clock.now()),
+    });
+    socket.drop();
+    await settle();
+
+    // Advance past reconnect timer and attach on the fresh socket: neither queued command runs nor stale completed command_id leaks.
+    await rig.clock.advance(1000);
+    const reconnectedSocket = rig.sockets[rig.sockets.length - 1]!;
+    reconnectedSocket.open();
+    await rig.clock.advance(0);
+    rig.snapshotFrames({ attached_session_id: sessionId, playback_state: "playing", is_paused: false, anchor_position_seconds: 120 }, reconnectedSocket);
+    await rig.clock.advance(COMMAND_REPORT_QUIET_MS + STATE_REPORT_INTERVAL_MS);
+
+    assert.equal(rig.avplay.state, "PLAYING", "queued pause from dropped socket must not execute after reconnect");
+    assert.equal(rig.sentOf("state_report", reconnectedSocket).length, 0);
+
+    // Only a fresh command executed on the reconnected socket populates state_report.
+    reconnectedSocket.frame({
+        type: "transport_command",
+        command: wireCommand({
+            commandId: "cmd-fresh-reconnect",
+            sessionId,
+            action: "play",
+            positionSeconds: 120,
+            playbackState: "playing",
+            executeAt: rig.clock.now(),
+            issuedAt: rig.clock.now() + 20,
+        }, rig.clock.now()),
+    });
+    await rig.clock.advance(0);
+    await rig.clock.advance(COMMAND_REPORT_QUIET_MS + STATE_REPORT_INTERVAL_MS);
+    const postReconnectReports = rig.sentOf("state_report", reconnectedSocket);
+    assert.ok(postReconnectReports.length >= 1);
+    assert.ok(postReconnectReports.every(msg => msg.command_id === "cmd-fresh-reconnect"));
+
+    rig.controller.destroy();
+    rig.hub.stop();
+    assert.equal(rig.clock.scheduled, 0);
+});
+
+test("WatchPartyHub.resume and playbackRequestFor track the latest room anchor without wall-clock jitter", async () => {
+    const h = await connected();
+    await signIn(h);
+    const played: ReturnType<WatchPartyHub["playbackRequestFor"]>[] = [];
+    const sockets: FakeSocket[] = [];
+    let currentRoom = wireRoom({ playback_state: "paused", is_paused: true, anchor_position_seconds: 120 });
+    const api: WatchPartyApi = {
+        ...unusedLobbyOperations,
+        serverUrl: "https://silo.example",
+        capabilities: async () => roomCapabilities({ staged_selection: true, stop_playback: true }),
+        playbackCapabilities: async () => playbackCapabilities(),
+        createRoom: async () => roomAccess(currentRoom),
+        joinByCode: async () => roomAccess(currentRoom),
+        closeRoom: async () => undefined,
+        room: async () => roomAccess(currentRoom),
+        socketTicket: async () => ({ ticket: "tk_1", expiresIn: 30, maxConnectionSeconds: 300 }),
+        socketHandshake: (id, ticket) => ({ url: `wss://silo.example/api/v2/watch-together/rooms/${id}/ws`, protocols: [ROOM_SOCKET_PROTOCOL, `silo.ticket.${ticket.ticket}`] }),
+        item: async () => decodeItemDetail({ ...fixture("get_catalog_item_ok"), id: "movie-1", title: "Solaris" }),
+    };
+
+    const hub = new WatchPartyHub(api, () => undefined, {
+        supported: true,
+        clock: h.clock,
+        socket: () => {
+            const socket = new FakeSocket();
+            sockets.push(socket);
+            return socket;
+        },
+        onPlay: req => { played.push(req); },
+    });
+    await hub.check();
+    await hub.join("K7M2QX");
+    await settle();
+    const socket = sockets[sockets.length - 1]!;
+    socket.open();
+    await settle();
+
+    const ctx = hub.playbackContext()!;
+    assert.equal(ctx.startPosition, 120);
+
+    // Host seeks while viewer stays in the lobby (same selection_revision & context identity).
+    currentRoom = wireRoom({ playback_state: "paused", is_paused: true, anchor_position_seconds: 600 });
+    socket.frame({ type: "snapshot", room: currentRoom });
+    hub.resume();
+    assert.equal(played.length, 1);
+    assert.equal(played[0]?.startSeconds, 600);
+    assert.equal(hub.playbackRequestFor(ctx).startSeconds, 600);
+
+    // Even when playing advances the clock, resume uses the room's snapshot anchor without wall-clock millisecond jitter.
+    currentRoom = wireRoom({ playback_state: "playing", is_paused: false, anchor_position_seconds: 645 });
+    socket.frame({ type: "snapshot", room: currentRoom });
+    await h.clock.advance(4000);
+    hub.resume();
+    assert.equal(played.length, 2);
+    assert.equal(played[1]?.startSeconds, 645);
+    assert.equal(hub.playbackRequestFor(ctx).startSeconds, 645);
+
+    hub.stop();
+    assert.equal(h.clock.scheduled, 0);
 });

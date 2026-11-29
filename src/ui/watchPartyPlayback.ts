@@ -82,6 +82,15 @@ export class WatchPartySyncCoordinator {
         return this.context;
     }
 
+    currentStartPosition(context: WatchPartyPlaybackContext): number {
+        const room = this.deps.getRoom();
+        if (room === undefined) return context.startPosition;
+        const current = playbackContextFor(room, 0);
+        return current !== undefined && samePlaybackContext(current, context)
+            ? current.startPosition
+            : context.startPosition;
+    }
+
     get syncStatus(): WatchPartySyncStatus | undefined {
         const room = this.deps.getRoom();
         const context = this.context;
@@ -144,12 +153,9 @@ export class WatchPartySyncCoordinator {
             this.report();
             return;
         }
-        this.cancelScheduledCommand();
-        this.applyingCommandId = undefined;
+        this.resetCommandState();
+        this.stall.reset();
         this.adapter?.cancelCorrection();
-        this.adapter?.releaseHeldSeek();
-        this.attachmentConfirmed = false;
-        this.issuedAttachSession = undefined;
     }
 
     onSocketTick(): void {
@@ -352,21 +358,22 @@ export class WatchPartySyncCoordinator {
         sessionId: string | undefined,
         epoch: number,
     ): Promise<void> {
-        const current = (): boolean =>
+        const stillActive = (): boolean =>
             this.epoch === epoch
             && this.deps.getConnection() === "connected"
             && this.commands.pending?.commandId === command.commandId
             && samePlaybackContext(this.context, context)
             && this.adapter === adapter
-            && adapter.snapshot.sessionId === sessionId;
+            && adapter.snapshot.sessionId !== undefined;
+        const sameSession = (): boolean => stillActive() && adapter.snapshot.sessionId === sessionId;
 
         try {
-            if (!current()) return;
+            if (!sameSession()) return;
             adapter.roomCommandStarts(command.action === "seek" ? command.positionSeconds : undefined);
             const target = WatchPartyCommandState.projectedPosition(command, this.serverNowMs());
             if (command.playbackState !== "playing") {
                 await adapter.apply({ kind: "pause" }, "room");
-                if (!current()) return;
+                if (!sameSession()) return;
             }
             const room = this.deps.getRoom();
             const band = seekBand(room?.selfRole === "host");
@@ -388,7 +395,7 @@ export class WatchPartySyncCoordinator {
                 case "realign": {
                     const seekStarted = this.deps.clock.now();
                     const landed = await adapter.apply({ kind: "seek", positionSeconds: target }, "realign");
-                    if (!current()) return;
+                    if (!stillActive()) return;
                     const ahead = WatchPartyCommandState.realignFollowUp(
                         command,
                         this.serverNowMs(),
@@ -403,9 +410,9 @@ export class WatchPartySyncCoordinator {
                 case "none":
                     break;
             }
-            if (!current()) return;
+            if (!stillActive()) return;
             await adapter.apply({ kind: command.playbackState === "playing" ? "play" : "pause" }, "room");
-            if (!current()) return;
+            if (!stillActive()) return;
             this.commands.complete(command.commandId);
             this.lastCommandCompletedAtMs = this.deps.clock.now();
         } catch (error) {

@@ -560,7 +560,7 @@ export class WatchPartyHub {
             contentId: context.contentId,
             fileId: context.fileId,
             title,
-            startSeconds: context.startPosition,
+            startSeconds: this.sync.currentStartPosition(context),
             allowAlternateVersions: false,
             watchParty: true,
         };

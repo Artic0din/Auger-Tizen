@@ -464,6 +464,7 @@ interface Attempt {
     panelResolution: PanelResolution;
     /** Most recent native AVPlay error code or exception name recorded during this attempt. */
     lastAvplayError: string | undefined;
+    lastSeekOutcome: "not_started" | "pending" | "moved" | "failed" | undefined;
     /** What this attempt reached and where it first failed, for incident reports; never carried into a later attempt. */
     trace: AttemptTrace;
     batchedSettings: boolean;
@@ -696,6 +697,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             hdrPanel: { hdr10: false, hlg: false, dolbyVision: false },
             panelResolution: "1080p",
             lastAvplayError: undefined,
+            lastSeekOutcome: undefined,
             trace: newTrace(++this.traceSeq),
             batchedSettings: true,
             serverFeatures: [],
@@ -1162,6 +1164,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             this.suppressBufferingPlayback = false;
         }
         if (this.isSyncedWatchParty(attempt)) this.publishWatchPartySnapshot();
+        attempt.lastSeekOutcome = "pending";
         if (!local) {
             if (requestedPaused !== undefined) attempt.paused = requestedPaused;
             attempt.pauseAfterSeek = undefined;
@@ -1184,6 +1187,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 return;
             }
             attempt.busy = false;
+            attempt.lastSeekOutcome = moved ? "moved" : "failed";
             if (this.isSyncedWatchParty(attempt)) this.publishWatchPartySnapshot();
             if (moved) {
                 attempt.sourceSeconds = target;
@@ -3278,6 +3282,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                         ? "start_failed"
                         : error.kind;
             const message = error.kind === "terminal" ? error.message : translate("player.error.couldNotStart");
+            this.watchPartyAdapter.update(EMPTY_WATCH_PARTY_SNAPSHOT);
             this.watchPartyAdapter.notifyFailure(reason, message);
         }
     }
@@ -3298,9 +3303,14 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         noteApiError(attempt.trace, error);
         if (error instanceof ApiError && error.status === 410) {
             // Ended by an administrator: leave, and never start a fresh session at this position.
+            const isWatchParty = this.isSyncedWatchParty(attempt);
             this.resetWatchPartyState(false);
             this.leave(attempt, "abandon");
             this.attempt = undefined;
+            if (isWatchParty) {
+                this.watchPartyAdapter.update(EMPTY_WATCH_PARTY_SNAPSHOT);
+                this.watchPartyAdapter.playerDidExit();
+            }
             this.show({ phase: "closed" });
             this.deps.exits.onEnd("ended_by_server");
             return;
@@ -4660,11 +4670,19 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                             this.watchPartyHeldSeek.seekArrived = true;
                         }
                     }
+                    attempt.lastSeekOutcome = "not_started";
                     this.seekAbsolute(target, attempt.paused);
                 }
                 const settledAttempt = this.attempt;
                 if (settledAttempt === undefined || !settledAttempt.live) throw new WatchPartyPlaybackError("invalidated");
                 await this.waitForWatchPartySettle(settledAttempt, context);
+                if (!this.watchPartyEnded) {
+                    const outcome = settledAttempt.lastSeekOutcome;
+                    settledAttempt.lastSeekOutcome = undefined;
+                    if (outcome === "failed" || outcome === "not_started") {
+                        throw new WatchPartyPlaybackError("not_ready");
+                    }
+                }
                 if (this.watchPartyHeldSeek?.isAnswered(target) === true && origin === "room") {
                     this.releaseWatchPartyHeldSeek();
                 }
