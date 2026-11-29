@@ -2,7 +2,7 @@ import { mountApp, type SiloApp } from "../../src/app.ts";
 import { mountAccounts, type AccountsScreen } from "../../src/ui/accounts.ts";
 import type { SavedAccount } from "../../src/session/accounts.ts";
 import { SHIPPED_LANGUAGES, setAppLanguage } from "../../src/i18n/language.ts";
-import { registerCatalog } from "../../src/i18n/translate.ts";
+import { catalogListenerCount, registerCatalog } from "../../src/i18n/translate.ts";
 import { FakeAVPlay } from "../native/support/fakeAVPlay.ts";
 import { FakeKeyManager, MemoryPublicStorage } from "../native/support/keyManager.ts";
 
@@ -68,6 +68,7 @@ const harness = {
     /** The shown language, whose file has not landed yet, and the file landing later. */
     showLanguage(tag: string | null) { setAppLanguage(tag, SHIPPED_LANGUAGES, ["en-AU"]); },
     landLanguage(tag: string, catalog: Record<string, string>) { registerCatalog(tag, catalog); },
+    catalogListeners: catalogListenerCount,
 };
 
 declare global {

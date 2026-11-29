@@ -2782,26 +2782,29 @@ appTest("playback stats and structured playback errors flow into Settings Diagno
 
 appTest("cold startup shows the Auger startup splash while migrating saved accounts and clears it on load (#992)", async tv => {
     await signIn(tv, false);
-    await tv.page.evaluate(() => {
-        const text = "https://silo.example.test";
-        let hash = 0x811c9dc5;
-        for (let i = 0; i < text.length; i++) {
-            hash ^= text.charCodeAt(i);
-            hash = Math.imul(hash, 0x01000193) >>> 0;
-        }
-        const legacyKey = `silo.native.v1.${(hash + 0x100000000).toString(16).slice(1)}.a`;
-        const items = window.appHarness.keyManager.items;
-        const legacyEntry = [...items.entries()].find(([key]) => key.startsWith("silo.native.v1."));
-        if (legacyEntry === undefined) throw new Error("missing saved credential");
-        for (const key of [...items.keys()]) {
-            if (key.startsWith("silo.native.v1.")) items.delete(key);
-        }
-        items.set(legacyKey, legacyEntry[1]);
-        window.appHarness.storage.removeItem("silo.native.accounts.v1");
-        window.appHarness.storage.setItem("silo.native.server", text);
-        Reflect.set(globalThis, "__heldMigrationSaves", window.appHarness.keyManager.holdSaves());
-        window.appHarness.mount();
-    });
+    const mountHeldMigration = async (): Promise<void> => {
+        await tv.page.evaluate(() => {
+            const text = "https://silo.example.test";
+            let hash = 0x811c9dc5;
+            for (let i = 0; i < text.length; i++) {
+                hash ^= text.charCodeAt(i);
+                hash = Math.imul(hash, 0x01000193) >>> 0;
+            }
+            const legacyKey = `silo.native.v1.${(hash + 0x100000000).toString(16).slice(1)}.a`;
+            const items = window.appHarness.keyManager.items;
+            const legacyEntry = [...items.entries()].find(([key]) => key.startsWith("silo.native.v1."));
+            if (legacyEntry === undefined) throw new Error("missing saved credential");
+            for (const key of [...items.keys()]) {
+                if (key.startsWith("silo.native.v1.")) items.delete(key);
+            }
+            items.set(legacyKey, legacyEntry[1]);
+            window.appHarness.storage.removeItem("silo.native.accounts.v1");
+            window.appHarness.storage.setItem("silo.native.server", text);
+            Reflect.set(globalThis, "__heldMigrationSaves", window.appHarness.keyManager.holdSaves());
+            window.appHarness.mount();
+        });
+    };
+    await mountHeldMigration();
     const splash = tv.page.locator(".auger-startup-splash");
     await splash.waitFor({ state: "visible" });
     const wordmark = splash.locator("img.auger-loading-wordmark");
@@ -2814,10 +2817,16 @@ appTest("cold startup shows the Auger startup splash while migrating saved accou
         color: getComputedStyle(node).color,
         focused: document.activeElement === node,
         spinnerBorderColor: getComputedStyle(node.querySelector(".marquee-spinner")!).borderTopColor,
+        lang: node.getAttribute("lang"),
+        dir: node.getAttribute("dir"),
+        listeners: window.appHarness.catalogListeners(),
     }));
     assert.equal(splashState.color, "rgb(237, 237, 237)");
     assert.equal(splashState.spinnerBorderColor, "rgb(237, 237, 237)");
     assert.equal(splashState.focused, true);
+    assert.equal(splashState.lang, "en");
+    assert.equal(splashState.dir, "ltr");
+    assert.equal(splashState.listeners, 1);
 
     await tv.page.emulateMedia({ reducedMotion: "reduce" });
     assert.equal(await spinner.evaluate(node => getComputedStyle(node).animationName), "none");
@@ -2849,6 +2858,8 @@ appTest("cold startup shows the Auger startup splash while migrating saved accou
         window.appHarness.landLanguage("de", { "common.loading": "Wird geladen" });
     });
     assert.equal(await splash.getAttribute("aria-label"), "Wird geladen");
+    assert.equal(await splash.getAttribute("lang"), "de");
+    assert.equal(await splash.getAttribute("dir"), "ltr");
     await tv.page.evaluate(() => { window.appHarness.showLanguage(null); });
 
     await tv.page.evaluate(() => {
@@ -2857,6 +2868,21 @@ appTest("cold startup shows the Auger startup splash while migrating saved accou
     });
     await tv.page.locator('[data-screen="profiles"]').waitFor();
     assert.equal(await splash.count(), 0);
+    assert.equal(await tv.page.evaluate(() => window.appHarness.catalogListeners()), 1, "clearStartupSplash releases the splash catalog listener once profiles mount");
+
+    await tv.page.evaluate(() => { window.appHarness.destroy(); });
+    assert.equal(await tv.page.evaluate(() => window.appHarness.catalogListeners()), 0);
+
+    await mountHeldMigration();
+    await splash.waitFor({ state: "visible" });
+    assert.equal(await tv.page.evaluate(() => window.appHarness.catalogListeners()), 1);
+    await tv.page.evaluate(() => {
+        window.appHarness.destroy();
+        (Reflect.get(globalThis, "__heldMigrationSaves") as { release(): void }).release();
+        Reflect.deleteProperty(globalThis, "__heldMigrationSaves");
+    });
+    assert.equal(await splash.count(), 0);
+    assert.equal(await tv.page.evaluate(() => window.appHarness.catalogListeners()), 0, "app.destroy releases the startup splash catalog listener while migration is pending");
 });
 
 appTest("remembered-profile cold launch shows the Auger startup splash during offline restore and removes it before Home (#992)", async tv => {

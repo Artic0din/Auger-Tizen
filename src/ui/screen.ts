@@ -5,6 +5,7 @@
 
 import { applyScreenDirection } from "../i18n/direction.ts";
 import { SOURCE_LANGUAGE } from "../i18n/language.ts";
+import { translate } from "../i18n/translate.ts";
 import { remoteKey } from "./keys.ts";
 import { listenSelectRelease } from "./selectRelease.ts";
 
@@ -62,12 +63,18 @@ export function loadingSpinner(): HTMLSpanElement {
     return spinner;
 }
 
+/** Updates a startup splash's accessible label and language metadata to match the active catalog. */
+export function syncStartupSplash(splash: HTMLElement): void {
+    splash.setAttribute("aria-label", translate("common.loading"));
+    applyScreenDirection(splash);
+}
+
 /** Full-screen branded startup splash shown before the first interactive screen mounts. */
-export function startupSplash(label: string): HTMLElement {
+export function startupSplash(): HTMLElement {
     const splash = el("div", "auger-startup-splash");
     splash.tabIndex = 0;
     splash.setAttribute("role", "status");
-    splash.setAttribute("aria-label", label);
+    syncStartupSplash(splash);
     splash.append(loadingWordmark(), loadingSpinner());
     return splash;
 }

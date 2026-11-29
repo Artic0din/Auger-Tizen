@@ -9,7 +9,7 @@ import { mountExitDialog, type ExitDialog } from "./ui/exitDialog.ts";
 import { remoteKey } from "./ui/keys.ts";
 import { avatarReference, avatarText } from "./ui/profilePicker.ts";
 import { mountProfiles, type ProfileHandoff, type ProfileScreens } from "./ui/profiles.ts";
-import { actions, button, el, ScreenHost, startupSplash } from "./ui/screen.ts";
+import { actions, button, el, ScreenHost, startupSplash, syncStartupSplash } from "./ui/screen.ts";
 import { mountSignIn, rememberServer, type SignInScreens } from "./ui/signIn.ts";
 import { mountAccounts, type AccountsScreen } from "./ui/accounts.ts";
 import { cachedBranding } from "./ui/brandingCache.ts";
@@ -63,11 +63,11 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
     };
     const showStartupSplash = (): void => {
         clearStartupSplash();
-        startupSplashNode = startupSplash(translate("common.loading"));
+        startupSplashNode = startupSplash();
         root.appendChild(startupSplashNode);
         startupSplashNode.focus({ preventScroll: true });
         stopStartupSplashCatalog = onCatalogLoaded(() => {
-            startupSplashNode?.setAttribute("aria-label", translate("common.loading"));
+            if (startupSplashNode !== undefined) syncStartupSplash(startupSplashNode);
         });
     };
     const diagnostics = new DiagnosticsCollector(

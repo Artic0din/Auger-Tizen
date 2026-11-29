@@ -1273,29 +1273,34 @@ tvTest("submitting a restricted child profile without selected libraries shows a
 tvTest("remembered-profile offline restore keeps the Auger startup splash mounted until restoreOffline resolves (#992)", async tv => {
     await picker(tv);
     const owner: ProfileSummary = { id: "p-owner", name: "Owner", hasPin: false, isPrimary: true, isChild: false, avatarUrl: undefined };
-    await tv.page.evaluate(() => {
-        const harness = window.harness;
-        const server = harness.server;
-        const root = document.getElementById("root");
-        if (server === undefined || root === null) throw new Error("profile flow required");
-        harness.profileController?.destroy();
-        let resolveRestore: ((value: ProfileSummary | undefined) => void) | undefined;
-        const held = new Promise<ProfileSummary | undefined>(resolve => { resolveRestore = resolve; });
-        const launch = Object.create(server.profileLaunch) as typeof server.profileLaunch;
-        Object.defineProperty(launch, "remembered", { get: () => true });
-        launch.requiresSelection = () => false;
-        launch.restoreOffline = () => held;
-        const selected: string[] = [];
-        const controller = harness.mountProfiles(root, {
-            server: { ...server, localRestore: true },
-            launch,
-            onSelected: active => { selected.push(active.profile.id); },
-            onSignedOut: () => undefined,
-            onChangeServer: () => undefined,
+    const mountHeldOfflineLaunch = async (): Promise<number> => {
+        return await tv.page.evaluate(() => {
+            const harness = window.harness;
+            const server = harness.server;
+            const root = document.getElementById("root");
+            if (server === undefined || root === null) throw new Error("profile flow required");
+            harness.profileController?.destroy();
+            const baseline = harness.catalogListeners();
+            let resolveRestore: ((value: ProfileSummary | undefined) => void) | undefined;
+            const held = new Promise<ProfileSummary | undefined>(resolve => { resolveRestore = resolve; });
+            const launch = Object.create(server.profileLaunch) as typeof server.profileLaunch;
+            Object.defineProperty(launch, "remembered", { get: () => true });
+            launch.requiresSelection = () => false;
+            launch.restoreOffline = () => held;
+            const selected: string[] = [];
+            const controller = harness.mountProfiles(root, {
+                server: { ...server, localRestore: true },
+                launch,
+                onSelected: active => { selected.push(active.profile.id); },
+                onSignedOut: () => undefined,
+                onChangeServer: () => undefined,
+            });
+            Reflect.set(globalThis, "__heldLaunch", { controller, selected, resolve: resolveRestore });
+            return baseline;
         });
-        Reflect.set(globalThis, "__heldLaunch", { controller, selected, resolve: resolveRestore });
-    });
+    };
 
+    const baselineListeners = await mountHeldOfflineLaunch();
     const splash = tv.page.locator(".auger-startup-splash");
     await splash.waitFor({ state: "visible" });
     await tv.jump(500);
@@ -1308,6 +1313,9 @@ tvTest("remembered-profile offline restore keeps the Auger startup splash mounte
             src: img?.getAttribute("src") ?? null,
             loaded: img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0,
             hasSpinner: node.querySelector(".marquee-spinner") !== null,
+            lang: node.getAttribute("lang"),
+            dir: node.getAttribute("dir"),
+            listeners: window.harness.catalogListeners(),
         };
     });
     assert.equal(state.color, "rgb(237, 237, 237)");
@@ -1315,12 +1323,17 @@ tvTest("remembered-profile offline restore keeps the Auger startup splash mounte
     assert.equal(state.src, "img/auger-wordmark.png");
     assert.equal(state.loaded, true);
     assert.equal(state.hasSpinner, true);
+    assert.equal(state.lang, "en");
+    assert.equal(state.dir, "ltr");
+    assert.equal(state.listeners, baselineListeners + 2);
 
     await tv.page.evaluate(() => {
         window.harness.showLanguage("de");
         window.harness.landLanguage("de", { "common.loading": "Wird geladen" });
     });
     assert.equal(await splash.getAttribute("aria-label"), "Wird geladen");
+    assert.equal(await splash.getAttribute("lang"), "de");
+    assert.equal(await splash.getAttribute("dir"), "ltr");
     await tv.page.evaluate(() => { window.harness.showLanguage(null); });
 
     await tv.page.evaluate(profile => {
@@ -1333,11 +1346,30 @@ tvTest("remembered-profile offline restore keeps the Auger startup splash mounte
     }, owner);
 
     await tv.eventually(async () => await splash.count() === 0, "splash removed once restoreOffline resolves");
-    const selected = await tv.page.evaluate(() => {
-        const held = Reflect.get(globalThis, "__heldLaunch") as { controller: { destroy(): void }; selected: string[] };
+    const afterResolve = await tv.page.evaluate(() => ({
+        listeners: window.harness.catalogListeners(),
+        selected: (Reflect.get(globalThis, "__heldLaunch") as { selected: string[] }).selected,
+    }));
+    assert.deepEqual(afterResolve.selected, [owner.id]);
+    assert.equal(afterResolve.listeners, baselineListeners + 1, "clearLaunchSplash releases the launch splash catalog listener on resolve");
+
+    const afterDestroy = await tv.page.evaluate(() => {
+        const held = Reflect.get(globalThis, "__heldLaunch") as { controller: { destroy(): void } };
         held.controller.destroy();
         Reflect.deleteProperty(globalThis, "__heldLaunch");
-        return held.selected;
+        return window.harness.catalogListeners();
     });
-    assert.deepEqual(selected, [owner.id]);
+    assert.equal(afterDestroy, baselineListeners);
+
+    const secondBaseline = await mountHeldOfflineLaunch();
+    await splash.waitFor({ state: "visible" });
+    assert.equal(await tv.page.evaluate(() => window.harness.catalogListeners()), secondBaseline + 2);
+    const destroyedWhilePending = await tv.page.evaluate(() => {
+        const held = Reflect.get(globalThis, "__heldLaunch") as { controller: { destroy(): void } };
+        held.controller.destroy();
+        Reflect.deleteProperty(globalThis, "__heldLaunch");
+        return window.harness.catalogListeners();
+    });
+    assert.equal(await splash.count(), 0);
+    assert.equal(destroyedWhilePending, secondBaseline, "controller.destroy releases the launch splash catalog listener while restoreOffline is pending");
 });
