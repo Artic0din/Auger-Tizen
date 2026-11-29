@@ -53,7 +53,10 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
     let connected: ConnectedServer | undefined;
     let startup: ScreenHost | undefined;
     let startupSplashNode: HTMLElement | undefined;
+    let stopStartupSplashCatalog: (() => void) | undefined;
     const clearStartupSplash = (): void => {
+        stopStartupSplashCatalog?.();
+        stopStartupSplashCatalog = undefined;
         startupSplashNode?.remove();
         startupSplashNode = undefined;
         for (const node of root.querySelectorAll(":scope > .auger-startup-splash")) node.remove();
@@ -63,6 +66,9 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
         startupSplashNode = startupSplash(translate("common.loading"));
         root.appendChild(startupSplashNode);
         startupSplashNode.focus({ preventScroll: true });
+        stopStartupSplashCatalog = onCatalogLoaded(() => {
+            startupSplashNode?.setAttribute("aria-label", translate("common.loading"));
+        });
     };
     const diagnostics = new DiagnosticsCollector(
         options.diagnostics ?? { appVersion: options.player?.appVersion ?? APP_VERSION, tvModel: options.core.deviceName ?? "Samsung TV" },

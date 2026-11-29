@@ -2845,6 +2845,13 @@ appTest("cold startup shows the Auger startup splash while migrating saved accou
     assert.equal(await splash.evaluate(node => document.activeElement === node), true);
 
     await tv.page.evaluate(() => {
+        window.appHarness.showLanguage("de");
+        window.appHarness.landLanguage("de", { "common.loading": "Wird geladen" });
+    });
+    assert.equal(await splash.getAttribute("aria-label"), "Wird geladen");
+    await tv.page.evaluate(() => { window.appHarness.showLanguage(null); });
+
+    await tv.page.evaluate(() => {
         (Reflect.get(globalThis, "__heldMigrationSaves") as { release(): void }).release();
         Reflect.deleteProperty(globalThis, "__heldMigrationSaves");
     });

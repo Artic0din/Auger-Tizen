@@ -76,7 +76,10 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
     const session = server.session;
     let host: ScreenHost | undefined;
     let launchSplash: HTMLElement | undefined;
+    let stopLaunchSplashCatalog: (() => void) | undefined;
     const clearLaunchSplash = (): void => {
+        stopLaunchSplashCatalog?.();
+        stopLaunchSplashCatalog = undefined;
         launchSplash?.remove();
         launchSplash = undefined;
     };
@@ -659,6 +662,9 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
         launchSplash = startupSplash(translate("common.loading"));
         root.appendChild(launchSplash);
         launchSplash.focus({ preventScroll: true });
+        stopLaunchSplashCatalog = onCatalogLoaded(() => {
+            launchSplash?.setAttribute("aria-label", translate("common.loading"));
+        });
         const controller = new AbortController();
         pending = controller;
         void options.launch.restoreOffline(controller.signal).then(profile => {

@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
+import type { ProfileSummary } from "../../src/contracts/v2/wire.ts";
 import { fixture } from "../native/support/fakeSilo.ts";
 import { pressPin } from "./support/pin.ts";
 import { assertSelectLook } from "./support/pressed.ts";
@@ -1267,4 +1268,76 @@ tvTest("submitting a restricted child profile without selected libraries shows a
     await screenIs(tv, "profile-create");
     assert.equal(await tv.focused(), "create-libraries");
     assert.equal(tv.fake.paths().filter(path => path === "POST /profiles").length, 0);
+});
+
+tvTest("remembered-profile offline restore keeps the Auger startup splash mounted until restoreOffline resolves (#992)", async tv => {
+    await picker(tv);
+    const owner: ProfileSummary = { id: "p-owner", name: "Owner", hasPin: false, isPrimary: true, isChild: false, avatarUrl: undefined };
+    await tv.page.evaluate(() => {
+        const harness = window.harness;
+        const server = harness.server;
+        const root = document.getElementById("root");
+        if (server === undefined || root === null) throw new Error("profile flow required");
+        harness.profileController?.destroy();
+        let resolveRestore: ((value: ProfileSummary | undefined) => void) | undefined;
+        const held = new Promise<ProfileSummary | undefined>(resolve => { resolveRestore = resolve; });
+        const launch = Object.create(server.profileLaunch) as typeof server.profileLaunch;
+        Object.defineProperty(launch, "remembered", { get: () => true });
+        launch.requiresSelection = () => false;
+        launch.restoreOffline = () => held;
+        const selected: string[] = [];
+        const controller = harness.mountProfiles(root, {
+            server: { ...server, localRestore: true },
+            launch,
+            onSelected: active => { selected.push(active.profile.id); },
+            onSignedOut: () => undefined,
+            onChangeServer: () => undefined,
+        });
+        Reflect.set(globalThis, "__heldLaunch", { controller, selected, resolve: resolveRestore });
+    });
+
+    const splash = tv.page.locator(".auger-startup-splash");
+    await splash.waitFor({ state: "visible" });
+    await tv.jump(500);
+    assert.equal(await splash.count(), 1, "splash stays mounted while restoreOffline is pending");
+    const state = await splash.evaluate(node => {
+        const img = node.querySelector("img.auger-loading-wordmark");
+        return {
+            color: getComputedStyle(node).color,
+            focused: document.activeElement === node,
+            src: img?.getAttribute("src") ?? null,
+            loaded: img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0,
+            hasSpinner: node.querySelector(".marquee-spinner") !== null,
+        };
+    });
+    assert.equal(state.color, "rgb(237, 237, 237)");
+    assert.equal(state.focused, true);
+    assert.equal(state.src, "img/auger-wordmark.png");
+    assert.equal(state.loaded, true);
+    assert.equal(state.hasSpinner, true);
+
+    await tv.page.evaluate(() => {
+        window.harness.showLanguage("de");
+        window.harness.landLanguage("de", { "common.loading": "Wird geladen" });
+    });
+    assert.equal(await splash.getAttribute("aria-label"), "Wird geladen");
+    await tv.page.evaluate(() => { window.harness.showLanguage(null); });
+
+    await tv.page.evaluate(profile => {
+        const held = Reflect.get(globalThis, "__heldLaunch") as {
+            controller: { destroy(): void };
+            selected: string[];
+            resolve?: (value: ProfileSummary | undefined) => void;
+        };
+        held.resolve?.(profile);
+    }, owner);
+
+    await tv.eventually(async () => await splash.count() === 0, "splash removed once restoreOffline resolves");
+    const selected = await tv.page.evaluate(() => {
+        const held = Reflect.get(globalThis, "__heldLaunch") as { controller: { destroy(): void }; selected: string[] };
+        held.controller.destroy();
+        Reflect.deleteProperty(globalThis, "__heldLaunch");
+        return held.selected;
+    });
+    assert.deepEqual(selected, [owner.id]);
 });
