@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.22.1] - 2026-11-29
+
+### Fixes
+
+- **Interface**: Show Auger loading branding across full-screen loaders ([#997](https://github.com/Artic0din/Auger-Tizen/pull/997), [`367ff890`](https://github.com/Artic0din/Auger-Tizen/commit/367ff890))
+
+### Documentation
+
+- **Watch Party**: Document synchronized playback and player controls ([#999](https://github.com/Artic0din/Auger-Tizen/pull/999), [`968f8ed8`](https://github.com/Artic0din/Auger-Tizen/commit/968f8ed8))
+
 ## [0.22.0] - 2026-11-29
 
 ### Features
