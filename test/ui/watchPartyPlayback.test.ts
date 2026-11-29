@@ -710,3 +710,82 @@ test("dismissing a Watch Party playback error opens WatchPartyRoomPanel instead 
         await tv.page.context().close();
     }
 });
+
+test("defers Watch Party playback takeover while Change Account is open and starts it on dismiss", async () => {
+    const { tv, party } = await setupAppWithParty({ role: "guest" });
+    try {
+        await openWatchPartyLobby(tv, party, "join");
+        await tv.remote(BACK);
+        await tv.page.locator('[data-view="home"]').waitFor();
+
+        await button(tv, "profiles").click();
+        await tv.page.getByRole("menuitem", { name: "Change Account", exact: true }).click();
+        await tv.page.locator('[data-view="change-account"]').waitFor();
+
+        party.phase = "playing";
+        party.playbackState = "waiting";
+        party.isPaused = true;
+        party.selectedContentId = "movie:m0004";
+        party.selectedFileId = ROOM_FILE_ID;
+        party.selectionRevision = 1;
+        party.snapshot();
+        await afterPaint(tv);
+
+        assert.equal(await tv.page.locator('[data-screen="player"]').count(), 0);
+        assert.equal(await tv.page.locator('[data-view="change-account"]').isVisible(), true);
+        assert.equal(await tv.page.evaluate(() => document.activeElement?.closest(".accounts-screen") !== null), true);
+
+        await tv.remote(BACK);
+        await tv.page.locator('.accounts-rail button:focus').waitFor();
+        assert.equal(await tv.page.locator('[data-screen="player"]').count(), 0);
+
+        await tv.remote(BACK);
+        await tv.page.locator('[data-view="change-account"]').waitFor({ state: "detached" });
+        await preparePartyPlayback(tv);
+        assert.equal(await tv.page.locator('[data-screen="player"]').count(), 1);
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("cancels deferred Watch Party playback when the room returns to lobby before Change Account closes", async () => {
+    const { tv, party } = await setupAppWithParty({ role: "guest" });
+    try {
+        await openWatchPartyLobby(tv, party, "join");
+        await tv.remote(BACK);
+        await tv.page.locator('[data-view="home"]').waitFor();
+
+        await button(tv, "profiles").click();
+        await tv.page.getByRole("menuitem", { name: "Change Account", exact: true }).click();
+        await tv.page.locator('[data-view="change-account"]').waitFor();
+
+        party.phase = "playing";
+        party.playbackState = "waiting";
+        party.isPaused = true;
+        party.selectedContentId = "movie:m0004";
+        party.selectedFileId = ROOM_FILE_ID;
+        party.selectionRevision = 1;
+        party.snapshot();
+        await afterPaint(tv);
+        assert.equal(await tv.page.locator('[data-screen="player"]').count(), 0);
+
+        party.phase = "lobby";
+        party.playbackState = "idle";
+        party.isPaused = true;
+        party.snapshot();
+        await afterPaint(tv);
+
+        await tv.remote(BACK);
+        await tv.page.locator('.accounts-rail button:focus').waitFor();
+        await tv.remote(BACK);
+        await tv.page.locator('[data-view="change-account"]').waitFor({ state: "detached" });
+        await tv.page.locator('[data-view="home"]').waitFor();
+        await afterPaint(tv);
+        assert.equal(await tv.page.locator('[data-screen="player"]').count(), 0);
+        assert.equal(tv.fake.requests.filter(r => r.path === "/playback/start").length, 0);
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
