@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.22.0] - 2026-11-29
+
+### Features
+
+- **Watch Party**: Add synchronized player HUD, room panel, and app lifecycle ([#998](https://github.com/Artic0din/Auger-Tizen/pull/998), [`f7f48466`](https://github.com/Artic0din/Auger-Tizen/commit/f7f48466))
+
 ## [0.21.0] - 2026-11-29
 
 ### Features
