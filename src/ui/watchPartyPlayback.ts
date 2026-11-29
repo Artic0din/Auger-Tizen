@@ -200,9 +200,13 @@ export class WatchPartySyncCoordinator {
         };
         adapter.onSessionCommitted = () => {
             if (this.adapter !== adapter) return;
-            if (this.applyingCommandId === undefined && this.commands.pending?.sessionId !== undefined && this.commands.pending.sessionId !== adapter.snapshot.sessionId) {
+            const sessionId = adapter.snapshot.sessionId;
+            if (this.applyingCommandId === undefined && this.commands.pending?.sessionId !== undefined && this.commands.pending.sessionId !== sessionId) {
                 this.cancelScheduledCommand();
                 this.commands.pending = undefined;
+            }
+            if (this.commands.completed?.sessionId !== undefined && this.commands.completed.sessionId !== sessionId) {
+                this.commands.completed = undefined;
             }
             this.attachmentConfirmed = false;
             this.issuedAttachSession = undefined;

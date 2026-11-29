@@ -1554,13 +1554,29 @@ test("session-scoped pending command targeting retired session does not execute 
     rig.snapshotFrames({ attached_session_id: firstSessionId });
     await settle();
 
-    // Pause unready state (connection error -> recovery reconnecting) while queueing a seek addressed specifically to firstSessionId.
+    // Complete a session-scoped command on firstSessionId so commands.completed also holds its sessionId.
+    socket.frame({
+        type: "transport_command",
+        command: wireCommand({
+            commandId: "cmd-retired-completed",
+            sessionId: firstSessionId,
+            action: "pause",
+            positionSeconds: 120,
+            playbackState: "paused",
+            executeAt: rig.clock.now(),
+            issuedAt: rig.clock.now(),
+        }, rig.clock.now()),
+    });
+    await rig.clock.advance(0);
+    await rig.clock.advance(COMMAND_REPORT_QUIET_MS + STATE_REPORT_INTERVAL_MS);
+    assert.ok(rig.sentOf("state_report", socket).some(m => m.command_id === "cmd-retired-completed" && m.session_id === firstSessionId));
+
+    // Enter unready recovery state while queueing another command addressed specifically to firstSessionId.
     rig.h.fake.scripted.set(`/playback/${firstSessionId}/replan`, [{ status: 404, body: { code: "playback_session_not_found", message: "Missing" } }]);
     rig.avplay.listener?.onerror("PLAYER_ERROR_CONNECTION_FAILED");
     await settle();
     assert.equal(rig.controller.watchPartyAdapter.snapshot.isReady, false);
 
-    const seeksBefore = rig.avplay.calls.filter(c => c.startsWith("seekTo")).length;
     socket.frame({
         type: "transport_command",
         command: wireCommand({
@@ -1570,7 +1586,7 @@ test("session-scoped pending command targeting retired session does not execute 
             positionSeconds: 700,
             playbackState: "playing",
             executeAt: rig.clock.now(),
-            issuedAt: rig.clock.now(),
+            issuedAt: rig.clock.now() + 10,
         }, rig.clock.now()),
     });
 
@@ -1586,13 +1602,20 @@ test("session-scoped pending command targeting retired session does not execute 
     const replacementSessionId = [...rig.playbackServer.sessions.keys()].pop()!;
     assert.notEqual(replacementSessionId, firstSessionId);
 
+    const seeksAfterPrepare = rig.avplay.calls.filter(c => c.startsWith("seekTo")).length;
     rig.snapshotFrames({ attached_session_id: replacementSessionId });
     await rig.clock.advance(COMMAND_REPORT_QUIET_MS + STATE_REPORT_INTERVAL_MS);
 
     assert.equal(rig.avplay.state, "PAUSED");
-    assert.equal(rig.avplay.calls.slice(seeksBefore).some(c => c.startsWith("seekTo 700000")), false);
-    assert.equal(rig.sentOf("ready", socket).some(m => m.command_id === "cmd-retired-session-seek"), false);
-    assert.equal(rig.sentOf("state_report", socket).some(m => m.command_id === "cmd-retired-session-seek"), false);
+    assert.equal(rig.avplay.calls.filter(c => c.startsWith("seekTo")).length, seeksAfterPrepare);
+    assert.equal(
+        rig.sentOf("ready", socket).some(m => m.session_id === replacementSessionId && (m.command_id === "cmd-retired-session-seek" || m.command_id === "cmd-retired-completed")),
+        false,
+    );
+    assert.equal(
+        rig.sentOf("state_report", socket).some(m => m.session_id === replacementSessionId && (m.command_id === "cmd-retired-session-seek" || m.command_id === "cmd-retired-completed")),
+        false,
+    );
 
     rig.controller.destroy();
     rig.hub.stop();
