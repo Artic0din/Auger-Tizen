@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "Navrhnout do Watch Party",
  "watchParty.picker.watchTogether": "Sledovat společně",
  "watchParty.picker.watchlists": "Na vašich seznamech ke zhlédnutí",
+ "watchParty.player.reconnecting": "Obnovování připojení k Watch Party…",
+ "watchParty.player.syncing": "Synchronizace s Watch Party…",
  "watchParty.player.versionUnavailable": "Verze médií vybraná pro Watch Party není k dispozici.",
  "watchParty.presence.nobody": "nikdo není připojen",
  "watchParty.presence.onlyYou": "zatím jen vy",

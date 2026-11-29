@@ -87,6 +87,8 @@ import type { ShuffleCapability } from "../contracts/v2/shuffle.ts";
 import { avatarReference, avatarText } from "./profilePicker.ts";
 import { ExperimentalFeatures } from "../session/experimentalFeatures.ts";
 import { WatchPartyHub, watchPartyApi } from "./watchPartyHub.ts";
+import type { WatchPartyPlaybackContext } from "../player/watchPartySync.ts";
+import { samePlaybackContext } from "../player/watchPartySync.ts";
 import { translate } from "../i18n/translate.ts";
 import { watchPartyScreen } from "./watchParty.ts";
 import type { MediaChoice } from "./watchPartyChoice.ts";
@@ -99,6 +101,8 @@ export interface BrowseOptions {
     /** Browse hides itself and ignores keys until `resumeAfterPlayback`. */
     readonly onPlay: (request: PlayRequest) => void;
     readonly onPlayAudiobook?: (request: AudiobookPlayRequest) => void;
+    /** App-wide synchronized Watch Party player lifecycle. */
+    readonly onWatchPartyContext?: (context: WatchPartyPlaybackContext | undefined, hub: WatchPartyHub) => void;
     /** The person asked for the profile screens; browse has already removed itself. */
     readonly onChooseProfile: () => void;
     /** Opens profile creation for the open account. */
@@ -144,6 +148,10 @@ export interface Browse {
     playerSettings(): PlayerSettingsFlusher;
     /** Local Still Watching threshold for the active profile (#796). */
     stillWatchingThreshold(): number;
+    /** Active Watch Party hub when enabled/created. */
+    watchPartyHub(): WatchPartyHub | undefined;
+    /** Prepares Browse and any open menus for Watch Party playback takeover. */
+    enterWatchPartyPlayback(): void;
 }
 
 /** SearchViewModel.onQueryChanged and RequestSearchSectionViewModel.onQueryChanged both wait 300 ms. */
@@ -519,7 +527,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         closed: () => {
             const origin = menuOrigin;
             menuOrigin = undefined;
-            if (!torn && origin !== undefined && top() === origin.route) {
+            if (!torn && !playing && origin !== undefined && top() === origin.route) {
                 origin.route.focus = origin.focus;
                 showRoute(origin.route, origin.focus);
                 render(origin.focus);
@@ -780,6 +788,22 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     const experimental = new ExperimentalFeatures(options.publicStorage);
     let watchPartyOffered = false;
     let watchPartyHub: WatchPartyHub | undefined;
+    let pendingWatchPartyContext: WatchPartyPlaybackContext | undefined;
+    let watchPartyPlayerMounted = false;
+    const isWatchPartySecondarySheetOpen = (hub: WatchPartyHub): boolean => {
+        const current = top();
+        if (current?.kind !== "watchParty") return false;
+        return hub.state.room !== undefined && hub.state.page.kind !== "lobby";
+    };
+    const flushPendingWatchPartyContext = (): void => {
+        if (torn || watchPartyHub === undefined || pendingWatchPartyContext === undefined || watchPartyPlayerMounted) return;
+        if (isWatchPartySecondarySheetOpen(watchPartyHub)) return;
+        const next = pendingWatchPartyContext;
+        pendingWatchPartyContext = undefined;
+        if (samePlaybackContext(watchPartyHub.playbackContext(), next)) {
+            options.onWatchPartyContext?.(next, watchPartyHub);
+        }
+    };
     const syncWatchPartyMenu = (): void => {
         if (!torn) shell.setWatchPartyEngaged(watchPartyHub?.state.room !== undefined);
     };
@@ -789,14 +813,32 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     };
     const ensureWatchPartyHub = (): WatchPartyHub => {
         if (watchPartyHub !== undefined) return watchPartyHub;
+        const onWatchPartyContext = options.onWatchPartyContext;
         const hub: WatchPartyHub = new WatchPartyHub(watchPartyApi(session), () => {
             syncWatchPartyMenu();
             if (!torn && top()?.kind === "watchParty") render(hub.takeRefocus() ? undefined : host.focused());
+            if (onWatchPartyContext !== undefined) queueMicrotask(flushPendingWatchPartyContext);
         }, {
             supported: watchPartyOffered,
             onSupport: setWatchPartyOffered,
             onLeave: () => host.forgetVisit("watchParty:hub"),
             onPlay: request => { handoff(request); },
+            ...(onWatchPartyContext === undefined ? {} : {
+                onPlaybackContextChange: context => {
+                    if (context === undefined) {
+                        pendingWatchPartyContext = undefined;
+                        watchPartyPlayerMounted = false;
+                        onWatchPartyContext(undefined, hub);
+                        return;
+                    }
+                    if (!watchPartyPlayerMounted && isWatchPartySecondarySheetOpen(hub)) {
+                        pendingWatchPartyContext = context;
+                        return;
+                    }
+                    pendingWatchPartyContext = undefined;
+                    onWatchPartyContext(context, hub);
+                },
+            }),
         });
         watchPartyHub = hub;
         return hub;
@@ -979,6 +1021,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         requests.dispose();
         watchPartyHub?.stop();
         watchPartyHub = undefined;
+        pendingWatchPartyContext = undefined;
+        watchPartyPlayerMounted = false;
         document.removeEventListener("visibilitychange", requestsVisibility);
         cardActions.destroy();
         requestMenu.destroy();
@@ -1872,7 +1916,10 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         }
     });
 
-    const pop = (): void => { browseStack.pop(); };
+    const pop = (): void => {
+        browseStack.pop();
+        if (options.onWatchPartyContext !== undefined) queueMicrotask(flushPendingWatchPartyContext);
+    };
     const push = (next: Route, focus?: FocusTarget): void => browseStack.push(next, focus);
     /** A personal collection's page is read by collection id alone, so no library stands behind it. */
     const NO_LIBRARY: UserLibrary = { id: "", name: "", type: "unknown", sortOrder: 0 };
@@ -2620,6 +2667,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
 
     return {
         resumeAfterPlayback() {
+            watchPartyPlayerMounted = false;
             if (torn || !playing) {
                 return;
             }
@@ -2633,6 +2681,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             if (current !== undefined) {
                 showRoute(current, current.focus);
             }
+            if (options.onWatchPartyContext !== undefined) queueMicrotask(flushPendingWatchPartyContext);
         },
         refreshAfterBackgroundPlayback() {
             if (torn) return;
@@ -2672,6 +2721,30 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         resolutionCap: () => resolutionCap,
         playerSettings: () => playerSettings,
         stillWatchingThreshold: () => stillWatching.value,
+        watchPartyHub: () => watchPartyHub,
+        enterWatchPartyPlayback() {
+            if (torn) return;
+            watchPartyPlayerMounted = true;
+            pendingWatchPartyContext = undefined;
+            if (settingsScreen !== undefined) {
+                settingsScreen.destroy();
+                settingsScreen = undefined;
+            }
+            if (!playing) {
+                const current = top();
+                if (current !== undefined) current.focus = host.focused();
+                stopDetails();
+                playing = true;
+                syncThemeMusic();
+                cancelCalendarDay();
+                host.holdVisit();
+                shell.hide();
+                host.stop();
+                container.hidden = true;
+            }
+            if (cardActions.active) cardActions.close();
+            if (requestMenu.active) requestMenu.close();
+        },
     };
 }
 

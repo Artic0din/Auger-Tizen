@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "Watch Partyに提案",
  "watchParty.picker.watchTogether": "一緒に見る",
  "watchParty.picker.watchlists": "ウォッチリストの作品",
+ "watchParty.player.reconnecting": "Watch Partyに再接続しています…",
+ "watchParty.player.syncing": "Watch Partyと同期しています…",
  "watchParty.player.versionUnavailable": "Watch Partyで選択されたメディアバージョンは利用できません。",
  "watchParty.presence.nobody": "接続中のメンバーなし",
  "watchParty.presence.onlyYou": "今のところ自分のみ",

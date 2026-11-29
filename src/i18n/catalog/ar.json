@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "اقتراح على Watch Party",
  "watchParty.picker.watchTogether": "المشاهدة الجماعية",
  "watchParty.picker.watchlists": "في قوائم المشاهدة",
+ "watchParty.player.reconnecting": "جارٍ إعادة الاتصال بـ Watch Party…",
+ "watchParty.player.syncing": "جارٍ المزامنة مع Watch Party…",
  "watchParty.player.versionUnavailable": "إصدار الوسائط الذي اختارته Watch Party غير متاح.",
  "watchParty.presence.nobody": "لا أحد متصل",
  "watchParty.presence.onlyYou": "أنت فقط حتى الآن",

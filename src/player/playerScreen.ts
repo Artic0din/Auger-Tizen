@@ -27,6 +27,9 @@ import { artworkUrl } from "../ui/browseModel.ts";
 import { artwork, thumbnailProgress } from "../ui/browseViews.ts";
 import { artworkSymbol, defaultArtwork } from "../ui/defaultArtwork.ts";
 import { episodeAirDate, episodeRuntime } from "../ui/episodeCaption.ts";
+import type { WatchPartyHub } from "../ui/watchPartyHub.ts";
+import type { WatchPartySyncStatus } from "../ui/watchPartyPlayback.ts";
+import { mountWatchPartyRoomPanel, type WatchPartyRoomPanel } from "../ui/watchPartyRoomPanel.ts";
 import type { AVPlay } from "./avplay.ts";
 import { AUTOPLAY_COUNTDOWN_SECONDS, type PlaybackDeps, type PlaybackError, type PlaybackExits, PlaybackController, type PlaybackView, type PlayerControls, type PlayRequest, type SubtitleToolAction, type TrackView, unsupportedFormat } from "./controller.ts";
 import type { PlayerSettingsFlusher } from "./playerSettingsFlusher.ts";
@@ -37,7 +40,7 @@ import { arrowDownCircleIcon, backwardFillIcon, closeIcon, episodesIcon, forward
 import { COPY as BUFFERING_COPY } from "./bufferingQuality.ts";
 import { SkipPrompt, type SkipActivity } from "./skipPrompt.ts";
 import { mountHoldSeekIndicator } from "./holdSeekIndicator.ts";
-import { LoadingSpinnerTimer } from "./loadingSpinner.ts";
+import { LoadingSpinnerTimer, SPINNER_SHOW_DELAY_MS } from "./loadingSpinner.ts";
 import { mountSeekThumbnail } from "./seekThumbnailView.ts";
 import { mountSubtitles } from "./subtitleView.ts";
 import { withEndTime } from "./endTime.ts";
@@ -352,7 +355,22 @@ function settlePage(pane: HTMLElement, reset: boolean): void {
     pane.style.scrollBehavior = "";
 }
 
-export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, clock: Clock = systemClock, baseUrl = location.origin): PlayerScreen {
+export interface PlayerWatchPartyOptions {
+    readonly hub: WatchPartyHub;
+    readonly isEnded: () => boolean;
+    readonly spoilers?: () => EpisodeSpoilerSettings;
+}
+
+export function mountPlayerScreen(
+    root: HTMLElement,
+    controls: PlayerControls,
+    clock: Clock = systemClock,
+    baseUrl = location.origin,
+    watchParty?: PlayerWatchPartyOptions,
+): PlayerScreen {
+    const isWatchParty = watchParty !== undefined;
+    const canPlayPause = (): boolean => !isWatchParty || watchParty.hub.state.room?.selfCanControlTransport === true;
+    const canSeek = (): boolean => !isWatchParty || watchParty.hub.state.room?.selfRole === "host";
     const section = el("section", "player");
     const renderSubtitles = mountSubtitles(section);
     section.setAttribute("data-screen", "player");
@@ -453,6 +471,15 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     const status = el("p", "player-status");
     status.setAttribute("role", "status");
     status.hidden = true;
+    const capsule = el("div", "player-watch-party-capsule");
+    capsule.setAttribute("role", "status");
+    capsule.setAttribute("data-watch-party-capsule", "true");
+    capsule.hidden = true;
+    const capsuleSpinner = el("span", "player-watch-party-capsule-spinner");
+    capsuleSpinner.setAttribute("aria-hidden", "true");
+    capsuleSpinner.innerHTML = spinnerIcon();
+    const capsuleText = el("span", "player-watch-party-capsule-label");
+    capsule.append(capsuleSpinner, capsuleText);
     const spinner = el("div", "player-spinner");
     spinner.setAttribute("role", "progressbar");
     const spinnerMark = el("span", "player-spinner-mark");
@@ -502,7 +529,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     closeButton.setAttribute("data-focus", "close");
     closeButton.appendChild(el("span", "player-glyph"));
     closeButton.firstElementChild?.setAttribute("aria-hidden", "true");
-    closeButton.addEventListener("click", () => controls.back());
+    closeButton.addEventListener("click", () => dismissPlayer());
     const transport = el("div", "player-transport");
     transport.setAttribute("dir", "ltr");
     const primaryGroup = el("div", "player-transport-group");
@@ -524,7 +551,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     transport.append(primaryGroup, secondaryGroup);
     backward.addEventListener("click", () => stepSkip("backward"));
     forward.addEventListener("click", () => stepSkip("forward"));
-    pause.addEventListener("click", () => { controls.togglePause(); reveal(); render(); });
+    pause.addEventListener("click", () => { if (!canPlayPause()) return; controls.togglePause(); reveal(); render(); });
     overlay.append(footer, footerSlot, bar, time, transport);
     const hud = el("div", "player-hud");
     hud.hidden = true;
@@ -605,7 +632,11 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     const back = el("button", "player-button");
     back.type = "button";
     back.setAttribute("data-focus", "back");
-    back.addEventListener("click", () => view.phase === "completion" || ((view.phase === "playing" || view.phase === "paused") && view.upNext !== undefined) ? controls.keepWatching() : controls.dismissError());
+    back.addEventListener("click", () => {
+        if (view.phase === "completion" || ((view.phase === "playing" || view.phase === "paused") && view.upNext !== undefined)) controls.keepWatching();
+        else if (watchParty?.hub.state.room?.phase === "playing") dismissPlayer();
+        else controls.dismissError();
+    });
     const retry = el("button", "player-button");
     retry.type = "button";
     retry.setAttribute("data-focus", "settings-retry");
@@ -661,7 +692,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     failure.append(nextBackdrop, shuffleBadge, eyebrow, nextSeries, nextHeading, nextMeta, mark, failureText, synopsis, actions, shuffleError, autoPlayFooter, deck);
     const subtitleDialogHost = el("div", "player-subtitle-dialog-host");
     subtitleDialogHost.hidden = true;
-    section.append(surface, backdrop, spinner, overlay, status, skip, skipCaption, alerts, failure, hud, subtitleDialogHost);
+    section.append(surface, backdrop, spinner, overlay, status, capsule, skip, skipCaption, alerts, failure, hud, subtitleDialogHost);
     const holdSeekIndicator = mountHoldSeekIndicator(section, controls, clock);
     /** Text drawn once: `draw` sets the rest on every view, and a language that lands later runs this again. */
     const labelStatics = (): void => {
@@ -686,7 +717,55 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     let cancelEndTick: (() => void) | undefined;
     /** Back took the controls down over a buffering stall, which otherwise keeps them up (dismissControls); a key or the stall's end clears it. */
     let dismissed = false;
+    /** Watch Party playback starts in `paused` while waiting; reveal controls on the first transition to `playing`. */
+    let revealedInitialPlay = false;
     let menuOpen = false;
+    let roomPanel: WatchPartyRoomPanel | undefined;
+    let roomPanelEnded = false;
+    let capsuleActive = false;
+    let capsuleVisible = false;
+    let cancelCapsuleTimer: (() => void) | undefined;
+    const setPlayerBackdropInert = (inert: boolean, hostedInRoot = section.parentElement !== null): void => {
+        if (hostedInRoot) {
+            section.inert = inert;
+            section.toggleAttribute("aria-hidden", inert);
+            return;
+        }
+        for (const node of [overlay, skip, alerts, failure, subtitleDialogHost]) {
+            node.inert = inert;
+            node.toggleAttribute("aria-hidden", inert);
+        }
+        hud.inert = inert || !subtitleDialogHost.hidden;
+        hud.toggleAttribute("aria-hidden", inert);
+    };
+    const updateCapsule = (syncStatus: WatchPartySyncStatus | undefined): void => {
+        const active = syncStatus !== undefined;
+        if (!active) {
+            cancelCapsuleTimer?.();
+            cancelCapsuleTimer = undefined;
+            capsuleActive = false;
+            capsuleVisible = false;
+            capsule.hidden = true;
+            capsuleText.textContent = "";
+            status.classList.remove("player-status-shifted");
+            return;
+        }
+        capsuleText.textContent = translate(syncStatus === "reconnecting" ? "watchParty.player.reconnecting" : "watchParty.player.syncing");
+        if (!capsuleActive) {
+            capsuleActive = true;
+            capsuleVisible = false;
+            cancelCapsuleTimer?.();
+            cancelCapsuleTimer = clock.schedule(() => {
+                cancelCapsuleTimer = undefined;
+                if (!capsuleActive) return;
+                capsuleVisible = true;
+                capsule.hidden = false;
+                status.classList.add("player-status-shifted");
+            }, SPINNER_SHOW_DELAY_MS);
+        }
+        capsule.hidden = !capsuleVisible;
+        status.classList.toggle("player-status-shifted", capsuleVisible);
+    };
     /** Where a fresh Select press was made, waiting for its release; another key or a focus change ends it, and so does its control becoming disabled. */
     let selectHeld: { readonly element: Element | null; readonly key: string | null; readonly context: string } | undefined;
     /** A press runs only on an enabled button; aria-disabled rows stay focusable but ignore presses. */
@@ -858,7 +937,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
         const modalKind = activeSubtitleDialog(tracks);
         if (searchDialogWasOpen && modalKind !== "search") menuRestoreFocus = menuRestoreFocus ?? "subtitle-search";
         searchDialogWasOpen = modalKind === "search";
-        const identity = view.phase === "playing" || view.phase === "paused" ? [view.title, view.durationSeconds, view.hud, currentChapter(view.hud?.chapters ?? [], view.positionSeconds)] : [];
+        const identity = view.phase === "playing" || view.phase === "paused" ? [isWatchParty, canSeek(), view.title, view.durationSeconds, view.hud, currentChapter(view.hud?.chapters ?? [], view.positionSeconds)] : [];
         const key = JSON.stringify([tracks, aiLanguages, subtitlePane, videoPicker, identity]);
         if (key !== drawn) {
             drawn = key;
@@ -885,7 +964,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
                     }
                     if (subtitlePicker !== undefined) overlayPicker(list, subtitlePicker);
                 } else if (name === "Video") {
-                    fillVideoPane(list, activeHud, tracks);
+                    fillVideoPane(list, activeHud, tracks, isWatchParty);
                     if (videoPicker !== undefined) overlayPicker(list, videoPicker);
                 } else fillHUDPane(list, name ?? "", activeHud, view.phase === "playing" || view.phase === "paused" ? view.positionSeconds : 0, choice, clockText);
                 // A rebuilt Info or Stats pane returns to the target it was paged to, recomputed for its new contents.
@@ -898,7 +977,12 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
                     rows.scrollTop = top;
                     rows.style.scrollBehavior = "";
                 }
-                for (const button of buttons(index)) applyButtonBlocked(button, name, tracks, activeHud, subtitlePicker);
+                for (const button of buttons(index)) {
+                    applyButtonBlocked(button, name, tracks, activeHud, subtitlePicker);
+                    if (button.getAttribute("data-focus")?.startsWith("chapter:") && !canSeek()) {
+                        button.setAttribute("aria-disabled", "true");
+                    }
+                }
             }
             menuStatus.textContent = [changeText(tracks), tracks.ai?.message, tracks.subtitleTools?.search.status, tracks.subtitleTools?.search.message, tracks.subtitleTools?.display?.message, view.phase === "playing" || view.phase === "paused" ? view.hud?.message : undefined].filter(Boolean).join(" ");
             if (modalKind !== undefined) {
@@ -1005,6 +1089,19 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     const skipUsable = (): boolean => !skip.hidden && !skip.disabled;
 
     const drawSkip = (): void => {
+        if (!canSeek()) {
+            skipPrompt.reset();
+            skipKind = undefined;
+            skipTarget = undefined;
+            decidedSegmentOffer = undefined;
+            skipInstantHide = false;
+            skip.classList.remove("player-skip-instant");
+            skip.hidden = true;
+            skip.disabled = true;
+            skipCaption.hidden = true;
+            drawnFill = -1;
+            return;
+        }
         const live = view.phase === "playing" || view.phase === "paused" ? view : undefined;
         const marker = live?.skipMarker;
         const undoSeconds = live?.undoSkipSeconds;
@@ -1155,18 +1252,23 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
         renderSubtitles(view);
         const prompt = view.phase === "playing" || view.phase === "paused" ? view.upNext : undefined;
         const active = view.phase === "playing" || view.phase === "paused";
-        if (!active && (seekPreview !== undefined || timeline || autoRate !== 0)) cancelScrub();
+        const liveAlert = view.phase === "playing" || view.phase === "paused" || view.phase === "loading" ? view : undefined;
+        const syncStatus = watchParty !== undefined && view.phase !== "error" && view.phase !== "closed" && view.phase !== "completion" && liveAlert?.bufferingPill === undefined
+            ? watchParty.hub.state.playbackSyncStatus
+            : undefined;
+        updateCapsule(syncStatus);
+        if ((!active || !canSeek()) && (seekPreview !== undefined || timeline || autoRate !== 0)) cancelScrub();
         drawSkip();
         drawBuffering();
-                if (!skipUsable() && document.activeElement === skip) bar.focus();
-        if (bufferingCard.hidden && (document.activeElement === bufferingPrimary || document.activeElement === bufferingKeep)) bar.focus();
+        if (roomPanel === undefined && !skipUsable() && document.activeElement === skip) bar.focus();
+        if (roomPanel === undefined && bufferingCard.hidden && (document.activeElement === bufferingPrimary || document.activeElement === bufferingKeep)) bar.focus();
         if (skipShown !== skipUsable()) {
             skipShown = skipUsable();
             controls.setSkipPillShown(skipShown);
         }
         if (seekPreview === undefined) thumbnail.clear();
         transport.hidden = !active || menuOpen;
-        bar.setAttribute("aria-disabled", String(!active));
+        bar.setAttribute("aria-disabled", String(!active || !canSeek()));
         const upNextOpen = view.phase === "completion" || prompt !== undefined;
         const showing = view.phase === "error" || upNextOpen ? "error" : "overlay";
         failure.style.display = showing === "error" ? "block" : "none";
@@ -1191,7 +1293,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
             shuffleError.textContent = "";
         };
         const ensureUpNextFocus = (fallback: HTMLButtonElement): void => {
-            if (!failure.contains(document.activeElement) || (document.activeElement instanceof HTMLElement && document.activeElement.hidden)) {
+            if (roomPanel === undefined && (!failure.contains(document.activeElement) || (document.activeElement instanceof HTMLElement && document.activeElement.hidden))) {
                 fallback.focus();
             }
         };
@@ -1345,7 +1447,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
             retry.hidden = view.error.kind !== "settings" && !view.retryable;
             failureTitle.textContent = "";
             failureText.textContent = errorText(view.error, view.retryable === true);
-            if (document.activeElement !== back && document.activeElement !== retry) {
+            if (roomPanel === undefined && document.activeElement !== back && document.activeElement !== retry) {
                 (retry.hidden ? back : retry).focus();
             }
             spinnerTimer.reset();
@@ -1402,6 +1504,9 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
             setIcon(tracksButton, translate("player.audio.options"), optionsIcon());
             setIcon(closeButton, translate("player.audio.close"), closeIcon());
             setIcon(pause, view.phase === "paused" ? translate("player.audio.play") : translate("player.audio.pause"), view.phase === "paused" ? playIcon() : pauseIcon());
+            pause.setAttribute("aria-disabled", String(!canPlayPause()));
+            backward.setAttribute("aria-disabled", String(!canSeek()));
+            forward.setAttribute("aria-disabled", String(!canSeek()));
             const duration = view.durationSeconds;
             const position = seekPreview ?? pendingSkipTarget ?? view.positionSeconds;
             elapsed.textContent = clockText(position);
@@ -1481,20 +1586,20 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
         if (menuOpen && view.phase !== "loading") {
             drawMenu(view.tracks);
         } else if (view.phase === "loading") {
-            if (document.activeElement !== overlay) overlay.focus();
+            if (roomPanel === undefined && document.activeElement !== overlay) overlay.focus();
         } else if (active) {
             const focusedNode = document.activeElement;
             const held = (menuOpen && (menu.contains(focusedNode) || subtitleDialogHost.contains(focusedNode))) || transport.contains(focusedNode) || focusedNode === bar || (focusedNode === skip && skipUsable()) || (focusedNode instanceof HTMLElement && bufferingButtons().includes(focusedNode as HTMLButtonElement));
-            if (!held) {
+            if (roomPanel === undefined && !held) {
                 if (skipUsable()) skip.focus();
                 else bar.focus();
             }
         }
-        if (focusPillOnRender && active && !menuOpen && !hidden && !bufferingCard.hidden && seekPreview === undefined && !timeline && autoRate === 0 && (document.activeElement === bar || document.activeElement === overlay || document.activeElement === document.body)) {
+        if (roomPanel === undefined && focusPillOnRender && active && !menuOpen && !hidden && !bufferingCard.hidden && seekPreview === undefined && !timeline && autoRate === 0 && (document.activeElement === bar || document.activeElement === overlay || document.activeElement === document.body)) {
             bufferingPrimary.focus();
         }
         focusPillOnRender = false;
-        if (focusScrubberOnRender && active && !menuOpen) {
+        if (roomPanel === undefined && focusScrubberOnRender && active && !menuOpen) {
             focusScrubberOnRender = false;
             bar.focus();
         }
@@ -1560,7 +1665,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     };
 
     const stepSkip = (direction: "backward" | "forward"): void => {
-        if (view.phase !== "playing" && view.phase !== "paused") return;
+        if (!canSeek() || (view.phase !== "playing" && view.phase !== "paused")) return;
         const delta = view.seekIntervals[direction] * (direction === "backward" ? -1 : 1);
         seekPreview = clampSeek((seekPreview ?? pendingSkipTarget ?? view.positionSeconds) + delta);
         reveal();
@@ -1583,13 +1688,13 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     };
 
     const startAutoSeek = (rate: number): void => {
-        if (view.phase !== "playing" && view.phase !== "paused") return;
+        if (!canSeek() || (view.phase !== "playing" && view.phase !== "paused")) return;
         const duration = view.durationSeconds;
         if (duration === undefined || duration <= 0) return;
         cancelDebounce?.();
         cancelDebounce = undefined;
         if (!timeline) {
-            const pendingResume = view.resumePending === true;
+            const pendingResume = view.resumePending === true && !isWatchParty;
             resumeAfterTimeline = view.phase === "playing" || pendingResume;
             if (pendingResume) {
                 const command = view.transportCommandCount ?? 0;
@@ -1634,7 +1739,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     };
 
     const startHoldSeek = (forward: boolean): void => {
-        if (view.phase !== "playing" && view.phase !== "paused") return;
+        if (!canSeek() || (view.phase !== "playing" && view.phase !== "paused")) return;
         if (holdSeeking) return;
         cancelDebounce?.();
         cancelDebounce = undefined;
@@ -1698,7 +1803,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     };
 
     const enterTimeline = (): void => {
-        if (view.phase !== "playing" && view.phase !== "paused") return;
+        if (!canSeek() || (view.phase !== "playing" && view.phase !== "paused")) return;
         const duration = view.durationSeconds;
         if (duration === undefined || duration <= 0) return;
         cancelDebounce?.();
@@ -1872,7 +1977,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
                 return;
             }
             const picker = openPicker();
-            if (id?.startsWith("chapter:") && (view.phase === "playing" || view.phase === "paused")) {
+            if (id?.startsWith("chapter:") && canSeek() && (view.phase === "playing" || view.phase === "paused")) {
                 const chapter = view.hud?.chapters[Number(id.slice(8))];
                 if (chapter !== undefined) {
                     controls.seekToSeconds(chapter.seconds);
@@ -2026,6 +2131,42 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     };
 
     /** What Select would act on beyond the focused control: a prompt or mode that appears mid-press replaces the press's action. */
+    const dismissPlayer = (): void => {
+        if (watchParty !== undefined && watchParty.hub.state.room?.phase === "playing") {
+            if (roomPanel !== undefined) return;
+            cancelScrub();
+            if (menuOpen) closeMenu(false);
+            const panelHost = section.parentElement ?? section;
+            const hostedInRoot = panelHost !== section;
+            setPlayerBackdropInert(true, hostedInRoot);
+            roomPanelEnded = watchParty.isEnded();
+            let alive = true;
+            const panel = mountWatchPartyRoomPanel(panelHost, {
+                hub: watchParty.hub,
+                baseUrl,
+                ...(watchParty.spoilers === undefined ? {} : { spoilers: watchParty.spoilers }),
+                playbackEnded: watchParty.isEnded,
+                onDismiss: () => {
+                    alive = false;
+                    if (roomPanel === panel) {
+                        roomPanel = undefined;
+                        roomPanelEnded = false;
+                    }
+                    setPlayerBackdropInert(false, hostedInRoot);
+                    if (view.phase !== "closed") {
+                        render();
+                        if (view.phase === "error") (!retry.hidden ? retry : back).focus();
+                        else if (view.phase === "completion" || ((view.phase === "playing" || view.phase === "paused") && view.upNext !== undefined)) (!next.hidden ? next : keep).focus();
+                        else bar.focus();
+                    }
+                },
+            });
+            if (alive) roomPanel = panel;
+            return;
+        }
+        controls.back();
+    };
+
     const selectContext = (): string => {
         // While Up Next is open, background skip markers and overlay-hide timers must not cancel a held Select press,
         // but replacing the Play Now candidate (e.g. an in-flight Pick Another) must invalidate a press started on the old title.
@@ -2040,14 +2181,15 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     };
     const onKey = (event: KeyboardEvent, released = false): void => {
         const key = physicalKey(event);
+        // onExitCommand runs once per Menu press: a held Back's repeats are not presses, so one that opened the room panel or hid controls cannot leave.
+        if (key === "back" && event.repeat) {
+            event.preventDefault();
+            return;
+        }
+        if (roomPanel !== undefined) return;
         // Any other key, remote or not, ends a held Select.
         if (key !== "enter") selectHeld = undefined;
         if (key === undefined || view.phase === "closed") {
-            return;
-        }
-        // onExitCommand runs once per Menu press: a held Back's repeats are not presses, so one that hid the controls cannot also leave.
-        if (key === "back" && event.repeat) {
-            event.preventDefault();
             return;
         }
         // The transport, the scrubber and a held seek read `key`, the remote's own Left and Right; Up Next, the buffering card and the panel read `layout`, which follows the screen's mirrored layout.
@@ -2062,10 +2204,10 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
             return;
         }
         if ((view.phase === "playing" || view.phase === "paused") && view.upNext !== undefined) {
-            if (key === "play_pause") { controls.togglePause(); return; }
-            if (key === "play" || key === "pause") { controls.setPaused(key === "pause"); return; }
+            if (key === "play_pause") { if (canPlayPause()) controls.togglePause(); return; }
+            if (key === "play" || key === "pause") { if (canPlayPause()) controls.setPaused(key === "pause"); return; }
             if (key === "rewind" || key === "fast_forward") {
-                controls.seekBy(key === "rewind" ? -view.seekIntervals.backward : view.seekIntervals.forward);
+                if (canSeek()) controls.seekBy(key === "rewind" ? -view.seekIntervals.backward : view.seekIntervals.forward);
                 return;
             }
         }
@@ -2093,7 +2235,8 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
             } else if (!retry.hidden && key === "enter" && document.activeElement === retry) {
                 retry.click();
             } else if (key === "enter" || key === "back") {
-                controls.dismissError();
+                if (watchParty?.hub.state.room?.phase === "playing") dismissPlayer();
+                else controls.dismissError();
             }
             return;
         }
@@ -2136,17 +2279,30 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
         }
         if (key === "play_pause" || key === "play" || key === "pause" || key === "stop" || key === "rewind" || key === "fast_forward") {
             pendingSkipTarget = undefined;
-            if (timeline || seekPreview !== undefined || autoRate !== 0) {
-                cancelScrub();
-                bar.focus();
-            }
             if (key === "stop") {
-                controls.back();
+                if (timeline || seekPreview !== undefined || autoRate !== 0) {
+                    cancelScrub();
+                    bar.focus();
+                }
+                dismissPlayer();
                 return;
             }
-            if (key === "play_pause") controls.togglePause();
-            else if (key === "play" || key === "pause") controls.setPaused(key === "pause");
-            else if (view.phase === "playing" || view.phase === "paused") controls.seekBy(key === "rewind" ? -view.seekIntervals.backward : view.seekIntervals.forward);
+            if (key === "play_pause" || key === "play" || key === "pause") {
+                if (!canPlayPause()) return;
+                if (timeline || seekPreview !== undefined || autoRate !== 0) {
+                    cancelScrub();
+                    bar.focus();
+                }
+                if (key === "play_pause") controls.togglePause();
+                else controls.setPaused(key === "pause");
+            } else {
+                if (!canSeek()) return;
+                if (timeline || seekPreview !== undefined || autoRate !== 0) {
+                    cancelScrub();
+                    bar.focus();
+                }
+                if (view.phase === "playing" || view.phase === "paused") controls.seekBy(key === "rewind" ? -view.seekIntervals.backward : view.seekIntervals.forward);
+            }
             reveal();
             render();
             return;
@@ -2230,7 +2386,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
                 render();
                 return;
             }
-            controls.back();
+            dismissPlayer();
         } else if (key === "enter") {
             onSelectScrubber();
         }
@@ -2255,6 +2411,7 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     };
 
     const onKeyUp = (event: KeyboardEvent): void => {
+        if (roomPanel !== undefined) return;
         const key = physicalKey(event);
         if (key === "enter") {
             const held = selectHeld;
@@ -2308,7 +2465,9 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
     document.addEventListener("focusout", onFocusOut, true);
     const unsubscribe = controls.subscribe((next) => {
         if ((next.phase !== "playing" && next.phase !== "paused") || next.previewKey !== undefined) pendingSkipTarget = undefined;
-        const starting = next.phase === "playing" && view.phase !== "playing" && view.phase !== "paused";
+        if (next.phase !== "playing" && next.phase !== "paused") revealedInitialPlay = false;
+        const starting = next.phase === "playing" && ((view.phase !== "playing" && view.phase !== "paused") || (!revealedInitialPlay && watchParty !== undefined));
+        if (next.phase === "playing") revealedInitialPlay = true;
         if (next.phase === "playing" && view.phase === "paused" && timeline) {
             cancelScrub();
             reveal();
@@ -2333,6 +2492,13 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
             reveal();
         }
         render();
+        if (roomPanel !== undefined && watchParty !== undefined) {
+            const ended = watchParty.isEnded();
+            if (ended !== roomPanelEnded) {
+                roomPanelEnded = ended;
+                roomPanel.refresh();
+            }
+        }
     });
 
     /** An open picker keeps the title and options it was built with; built again from its field it reads in the language now shown, on the same origin, and its option ids keep the focus. */
@@ -2355,15 +2521,23 @@ export function mountPlayerScreen(root: HTMLElement, controls: PlayerControls, c
         render();
     });
     const stopCatalog = onCatalogLoaded(() => { late.arrived(); });
+    const unsubscribeWatchParty = watchParty?.hub.subscribe(() => { render(); });
 
     return {
         destroy() {
+            roomPanel?.destroy();
+            roomPanel = undefined;
+            roomPanelEnded = false;
+            setPlayerBackdropInert(false);
+            cancelCapsuleTimer?.();
+            cancelCapsuleTimer = undefined;
             cancelScrub();
             thumbnail.clear();
             holdSeekIndicator.clear();
             skipPrompt.reset();
             spinnerTimer.reset();
             unsubscribe();
+            unsubscribeWatchParty?.();
             stopCatalog();
             late.clear();
             cancelHide?.();
@@ -2410,11 +2584,15 @@ export function startPlayback(
     onIncident?: (record: DiagnosticsIncidentRecord) => void,
     settingsFlusher?: PlayerSettingsFlusher,
     stillWatchingThreshold?: () => number,
+    watchParty?: { readonly hub: WatchPartyHub },
 ): PlayerScreen {
     const clock = platform.clock ?? systemClock;
     let screen: PlayerScreen | undefined;
     let stopDiagnostics: (() => void) | undefined;
+    let unbindWatchParty: (() => void) | undefined;
     const finish = (): void => {
+        unbindWatchParty?.();
+        unbindWatchParty = undefined;
         stopDiagnostics?.();
         stopDiagnostics = undefined;
         screen?.destroy();
@@ -2536,7 +2714,17 @@ export function startPlayback(
             }
         });
     }
-    screen = mountPlayerScreen(root, controller, clock, server.server.http.base.baseUrl);
+    const screenWatchParty = watchParty === undefined
+        ? undefined
+        : {
+            hub: watchParty.hub,
+            isEnded: () => controller.watchPartyAdapter.snapshot.isEnded,
+            ...(spoilers === undefined ? {} : { spoilers }),
+        };
+    screen = mountPlayerScreen(root, controller, clock, server.server.http.base.baseUrl, screenWatchParty);
     controller.play(request);
+    if (watchParty !== undefined && request.watchPartyContext !== undefined) {
+        unbindWatchParty = watchParty.hub.bindPlayback(controller.watchPartyAdapter);
+    }
     return { destroy: finish };
 }

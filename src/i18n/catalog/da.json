@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "Foreslå til festen",
  "watchParty.picker.watchTogether": "Se sammen",
  "watchParty.picker.watchlists": "På huskelisterne",
+ "watchParty.player.reconnecting": "Genopretter forbindelsen til festen…",
+ "watchParty.player.syncing": "Synkroniserer med festen…",
  "watchParty.player.versionUnavailable": "Den medieversion, der er valgt til din Watch Party, er ikke tilgængelig.",
  "watchParty.presence.nobody": "ingen forbundet",
  "watchParty.presence.onlyYou": "kun dig indtil videre",

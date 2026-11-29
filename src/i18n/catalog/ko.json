@@ -1446,6 +1446,8 @@
  "watchParty.picker.suggestToParty": "Watch Party에 제안",
  "watchParty.picker.watchTogether": "함께 보기",
  "watchParty.picker.watchlists": "보고 싶은 목록에 있는 작품",
+ "watchParty.player.reconnecting": "Watch Party에 다시 연결하는 중…",
+ "watchParty.player.syncing": "Watch Party와 동기화하는 중…",
  "watchParty.player.versionUnavailable": "Watch Party에서 선택한 미디어 버전을 사용할 수 없어요.",
  "watchParty.presence.nobody": "연결된 사람 없음",
  "watchParty.presence.onlyYou": "아직 나만 있음",
