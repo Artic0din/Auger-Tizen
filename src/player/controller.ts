@@ -1985,6 +1985,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 this.closeTransport();
                 attempt.started = false;
                 this.showLoading(attempt, undefined);
+                if (this.isSyncedWatchParty(attempt)) this.publishWatchPartySnapshot();
             },
             recoverConnection: () => {
                 const attempt = currentAttempt();
@@ -2206,6 +2207,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         if (attempt.subtitles.onRouteFailed(classification, false) === "absorbed_by_direct_switch") {
             attempt.busy = true;
             this.show({ phase: "loading", title: attempt.request.title });
+            if (this.isSyncedWatchParty(attempt)) this.publishWatchPartySnapshot();
             return;
         }
         this.closeTransport();
@@ -2223,6 +2225,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         }
         attempt.busy = true;
         this.show({ phase: "loading", title: attempt.request.title });
+        if (this.isSyncedWatchParty(attempt)) this.publishWatchPartySnapshot();
         this.clearThumbnails(attempt);
         void this.replan(attempt, plan, "failure_recovery", attempt.sourceSeconds, classification);
     }
@@ -3780,6 +3783,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                     const due = attempt.recovery.dueAt ?? this.deps.clock.now();
                     this.scheduleRecovery(attempt, Math.max(0, due - this.deps.clock.now()));
                     this.showLoading(attempt, "reconnecting");
+                    if (this.isSyncedWatchParty(attempt)) this.publishWatchPartySnapshot();
                 } else {
                     this.recoverConnection(attempt);
                 }

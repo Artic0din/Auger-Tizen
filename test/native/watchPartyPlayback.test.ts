@@ -1572,6 +1572,7 @@ test("session-scoped pending command targeting retired session does not execute 
     assert.ok(rig.sentOf("state_report", socket).some(m => m.command_id === "cmd-retired-completed" && m.session_id === firstSessionId));
 
     // Enter unready recovery state while queueing another command addressed specifically to firstSessionId.
+    const callsBeforeRecovery = rig.avplay.calls.length;
     rig.h.fake.scripted.set(`/playback/${firstSessionId}/replan`, [{ status: 404, body: { code: "playback_session_not_found", message: "Missing" } }]);
     rig.avplay.listener?.onerror("PLAYER_ERROR_CONNECTION_FAILED");
     await settle();
@@ -1607,6 +1608,14 @@ test("session-scoped pending command targeting retired session does not execute 
     await rig.clock.advance(COMMAND_REPORT_QUIET_MS + STATE_REPORT_INTERVAL_MS);
 
     assert.equal(rig.avplay.state, "PAUSED");
+    assert.equal(
+        rig.avplay.calls
+            .slice(callsBeforeRecovery)
+            .filter(c => c.startsWith("seekTo "))
+            .some(c => Number(c.slice("seekTo ".length)) >= 700000),
+        false,
+        "no seekTo in the entire recovery interval may seek to the retired command target",
+    );
     assert.equal(rig.avplay.calls.filter(c => c.startsWith("seekTo")).length, seeksAfterPrepare);
     assert.equal(
         rig.sentOf("ready", socket).some(m => m.session_id === replacementSessionId && (m.command_id === "cmd-retired-session-seek" || m.command_id === "cmd-retired-completed")),
@@ -1617,6 +1626,47 @@ test("session-scoped pending command targeting retired session does not execute 
         false,
     );
 
+    rig.controller.destroy();
+    rig.hub.stop();
+    assert.equal(rig.clock.scheduled, 0);
+});
+
+test("codec-route failure recovery publishes unready buffering snapshot while failure_recovery replan is pending", async () => {
+    const rig = await setupParty({ durationSeconds: 1800 });
+    const sessionId = await mountPartyPlayback(rig);
+    const socket = rig.sockets[rig.sockets.length - 1]!;
+    rig.snapshotFrames({ attached_session_id: sessionId });
+    socket.frame({
+        type: "transport_command",
+        command: wireCommand({
+            commandId: "cmd-codec-play",
+            sessionId,
+            action: "play",
+            positionSeconds: 120,
+            playbackState: "playing",
+            executeAt: rig.clock.now(),
+            issuedAt: rig.clock.now(),
+        }, rig.clock.now()),
+    });
+    rig.snapshotFrames({ attached_session_id: sessionId, playback_state: "playing", is_paused: false, anchor_position_seconds: 120 });
+    await rig.clock.advance(0);
+    await rig.clock.advance(COMMAND_REPORT_QUIET_MS + STATE_REPORT_INTERVAL_MS);
+    const reportsBeforeRouteError = rig.sentOf("state_report", socket).length;
+
+    const heldReplan = rig.h.fake.hold(`/playback/${sessionId}/replan`);
+    rig.avplay.listener?.onerror("PLAYER_ERROR_NOT_SUPPORTED_FORMAT");
+
+    assert.equal(rig.controller.watchPartyAdapter.snapshot.isReady, false);
+    assert.equal(rig.controller.watchPartyAdapter.snapshot.isBuffering, true);
+    assert.equal(rig.controller.watchPartyAdapter.snapshot.isPlaying, false);
+
+    await rig.clock.advance(500);
+    await rig.clock.advance(STALL_GRACE_MS);
+    assert.ok(rig.sentOf("buffering", socket).length >= 1);
+    assert.equal(rig.sentOf("state_report", socket).length, reportsBeforeRouteError);
+
+    heldReplan.release();
+    await settle();
     rig.controller.destroy();
     rig.hub.stop();
     assert.equal(rig.clock.scheduled, 0);
