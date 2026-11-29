@@ -416,7 +416,8 @@ A failed ballot read tries again after 1, 2 and 4 seconds, and a vote the server
 The host's Start in a vote room waits until the ballot has been read on the current socket connection, since a ballot from before an outage may name a stale winner.
 Suggestion posters, on the cards and as the lobby backdrop, are drawn only from the server's own origin: the server stores whatever the suggesting client sent, so a poster on another host (such as presigned storage) shows the blank poster.
 `suggestions_update` replaces the tallies at once but always says `voted_by_me: false`, so this profile's own votes come only from that read; a read that a socket update or a vote overtook is dropped and read again, up to three times (`RoomVotes`, `src/ui/watchPartyVotes.ts`).
-Voting, Add suggestion, Delete suggestion, and Promote suggestion update the ballot state consistently, including rereading after a failure, since a lost answer may have landed.
+Voting, Add suggestion, and Delete suggestion reread the ballot afterwards, including after a failure, since a lost answer may have landed.
+If a Promote suggestion response is lost, the hub reads the room (`GET /watch-together/rooms/{id}`) instead of the ballot and checks whether the promoted title is playing.
 The host's Start in a vote room promotes the winner: most votes, then the earlier suggestion, then the smaller id; nobody voting is no winner.
 The packaged `.wgt` sends `Origin: file://` on the handshake; the server's origin check treats a non-web scheme like no `Origin` and lets it through, and refuses a foreign web origin with 403.
 
@@ -434,7 +435,7 @@ The packaged `.wgt` sends `Origin: file://` on the handshake; the server's origi
 | stopPlayback | `POST /watch-together/rooms/{id}/playback/stop`, host only | safe |
 | setSelectionMode | `PATCH /watch-together/rooms/{id}/selection-mode` with `{ "selection_mode": ... }`, host only | safe |
 | setGuestControlPolicy | `PATCH /watch-together/rooms/{id}/policy` with `{ "guest_control_policy": ... }`, host only | safe |
-| sourceFallback | `POST /watch-together/rooms/{id}/source-fallback` | safe |
+| sourceFallback | `POST /watch-together/rooms/{id}/source-fallback` with `{ "selection_revision", "failed_file_id", "reason" }` | safe |
 | picker | `GET /watch-together/rooms/{id}/picker` | safe |
 | memberState | `POST /watch-together/rooms/{id}/member-state` with `{ "content_ids": ... }` | safe |
 | socketTicket | `POST /watch-together/rooms/{id}/ws-ticket` | safe |
