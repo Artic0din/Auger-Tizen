@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.20.0] - 2026-11-29
+
+### Features
+
+- **Watch Party**: Add invitation links, source fallback, and sync state machine ([#994](https://github.com/Artic0din/Auger-Tizen/pull/994), [`803e597d`](https://github.com/Artic0din/Auger-Tizen/commit/803e597d))
+
 ## [0.19.2] - 2026-11-28
 
 ### Fixes
