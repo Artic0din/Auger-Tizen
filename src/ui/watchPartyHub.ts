@@ -15,8 +15,11 @@ import { supportsSynchronizedParty, supportsWatchPartySourceFallback, uuidV4, ty
 import { parseWatchPartyInvitation, sameServer } from "./watchPartyInvite.ts";
 import { browserSocket, type ConnectionStatus, RoomConnection, type RoomEnd, type RoomSocketFactory, RoomState } from "./watchPartySocket.ts";
 import type { RoomServerMessage, Suggestion } from "../contracts/v2/watchTogether.ts";
+import type { WatchPartyPlaybackAdapter } from "../player/watchPartyAdapter.ts";
+import type { WatchPartyPlaybackContext } from "../player/watchPartySync.ts";
 import { RoomVotes, voteWinner } from "./watchPartyVotes.ts";
 import { canRemoveSuggestion } from "./watchPartyPolicy.ts";
+import { WatchPartySyncCoordinator, type WatchPartySyncStatus } from "./watchPartyPlayback.ts";
 import type { MessageArgs } from "../i18n/icu.ts";
 import { serverText, translate, type MessageKey } from "../i18n/translate.ts";
 
@@ -118,6 +121,8 @@ export interface WatchPartyState {
     memberState: MemberState | undefined;
     memberStateLoading: boolean;
     memberStateError: Notice | undefined;
+    playbackContext: WatchPartyPlaybackContext | undefined;
+    playbackSyncStatus: WatchPartySyncStatus | undefined;
 }
 
 export type PickerPurpose = "select" | "suggest";
@@ -128,8 +133,9 @@ export interface WatchPartyHubOptions {
     readonly onSupport?: (supported: boolean) => void;
     /** Back from the lobby: the entry opens afresh on its first control, not where focus moved while a request ran. */
     readonly onLeave?: () => void;
-    /** The host started the party, or Return to playback: open the player on the room's file. There is no sync yet. */
+    /** The host started the party, or Return to playback: open the player on the room's file. */
     readonly onPlay?: (request: PlayRequest) => void;
+    readonly onPlaybackContextChange?: (context: WatchPartyPlaybackContext | undefined) => void;
     readonly describe?: (error: unknown) => string;
     readonly uuid?: () => string;
     /** The room socket's WebSocket and timers; tests pass a fake socket and a manual clock. */
@@ -158,10 +164,12 @@ const isTerminalRejoinError = (error: unknown): boolean => error instanceof ApiE
 export class WatchPartyHub {
     readonly state: WatchPartyState;
     private readonly api: WatchPartyApi;
-    private readonly notify: () => void;
+    private readonly notifyView: () => void;
+    private readonly listeners = new Set<(state: WatchPartyState) => void>();
     private readonly options: WatchPartyHubOptions;
     private readonly describe: (error: unknown) => string;
     private readonly controller = new AbortController();
+    private readonly sync: WatchPartySyncCoordinator;
     private stopped = false;
     /** The room's membership proof from the last answer; the picker sends it. Never logged or stored. */
     private roomToken = "";
@@ -195,15 +203,66 @@ export class WatchPartyHub {
 
     constructor(api: WatchPartyApi, notify: () => void, options: WatchPartyHubOptions = {}) {
         this.api = api;
-        this.notify = notify;
+        this.notifyView = notify;
         this.options = options;
         this.describe = options.describe ?? watchPartyFailureText;
+        const sourceFallback = this.api.sourceFallback;
+        this.sync = new WatchPartySyncCoordinator({
+            clock: options.clock ?? systemClock,
+            getRoom: () => this.state.room,
+            getConnection: () => this.state.connection,
+            getServerOffsetMs: () => this.connection?.clock.offset ?? 0,
+            getSupportsFallback: () => this.supportsFallback,
+            isSelectedUnavailable: () => this.state.selectedUnavailable,
+            send: (message) => this.connection?.send(message) ?? false,
+            onContextChange: (context) => {
+                this.state.playbackContext = context;
+                this.options.onPlaybackContextChange?.(context);
+            },
+            onError: (error) => {
+                this.state.error = error;
+                this.notify();
+            },
+            onLeaveRequested: () => { this.leave(); },
+            onSyncStateChange: () => { this.notify(); },
+            onFallbackAccess: (answer) => {
+                if (this.accept(answer)) {
+                    this.state.error = undefined;
+                    this.notify();
+                }
+            },
+            sourceFallback: sourceFallback === undefined
+                ? undefined
+                : (roomId, input) => sourceFallback(roomId, this.roomToken, input, this.controller.signal),
+        });
         this.state = {
             supported: options.supported ?? false, checking: false, busy: false, error: undefined, room: undefined, recentRoom: undefined, wasReplaced: false, startingPreview: undefined, connection: "idle", capabilities: undefined,
             page: LOBBY, selected: undefined, selectedUnavailable: false, shelves: [], shelvesLoading: false, shelvesError: undefined,
             seasons: undefined, episodes: undefined, browseLoading: false, browseError: undefined, votes: new RoomVotes(), pickerPurpose: "select", search: emptySearch(),
             memberState: undefined, memberStateLoading: false, memberStateError: undefined,
+            playbackContext: undefined, playbackSyncStatus: undefined,
         };
+    }
+
+    private notify(): void {
+        if (this.stopped) return;
+        this.state.playbackContext = this.sync.playbackContext;
+        this.state.playbackSyncStatus = this.sync.syncStatus;
+        this.notifyView();
+        for (const listener of this.listeners) listener(this.state);
+    }
+
+    subscribe(listener: (state: WatchPartyState) => void): () => void {
+        this.listeners.add(listener);
+        return () => { this.listeners.delete(listener); };
+    }
+
+    playbackContext(): WatchPartyPlaybackContext | undefined {
+        return this.sync.playbackContext;
+    }
+
+    bindPlayback(adapter: WatchPartyPlaybackAdapter): () => void {
+        return this.sync.bind(adapter);
     }
 
     get supportsSourceFallback(): boolean { return this.supportsFallback; }
@@ -303,7 +362,7 @@ export class WatchPartyHub {
             undefined,
             now => now.phase === "playing" && now.selectedContentId === row.contentId,
         );
-        if (started && !this.ending) this.resume();
+        if (started && !this.ending && this.options.onPlaybackContextChange === undefined) this.resume();
         return started;
     }
 
@@ -444,7 +503,7 @@ export class WatchPartyHub {
             if (this.state.recentRoom?.roomId === room.roomId) this.state.recentRoom = { ...this.state.recentRoom, selectedTitle: choice.lobby.title() };
             this.show(LOBBY);
             // Choosing for a party that is already playing starts it for everyone, as the button says.
-            if (!staged && !this.ending) this.resume();
+            if (!staged && !this.ending && this.options.onPlaybackContextChange === undefined) this.resume();
         }
         return done;
     }
@@ -459,7 +518,7 @@ export class WatchPartyHub {
         const started = winner === undefined
             ? await this.mutate(signal => this.api.startPlayback(roomId, signal), undefined, room => room.phase === "playing")
             : await this.mutate(signal => this.api.promoteSuggestion(roomId, this.roomToken, winner.id, signal), undefined, room => room.phase === "playing" && room.selectedContentId === winner.contentId);
-        if (started && !this.ending) this.resume();
+        if (started && !this.ending && this.options.onPlaybackContextChange === undefined) this.resume();
         return started;
     }
 
@@ -493,11 +552,37 @@ export class WatchPartyHub {
         return added;
     }
 
+    private basePlaybackRequestFor(context: WatchPartyPlaybackContext): PlayRequest {
+        const title = this.state.selected !== undefined && this.state.selected.contentId === context.contentId
+            ? this.state.selected.title()
+            : translate("watchParty.title");
+        return {
+            contentId: context.contentId,
+            fileId: context.fileId,
+            title,
+            startSeconds: this.sync.currentStartPosition(context),
+            allowAlternateVersions: false,
+            watchParty: true,
+        };
+    }
+
+    /** Build the Watch Party PlayRequest for an active playback context. */
+    playbackRequestFor(context: WatchPartyPlaybackContext): PlayRequest {
+        return {
+            ...this.basePlaybackRequestFor(context),
+            watchPartyContext: context,
+        };
+    }
+
     /** Return to playback: the player opens on the room's file, from the room's anchor. */
     resume(): void {
-        const room = this.state.room;
-        if (room?.phase !== "playing" || room.selectedContentId === undefined || room.selectedFileId === undefined) return;
-        this.options.onPlay?.({ contentId: room.selectedContentId, fileId: room.selectedFileId, title: this.state.selected?.title() ?? translate("watchParty.title"), startSeconds: room.anchorPositionSeconds, allowAlternateVersions: false, watchParty: true });
+        const context = this.playbackContext();
+        if (context === undefined) return;
+        this.options.onPlay?.(
+            this.options.onPlaybackContextChange === undefined
+                ? this.basePlaybackRequestFor(context)
+                : this.playbackRequestFor(context),
+        );
     }
 
     async stopPlayback(): Promise<boolean> {
@@ -691,7 +776,9 @@ export class WatchPartyHub {
             room: undefined, connection: "idle", page: LOBBY, selected: undefined, selectedUnavailable: false, shelves: [], shelvesLoading: false, shelvesError: undefined,
             seasons: undefined, episodes: undefined, browseLoading: false, browseError: undefined, votes: new RoomVotes(), pickerPurpose: "select", search: emptySearch(),
             memberState: undefined, memberStateLoading: false, memberStateError: undefined,
+            playbackContext: undefined, playbackSyncStatus: undefined,
         });
+        this.sync.reset();
     }
 
     /** Takes the token an answer carries, and its room when that is still current (WatchPartySession.accept). */
@@ -712,6 +799,7 @@ export class WatchPartyHub {
             code: room.code,
             selectedTitle: this.state.selected !== undefined && this.state.selected.contentId === room.selectedContentId ? this.state.selected.title() : (this.state.recentRoom?.roomId === room.roomId && room.selectedContentId === previous?.selectedContentId ? this.state.recentRoom.selectedTitle : undefined),
         };
+        this.sync.onRoomAccepted(previous, room);
         if (room.selectionMode === "vote" && previous !== undefined && previous.selectionMode !== "vote") this.refreshSuggestions();
         const id = room.selectedContentId;
         if (id === previous?.selectedContentId && (id === undefined || this.state.selected !== undefined)) return true;
@@ -745,17 +833,21 @@ export class WatchPartyHub {
                 // Every connection reads the ballot afresh before its winner can be started.
                 this.state.votes.current = false;
                 if (status === "connected") this.state.error = undefined;
+                this.sync.onSocketStatus(status);
                 this.notify();
                 if (status === "connected") this.refreshSuggestions();
             },
+            tick: () => { this.sync.onSocketTick(); },
+            clockUpdated: () => { this.sync.onClockUpdated(); },
             end: reason => { this.terminate(reason); },
         }, { socket: this.options.socket ?? browserSocket, clock: this.options.clock ?? systemClock });
     }
 
-    /** WatchPartySession.receive for the lobby. Transport commands belong to synchronized playback. */
+    /** WatchPartySession.receive: socket frames drive room state, ballot updates, and synchronized transport. */
     private receive(message: RoomServerMessage): void {
         switch (message.type) {
             case "snapshot": if (this.take(message.room)) this.notify(); return;
+            case "transport_command": this.sync.onTransportCommand(message.command); return;
             case "suggestions_update": {
                 const roomId = this.state.room?.roomId;
                 if (roomId === undefined || !message.suggestions.every(row => row.roomId === roomId)) return;
@@ -768,8 +860,8 @@ export class WatchPartyHub {
             case "connection_replaced": this.terminate("replaced"); return;
             case "error":
                 if (message.code === "connection_replaced") { this.terminate("replaced"); return; }
-                // A bad_request refuses a playback report or attach; the lobby sends neither.
-                if (message.code === "bad_request") return;
+                // Before attach is confirmed, bad_request explains why sync has not started; later refusals are benign races.
+                if (message.code === "bad_request" && !this.sync.shouldShowBadRequest()) return;
                 this.state.error = message.message;
                 this.notify();
                 return;
