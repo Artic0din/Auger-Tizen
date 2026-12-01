@@ -298,7 +298,7 @@ test("a refused save clamps a grab to fewer visible rows, and drops it when the 
     const refused: EditorAction = { type: "saveFailed", message: "Not allowed", uncertain: false };
     const down: EditorAction = { type: "move", direction: "down" };
     // Hidden Rows, then Select on h shows it: a b c h mine, saving.
-    const shown = run(loaded(), down, down, down, down, { type: "select" }, { type: "select" });
+    const shown = run(loaded(), down, down, down, down, { type: "move", direction: "right" }, { type: "select" }, { type: "select" });
     assert.deepEqual(ids(shown.rows), ["a", "b", "c", "h", "mine"]);
     const sent = nextSave(shown, counter());
     assert.ok(sent !== undefined);
@@ -322,7 +322,7 @@ test("a lost save keeps a grab across the reload and drops it only when the relo
     const waiting = run(lost, { type: "move", direction: "up" }, { type: "select" });
     assert.deepEqual(waiting.grab, lost.grab, "the grab neither slides nor drops while the rows reload");
     const [a, b, c, d, e] = FIVE as [ProfileSectionSetting, ProfileSectionSetting, ProfileSectionSetting, ProfileSectionSetting, ProfileSectionSetting];
-    const reloaded = run(lost, { type: "loaded", rows: [b, c, d, e, a], saved: [] });
+    const reloaded = run(lost, { type: "loaded", load: CURRENT, rows: [b, c, d, e, a], saved: [] });
     assert.deepEqual(reloaded.grab, { id: "e", origin: 3, index: 2 });
     assert.deepEqual(ids(displayedRows(reloaded)), ["b", "c", "e", "d", "a"]);
     assert.deepEqual(reloaded.focus, { zone: "rows", key: "e" });
@@ -333,12 +333,12 @@ test("a lost save keeps a grab across the reload and drops it only when the relo
     const cancelled = run(reloaded, { type: "back" });
     assert.equal(cancelled.grab, undefined);
     assert.equal(nextSave(cancelled), undefined);
-    const gone = run(lost, { type: "loaded", rows: [a, b, c, d], saved: [] });
+    const gone = run(lost, { type: "loaded", load: CURRENT, rows: [a, b, c, d], saved: [] });
     assert.equal(gone.grab, undefined, "the reloaded rows lost the grabbed row");
     assert.deepEqual(gone.focus, { zone: "rows", key: "a" });
-    const hidden = run(lost, { type: "loaded", rows: [a, b, c, d, { ...e, hidden: true }], saved: [] });
+    const hidden = run(lost, { type: "loaded", load: CURRENT, rows: [a, b, c, d, { ...e, hidden: true }], saved: [] });
     assert.equal(hidden.grab, undefined, "the reloaded rows hide the grabbed row");
-    assert.equal(run(lost, { type: "loadFailed", message: "Server unreachable" }).grab, undefined, "a failed reload ends the grab");
+    assert.equal(run(lost, { type: "loadFailed", load: CURRENT, message: "Server unreachable" }).grab, undefined, "a failed reload ends the grab");
 });
 
 test("a lost save keeps an edit made while it was out, replayed on the layout read again", () => {
