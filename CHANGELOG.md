@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.25.3] - 2026-12-01
+
+### Fixes
+
+- **Watch Party**: Keep focus on the pressed hub button while it runs ([#1047](https://github.com/Artic0din/Auger-Tizen/pull/1047), [`cbdbcf5e`](https://github.com/Artic0din/Auger-Tizen/commit/cbdbcf5e))
+
+## [0.25.2] - 2026-12-01
+
+### Fixes
+
+- **Playback**: Show Up Next before a shuffle pick ends ([#1044](https://github.com/Artic0din/Auger-Tizen/pull/1044), [`a08bd9f0`](https://github.com/Artic0din/Auger-Tizen/commit/a08bd9f0))
+
 ## [0.25.1] - 2026-12-01
 
 ### Fixes

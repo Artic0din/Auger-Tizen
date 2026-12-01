@@ -2,7 +2,7 @@ import { decodeCollectionItemsPage, decodeHomeSections, decodePersonalListPage }
 import {
     type CatalogFiltersRequest, type CatalogQueryRequest,
     decodeCatalogFilters, decodeCatalogQueryPage,
-    decodeCatalogSearchCapabilities, decodeLibraryCollections, decodeLibrarySection,
+    decodeCatalogSearchCapabilities, decodeLibraryCollections, decodeLibrarySection, decodePersonalCollections,
 } from "../contracts/v2/discovery.ts";
 import type { RequestSpec } from "./http.ts";
 
@@ -32,6 +32,7 @@ export const discoveryOperations = {
         read(`/library/${encodeURIComponent(libraryId)}/sections/${encodeURIComponent(sectionId)}/items?image_size=small`, decodeLibrarySection),
     getLibraryCollections: (libraryId: string) =>
         read(`/library/${encodeURIComponent(libraryId)}/collections`, decodeLibraryCollections),
+    listCollections: () => read("/collections", decodePersonalCollections),
     getLibraryCollectionItems: (libraryId: string, collectionId: string, page: CollectionPageRequest) => {
         bounded(page.limit, 1, 200);
         return read(`/library/${encodeURIComponent(libraryId)}/collections/${encodeURIComponent(collectionId)}/items${params({ limit: page.limit, cursor: page.cursor })}`, decodeCollectionItemsPage);

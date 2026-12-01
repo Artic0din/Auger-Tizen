@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { FakeCatalog } from "../native/support/fakeCatalog.ts";
-import { problem, type Reply } from "../native/support/fakeSilo.ts";
+import { FakeSettings } from "../native/support/fakeSettings.ts";
+import { fixture, problem, type Reply } from "../native/support/fakeSilo.ts";
 import { launchBrowser, openTv, type Tv } from "./support/tv.ts";
 
 let browser: Browser;
@@ -27,17 +28,21 @@ const SAVED = { items: [
     { id: "mine", section_id: "", position: 4, hidden: false, removed: false, section_type: "", title: "", featured: null, item_limit: 20, is_user_added: true, user_section_type: "collection", user_title: "My Picks", user_config: { user_collection_id: "col-1" } },
 ] };
 
-interface Sections { settingsReply: () => Reply; putReply: () => Reply; readonly puts: { readonly path: string; readonly body: unknown }[] }
+interface Sections { settingsReply: () => Reply; putReply: () => Reply; readonly puts: { readonly path: string; readonly body: unknown }[]; readonly deletes: string[] }
 
 const SCOPE = /^\?scope=(home|library&library_id=\d+)$/;
 
-async function setup(): Promise<{ tv: Tv; sections: Sections }> {
+async function setup(withSettings?: (settings: FakeSettings) => void): Promise<{ tv: Tv; sections: Sections }> {
     const tv = await openTv(browser, { app: "browse" });
     tv.fake.catalog = new FakeCatalog();
-    const sections: Sections = { settingsReply: () => ({ status: 200, body: settingsBody() }), putReply: () => ({ status: 204 }), puts: [] };
+    if (withSettings !== undefined) withSettings(new FakeSettings(tv.fake));
+    const sections: Sections = { settingsReply: () => ({ status: 200, body: settingsBody() }), putReply: () => ({ status: 204 }), puts: [], deletes: [] };
     tv.fake.extraRoutes.push((method, path, _headers, body) => {
         const [route, query = ""] = path.split(/(?=\?)/);
+        if (method === "GET" && path === "/sections/recipes") return { status: 200, body: fixture("list_section_recipes_ok") };
+        if (method === "GET" && path === "/collections") return { status: 200, body: fixture("list_collections_ok") };
         if (!SCOPE.test(query)) return undefined;
+        if (method === "DELETE" && route === "/profile/sections") { sections.deletes.push(path); return { status: 204 }; }
         if (method === "GET" && route === "/profile/sections/settings") return sections.settingsReply();
         if (method === "GET" && route === "/profile/sections") return { status: 200, body: SAVED };
         if (method === "PUT" && route === "/profile/sections") { sections.puts.push({ path, body }); return sections.putReply(); }
@@ -55,10 +60,12 @@ async function setup(): Promise<{ tv: Tv; sections: Sections }> {
     return { tv, sections };
 }
 
-async function openEditor(tv: Tv, page = "home"): Promise<void> {
+/** `settingsLoaded`: wait for Settings' own read to finish (its Title Art row draws only then), as Home Options use that read. */
+async function openEditor(tv: Tv, page = "home", settingsLoaded = false): Promise<void> {
     await tv.page.locator('[data-focus="profiles"]').focus();
     await tv.page.keyboard.press("Enter");
     await tv.page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+    if (settingsLoaded) await tv.page.getByRole("switch", { name: "Show Title Art", exact: true }).waitFor();
     const entry = tv.page.locator(`[data-focus="customize-rows:${page}"]`);
     await entry.waitFor();
     await entry.focus();
@@ -67,6 +74,15 @@ async function openEditor(tv: Tv, page = "home"): Promise<void> {
 }
 
 const focusedKey = (tv: Tv): Promise<string | null> => tv.page.evaluate(() => document.activeElement?.getAttribute("data-focus") ?? null);
+
+/** Down past the last visible row into the footer, then Right to the pill. Home's footer: Add Row, Hidden Rows (1), Home Options, Done. */
+async function footer(tv: Tv, pill: "add-row" | "options" | "done"): Promise<void> {
+    for (let step = 0; step < 4; step++) await tv.page.keyboard.press("ArrowDown");
+    for (let step = 0; step < { "add-row": 0, options: 2, done: 3 }[pill]; step++) await tv.page.keyboard.press("ArrowRight");
+    assert.equal(await focusedKey(tv), pill);
+}
+
+const added = (body: unknown): unknown[] => (body as { overrides: { is_user_added: boolean; section_id?: string; id: string }[] }).overrides.filter(entry => entry.is_user_added && entry.id !== "mine");
 const rowTitles = (tv: Tv): Promise<string[]> => tv.page.locator(".rows-editor-row .rows-editor-row-title").allTextContents();
 const positions = (body: unknown): [string, unknown, unknown][] =>
     (body as { overrides: { id: string; section_id?: string; position: unknown; hidden: unknown }[] }).overrides.map(entry => [entry.section_id ?? entry.id, entry.position, entry.hidden]);
@@ -86,7 +102,7 @@ test("General offers Customize Rows for Home and each visible library, and the e
             ["customize-rows:14", "Audiobooks", "Customize Rows"],
         ], "the hidden Archive library is not offered");
         assert.equal(await tv.page.locator(".settings-section-header", { hasText: "HOME AND LIBRARY ROWS" }).count(), 1);
-        assert.equal(await tv.page.getByText("Reorder, hide, and add rows", { exact: false }).count(), 0, "no footer promising Add Row before it ships");
+        assert.equal(await tv.page.locator(".settings-value", { hasText: "Reorder, hide, and add rows on Home and library pages." }).count(), 1, "the group's footer line, as TVGeneralSettingsView.swift:143");
         const before = tv.fake.requests.length;
         await tv.page.locator('[data-focus="customize-rows:home"]').focus();
         assert.equal(tv.fake.requests.length, before, "focus reads nothing");
@@ -98,10 +114,12 @@ test("General offers Customize Rows for Home and each visible library, and the e
         assert.ok(await tv.page.locator('.rows-editor-row[data-focus="recently_added"] .rows-editor-poster').count() > 0, "a row with cached cards shows posters");
         assert.equal(await tv.page.locator('.rows-editor-row[data-focus="mine"] .rows-editor-filmstrip.is-empty').count(), 1, "a row with nothing cached shows its symbol");
         assert.deepEqual(await tv.page.locator(".rows-editor-row .rows-editor-badge").allTextContents(), ["Server", "Server", "Server", "Yours"]);
-        assert.deepEqual(await tv.page.locator(".rows-editor-pill").allTextContents(), ["Hidden Rows (1)", "Done"]);
+        assert.deepEqual(await tv.page.locator(".rows-editor-pill").allTextContents(), ["Add Row", "Hidden Rows (1)", "Home Options", "Done"]);
         assert.equal(await tv.page.locator(".browse.settings").isHidden(), true, "the editor is an opaque page over Settings");
         assert.equal(await tv.page.locator(".rows-editor-page").getAttribute("dir"), null, "the editor follows the page direction, so Arabic mirrors it");
         for (let step = 0; step < 4; step++) await tv.page.keyboard.press("ArrowDown");
+        assert.equal(await focusedKey(tv), "add-row");
+        await tv.page.keyboard.press("ArrowRight");
         assert.equal(await focusedKey(tv), "hidden-rows");
         await tv.page.keyboard.press("Enter");
         assert.equal(await focusedKey(tv), "trending");
@@ -133,9 +151,7 @@ test("a grabbed row moves with Up and Down and saves on drop; Done waits for the
         assert.deepEqual(positions(sections.puts[0]?.body), [["books", 0, false], ["continue_watching", 1, false], ["recently_added", 2, false], ["trending", 3, true], ["mine", 4, false]]);
         assert.equal(await focusedKey(tv), "continue_watching");
         await tv.page.locator(".rows-editor-saving").waitFor();
-        for (let step = 0; step < 4; step++) await tv.page.keyboard.press("ArrowDown");
-        await tv.page.keyboard.press("ArrowRight");
-        assert.equal(await focusedKey(tv), "done");
+        await footer(tv, "done");
         await tv.page.keyboard.press("Enter");
         await tv.jump(500);
         assert.equal(await tv.page.locator(".rows-editor").count(), 1, "still open while the save is out");
@@ -178,8 +194,7 @@ test("Play/Pause opens Row Options with focus; a refused hide restores the rows 
         await tv.page.locator(".rows-editor-error").waitFor();
         assert.equal(await tv.page.locator(".rows-editor-error").textContent(), "This profile cannot change its rows");
         assert.deepEqual(await rowTitles(tv), ["Continue Watching", "Books for you", "Recently Added", "My Picks"], "the refused hide is undone");
-        for (let step = 0; step < 4; step++) await tv.page.keyboard.press("ArrowDown");
-        await tv.page.keyboard.press("ArrowRight");
+        await footer(tv, "done");
         await tv.page.keyboard.press("Enter");
         await tv.eventually(async () => tv.pendingReplies === 0, "settled");
         assert.equal(await tv.page.locator(".rows-editor").count(), 1);
@@ -226,6 +241,218 @@ test("a library's editor reads and saves that library's rows only, and returns t
         await tv.remote(10009);
         await tv.page.locator('[data-focus="customize-rows:12"]').waitFor();
         assert.equal(await focusedKey(tv), "customize-rows:12");
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
+test("Add Row adds a row from each source, each saved at once, and Back returns focus to Add Row", async () => {
+    const { tv, sections } = await setup();
+    try {
+        await openEditor(tv);
+        await tv.page.locator(".rows-editor-row").first().waitFor();
+        await footer(tv, "add-row");
+        await tv.page.keyboard.press("Enter");
+        const modal = tv.page.locator(".rows-editor-add");
+        await modal.waitFor();
+        assert.equal(await focusedKey(tv), "recipes", "the modal takes focus on its first tab");
+        assert.equal(await tv.page.locator(".rows-editor-page").count(), 0, "a full-screen cover");
+        assert.deepEqual(await modal.locator(".rows-editor-add-tab").allTextContents(), ["Rows", "Your Collections", "Server Collections"]);
+        await modal.locator('[data-focus="cozy"]').waitFor();
+        assert.deepEqual(await modal.locator(".rows-editor-add-group-title").allTextContents(), ["Moods & Discovery"]);
+        assert.deepEqual(await modal.locator(".rows-editor-add-card-title").allTextContents(), ["Cozy night in", "Bare"]);
+        await tv.page.keyboard.press("ArrowDown");
+        assert.equal(await focusedKey(tv), "cozy");
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => sections.puts.length === 1, "the recipe saves");
+        const [cozy] = added(sections.puts[0]?.body) as { id: string }[];
+        assert.ok(cozy !== undefined);
+        assert.deepEqual(added(sections.puts[0]?.body), [{ id: cozy.id, position: 5, hidden: false, removed: false, section_type: "", title: "", featured: null, item_limit: 20, is_user_added: true, user_section_type: "mood", user_title: "Cozy night in", user_config: { genres: ["comedy"], mood: "cozy" } }]);
+        await modal.locator('.rows-editor-add-card.is-added[data-focus="cozy"]').waitFor();
+        assert.equal(await focusedKey(tv), "cozy", "focus stays on the added card");
+
+        await tv.page.keyboard.press("ArrowUp");
+        await tv.page.keyboard.press("ArrowRight");
+        assert.equal(await focusedKey(tv), "personal");
+        await tv.page.keyboard.press("Enter");
+        await modal.locator('[data-focus="user:c1"]').waitFor();
+        assert.equal(await focusedKey(tv), "personal", "a tab keeps focus when chosen");
+        assert.equal(await modal.locator('[data-focus="personal"]').getAttribute("aria-pressed"), "true");
+        assert.deepEqual(await modal.locator(".rows-editor-add-card-title").allTextContents(), ["Rainy days", "Family night"]);
+        await tv.page.keyboard.press("ArrowDown");
+        assert.equal(await focusedKey(tv), "user:c1");
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => sections.puts.length === 2, "the personal collection saves");
+        assert.deepEqual(added(sections.puts[1]?.body).map(entry => (entry as { user_config: unknown }).user_config), [{ genres: ["comedy"], mood: "cozy" }, { user_collection_id: "c1" }]);
+
+        await tv.page.keyboard.press("ArrowUp");
+        await tv.page.keyboard.press("ArrowRight");
+        await tv.page.keyboard.press("Enter");
+        assert.equal(await focusedKey(tv), "server");
+        await modal.locator('[data-focus="lib:highlights"]').waitFor();
+        assert.match(await modal.locator('[data-focus="lib:highlights"] .rows-editor-add-card-subtitle').textContent() ?? "", /^Movies · \d+ items$/);
+        await tv.page.keyboard.press("ArrowDown");
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => sections.puts.length === 3, "the server collection saves");
+        assert.deepEqual(added(sections.puts[2]?.body).map(entry => { const { user_title, user_config, position } = entry as { user_title: string; user_config: unknown; position: number }; return [user_title, user_config, position]; }), [
+            ["Cozy night in", { genres: ["comedy"], mood: "cozy" }, 5], ["Rainy days", { user_collection_id: "c1" }, 6], ["Library Highlights", { library_collection_id: "highlights" }, 7],
+        ]);
+        await tv.eventually(async () => tv.pendingReplies === 0, "saves settled");
+
+        await tv.remote(10009);
+        await modal.waitFor({ state: "detached" });
+        assert.equal(await focusedKey(tv), "add-row", "closing returns focus to Add Row");
+        assert.deepEqual(await rowTitles(tv), ["Continue Watching", "Books for you", "Recently Added", "My Picks", "Cozy night in", "Rainy days", "Library Highlights"]);
+        assert.deepEqual(await tv.page.locator('.rows-editor-row[data-focus="' + cozy.id + '"] .rows-editor-badge').allTextContents(), ["Yours"]);
+        for (let step = 0; step < 3; step++) await tv.page.keyboard.press("ArrowRight");
+        await tv.page.keyboard.press("Enter");
+        await tv.page.locator('[data-focus="customize-rows:home"]').waitFor();
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
+test("Home Options read the profile's settings, write each change at the profile scope, and return focus to Options", async () => {
+    let settings: FakeSettings | undefined;
+    const { tv } = await setup(fake => { fake.homeOptionRows = true; settings = fake; });
+    try {
+        assert.ok(settings !== undefined);
+        await openEditor(tv, "home", true);
+        await tv.page.locator(".rows-editor-row").first().waitFor();
+        await footer(tv, "options");
+        await tv.page.keyboard.press("Enter");
+        const panel = tv.page.locator(".rows-editor-options-panel");
+        await panel.waitFor();
+        assert.equal(await panel.locator(".browse-section-title").textContent(), "OPTIONS");
+        assert.deepEqual(await panel.locator(".details-option-title").allTextContents(), ["Next Up Mode", "New Releases First", "Hide Watched Items", "Reset to Server Default"]);
+        assert.deepEqual(await panel.locator(".details-option-subtext").allTextContents(), ["With Continue Watching", "Off", "Off", "Removes your custom order, hidden rows, and pinned rows for this page."]);
+        assert.equal(await focusedKey(tv), "next-up-mode");
+        const writes = (): [string, unknown][] => tv.fake.requests.filter(request => request.method === "PUT" && request.path.startsWith("/settings/values/")).map(request => [request.path, request.body]);
+
+        await tv.page.keyboard.press("ArrowRight");
+        assert.equal(await panel.locator(".browse-section-title").textContent(), "NEXT UP MODE");
+        assert.equal(await focusedKey(tv), "nextup:combined", "the submenu opens on the chosen mode");
+        await tv.page.keyboard.press("ArrowLeft");
+        assert.equal(await focusedKey(tv), "next-up-mode", "Left leaves the submenu onto its row");
+        await tv.page.keyboard.press("Enter");
+        await tv.page.keyboard.press("ArrowDown");
+        assert.equal(await focusedKey(tv), "nextup:separate");
+        await tv.page.keyboard.press("Enter");
+        await panel.waitFor({ state: "detached" });
+        assert.equal(await focusedKey(tv), "options", "choosing a mode closes Options onto their pill");
+        await tv.eventually(async () => writes().length === 1, "the mode saves");
+        assert.deepEqual(writes(), [["/settings/values/ui.next_up_mode?scope=profile", { value: "separate" }]]);
+        // Settings confirms a write by reading it back, and its rows (these too) wait for that.
+        const confirmed = async (key: string): Promise<boolean> => tv.pendingReplies === 0 && tv.fake.requests.at(-1)?.path === `/settings/values/effective?keys=${key}`;
+        await tv.eventually(() => confirmed("ui.next_up_mode"), "the mode is confirmed");
+
+        await tv.page.keyboard.press("Enter");
+        await panel.waitFor();
+        await tv.eventually(async () => await panel.locator('[data-focus="next-up-mode"] .details-option-subtext').textContent() === "Separate Row", "Options show the mode the server confirmed");
+        await tv.page.keyboard.press("ArrowDown");
+        assert.equal(await focusedKey(tv), "new-releases-first");
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => await panel.locator('[data-focus="new-releases-first"]').getAttribute("aria-checked") === "true", "New Releases First turns on");
+        assert.equal(await focusedKey(tv), "new-releases-first", "a switch keeps Options open on it");
+        await tv.eventually(() => confirmed("ui.next_up_new_releases_first"), "New Releases First is confirmed");
+        await tv.page.keyboard.press("ArrowDown");
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => await panel.locator('[data-focus="hide-watched"] .details-option-subtext').textContent() === "On", "Hide Watched Items turns on");
+        assert.deepEqual(writes().slice(1), [["/settings/values/ui.next_up_new_releases_first?scope=profile", { value: true }], ["/settings/values/home.hide_watched_items?scope=profile", { value: true }]]);
+        assert.deepEqual([...settings.profile()].filter(([key]) => !key.startsWith("ui.disabled")), [["ui.next_up_mode", "separate"], ["ui.next_up_new_releases_first", true], ["home.hide_watched_items", true]]);
+        await tv.remote(10009);
+        await panel.waitFor({ state: "detached" });
+        assert.equal(await focusedKey(tv), "options");
+        await tv.page.keyboard.press("ArrowRight");
+        assert.equal(await focusedKey(tv), "done");
+        await tv.page.keyboard.press("Enter");
+        await tv.page.locator('[data-focus="customize-rows:home"]').waitFor();
+        const reads = () => tv.fake.requests.filter(request => request.path.startsWith("/home/sections")).length;
+        const before = reads();
+        await tv.remote(10009);
+        await tv.remote(10009);
+        await tv.page.locator('[data-view="home"]').waitFor();
+        await tv.eventually(async () => reads() > before, "Home reads its rows again after a Home Options change");
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
+test("Options opened while a Home Options write is out open on Next Up Mode, and their rows stay focusable as Settings rows do", async () => {
+    const { tv } = await setup(fake => { fake.homeOptionRows = true; });
+    try {
+        await openEditor(tv, "home", true);
+        await tv.page.locator(".rows-editor-row").first().waitFor();
+        await footer(tv, "options");
+        await tv.page.keyboard.press("Enter");
+        const panel = tv.page.locator(".rows-editor-options-panel");
+        await panel.waitFor();
+        await tv.page.keyboard.press("ArrowRight");
+        await tv.page.keyboard.press("ArrowDown");
+        assert.equal(await focusedKey(tv), "nextup:separate");
+        const write = tv.fake.hold("/settings/values/ui.next_up_mode");
+        await tv.page.keyboard.press("Enter");
+        await panel.waitFor({ state: "detached" });
+        await tv.eventually(async () => tv.fake.requests.some(request => request.method === "PUT" && request.path.startsWith("/settings/values/ui.next_up_mode")), "the mode write is out");
+        await tv.page.keyboard.press("Enter");
+        await panel.waitFor();
+        assert.equal(await focusedKey(tv), "next-up-mode", "opening while the write is out does not skip to Reset");
+        await tv.page.keyboard.press("ArrowDown");
+        assert.equal(await focusedKey(tv), "new-releases-first", "rows ignore presses while saving, but focus still moves");
+        write.release();
+        await tv.eventually(async () => await panel.locator('[data-focus="next-up-mode"] .details-option-subtext').textContent() === "Separate Row", "the write lands");
+        assert.equal(await focusedKey(tv), "new-releases-first");
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
+test("Reset to Server Default asks first, deletes the page's overrides and reads its rows again; Options rows the profile cannot edit are dimmed", async () => {
+    const { tv, sections } = await setup(() => undefined);
+    try {
+        await openEditor(tv, "home", true);
+        await tv.page.locator(".rows-editor-row").first().waitFor();
+        await footer(tv, "options");
+        await tv.page.keyboard.press("Enter");
+        const panel = tv.page.locator(".rows-editor-options-panel");
+        await panel.waitFor();
+        assert.deepEqual(await panel.locator(".browse-button").evaluateAll(nodes => nodes.map(node => [node.getAttribute("data-focus"), node.getAttribute("aria-disabled")])),
+            [["next-up-mode", "true"], ["new-releases-first", "true"], ["hide-watched", "true"], ["reset", null]], "a server without the keys leaves them dimmed");
+        assert.equal(await focusedKey(tv), "reset");
+        await tv.page.keyboard.press("ArrowRight");
+        assert.equal(await panel.locator(".browse-section-title").textContent(), "RESET TO SERVER DEFAULT");
+        assert.equal(await focusedKey(tv), "confirm-reset");
+        assert.deepEqual(await panel.locator(".details-option-title, .details-option-subtext").allTextContents(), ["Reset Layout", "This restores the server’s default rows and order for your profile."]);
+        await tv.remote(10009);
+        assert.equal(await focusedKey(tv), "reset", "Back returns to the row that asked");
+        assert.equal(sections.deletes.length, 0);
+        await tv.page.keyboard.press("Enter");
+        assert.equal(await focusedKey(tv), "confirm-reset");
+        sections.settingsReply = () => ({ status: 200, body: { items: (settingsBody() as { items: { id: string }[] }).items.filter(row => row.id !== "mine").map(row => ({ ...row, hidden: false, customized: false })) } });
+        await tv.page.keyboard.press("Enter");
+        await panel.waitFor({ state: "detached" });
+        await tv.eventually(async () => sections.deletes.length === 1, "the reset is sent");
+        assert.deepEqual(sections.deletes, ["/profile/sections?scope=home"]);
+        await tv.eventually(async () => (await rowTitles(tv)).includes("Trending"), "the rows are read again");
+        assert.deepEqual(await rowTitles(tv), ["Continue Watching", "Books for you", "Recently Added", "Trending"]);
+        assert.deepEqual(await tv.page.locator(".rows-editor-pill").allTextContents(), ["Add Row", "Home Options", "Done"]);
+        assert.equal(await focusedKey(tv), "options", "focus returns to Options");
+        assert.equal(sections.puts.length, 0, "a reset sends no layout");
+        await tv.page.keyboard.press("ArrowRight");
+        await tv.page.keyboard.press("Enter");
+        await tv.page.locator('[data-focus="customize-rows:home"]').waitFor();
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
+test("a library's Options offer only Reset", async () => {
+    const { tv } = await setup();
+    try {
+        await openEditor(tv, "12");
+        await tv.page.locator(".rows-editor-row").first().waitFor();
+        assert.deepEqual(await tv.page.locator(".rows-editor-pill").allTextContents(), ["Add Row", "Hidden Rows (1)", "Options", "Done"]);
+        await footer(tv, "options");
+        await tv.page.keyboard.press("Enter");
+        const panel = tv.page.locator(".rows-editor-options-panel");
+        await panel.waitFor();
+        assert.deepEqual(await panel.locator(".details-option-title").allTextContents(), ["Reset to Server Default"]);
+        assert.equal(await focusedKey(tv), "reset");
         assert.deepEqual(tv.console, []);
     } finally { await tv.page.context().close(); }
 });

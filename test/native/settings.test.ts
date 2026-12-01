@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { operations } from "../../src/api/operations.ts";
-import { AUDIO_KEY, HDR_KEY, HIDDEN_KEY, SETTINGS_KEYS, decodeEffectiveSettings, decodeExplicitSettings, decodeOverlayConfig, decodeSettingsCapabilities, decodeSettingsContract, decodeSettingValue, numericLibraryId, profileSettings, type SettingsKey } from "../../src/contracts/v2/settings.ts";
+import { AUDIO_KEY, HDR_KEY, HIDDEN_KEY, HIDE_WATCHED_KEY, HOME_PREFERENCE_KEYS, NEW_RELEASES_FIRST_KEY, NEXT_UP_MODE_KEY, SETTINGS_KEYS, decodeEffectiveSettings, decodeExplicitSettings, decodeOverlayConfig, decodeSettingsCapabilities, decodeSettingsContract, decodeSettingValue, numericLibraryId, profileSettings, type SettingsKey } from "../../src/contracts/v2/settings.ts";
 import { PlaybackController } from "../../src/player/controller.ts";
 import { FakePlayback } from "./support/fakePlayback.ts";
 import { FakeAVPlay } from "./support/fakeAVPlay.ts";
@@ -686,6 +686,28 @@ test("the HDR definition is device-only and a mismatched contract hides it", () 
         assert.equal(decodeSettingsContract(hdrDefinition(extra)).definitions.some(def => def.key === HDR_KEY), false, JSON.stringify(extra));
     }
     assert.throws(() => decodeSettingsContract({ ...hdrDefinition(), definitions: [...hdrDefinition().definitions as object[], hdrDefinition().definitions.at(-1)] }));
+});
+
+test("Home Options keys are profile settings, tizen absent from a platform list or not, and save at the profile scope", async () => {
+    const home = await setup();
+    assert.equal(home.state.definitions.some(def => def.key === NEXT_UP_MODE_KEY), false, "the vendored contract has none");
+    home.fakeSettings.homeOptionRows = true;
+    await home.state.load();
+    assert.deepEqual(HOME_PREFERENCE_KEYS.map(key => home.state.definitions.some(def => def.key === key && def.profile)), [true, true, true]);
+    assert.deepEqual(HOME_PREFERENCE_KEYS.map(key => home.state.effective.get(key)?.value), ["combined", false, false]);
+    const before = home.fake.requests.length;
+    await home.state.save(NEXT_UP_MODE_KEY, "separate");
+    await home.state.save(HIDE_WATCHED_KEY, true);
+    const writes = home.fake.requests.slice(before).filter(request => request.method === "PUT").map(request => [request.path, request.body]);
+    assert.deepEqual(writes, [["/settings/values/ui.next_up_mode?scope=profile", { value: "separate" }], ["/settings/values/home.hide_watched_items?scope=profile", { value: true }]]);
+    assert.equal(home.state.effective.get(NEXT_UP_MODE_KEY)?.value, "separate");
+    assert.equal(home.fakeSettings.profile().get(HIDE_WATCHED_KEY), true);
+    assert.equal(decodeSettingValue(NEXT_UP_MODE_KEY, "a_future_mode"), "a_future_mode", "an unknown mode never fails the batch");
+    for (const [key, value] of [[NEXT_UP_MODE_KEY, ""], [NEXT_UP_MODE_KEY, true], [HIDE_WATCHED_KEY, "true"], [NEW_RELEASES_FIRST_KEY, null]] as const satisfies readonly (readonly [SettingsKey, unknown])[]) assert.throws(() => decodeSettingValue(key, value), `${key} ${String(value)}`);
+    const mismatched = structuredClone(fixture("settings_contract_ok"));
+    mismatched.definitions = [...(mismatched.definitions as object[]), { key: HIDE_WATCHED_KEY, introduced_in: 12, persistence: "remote", allowed_scopes: ["profile"], resolution_order: ["profile", "default"], value_schema: { type: "enum" }, default_value: false }];
+    assert.equal(decodeSettingsContract(mismatched).definitions.some(def => def.key === HIDE_WATCHED_KEY), false, "a mismatched schema hides the row");
+    home.state.stop();
 });
 
 test("settings expose typed discovery, explicit/effective reads, nullable writes and reset", () => {

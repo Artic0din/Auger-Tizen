@@ -9,6 +9,13 @@ const TITLE = "ui.title_art" as SettingsKey;
 const SKIP_BACK: readonly SettingsKey[] = [SEEK_BACK_KEY, AUDIOBOOK_SEEK_BACK_KEY];
 const SKIP_FORWARD: readonly SettingsKey[] = [SEEK_FORWARD_KEY, AUDIOBOOK_SEEK_FORWARD_KEY];
 
+/** silo-server contracts/settings/v1/manifest.json (revision 24), without labels and notes. */
+const HOME_OPTION_DEFINITIONS = [
+    { key: "ui.next_up_mode", introduced_in: 1, persistence: "remote", allowed_scopes: ["profile"], resolution_order: ["profile", "default"], value_schema: { type: "enum", values: [{ value: "combined", label: "With Continue Watching" }, { value: "separate", label: "Separate row" }] }, default_value: "combined", category: "navigation", recommended_control: "select", admin_default: true },
+    { key: "ui.next_up_new_releases_first", introduced_in: 18, persistence: "remote", allowed_scopes: ["profile"], resolution_order: ["profile", "default"], value_schema: { type: "boolean" }, default_value: false, category: "navigation", recommended_control: "switch", admin_default: true },
+    { key: "home.hide_watched_items", introduced_in: 12, persistence: "remote", allowed_scopes: ["profile"], resolution_order: ["profile", "default"], value_schema: { type: "boolean" }, default_value: false, platforms: ["web", "ios", "tvos", "macos", "android", "android_tv"], category: "navigation", recommended_control: "switch" },
+] as const;
+
 export class FakeSettings {
     readonly rows = new Map<string, Map<SettingsKey, SettingValue>>();
     readonly overrides = new Map<SettingsKey, SettingValue>();
@@ -31,6 +38,8 @@ export class FakeSettings {
     remainingRows = false;
     /** Offers `playback.buffering_quality_mode` (settings revision 23), default "always". */
     bufferingRows = false;
+    /** Offers the rows editor's Home Options keys as silo-server's manifest defines them. The vendored fixture omits them. */
+    homeOptionRows = false;
     /** `GET /settings/overlay-config`; undefined answers 404. */
     overlayConfig: { enabled: boolean; defaults?: string; images?: readonly { ref: string; name?: string; url: string; width: number; height: number }[] } | undefined = { enabled: true };
     constructor(fake: FakeSilo) {
@@ -99,6 +108,7 @@ export class FakeSettings {
                     value_schema: { type: "boolean", nullable: false }, default_value: true, recommended_control: "switch",
                 }];
             }
+            if (this.homeOptionRows && Array.isArray(contract.definitions)) contract.definitions = [...contract.definitions, ...HOME_OPTION_DEFINITIONS];
             return { status: 200, body: contract };
         }
         if (pathname === "/settings/overlay-config") return this.overlayConfig === undefined ? problem(404, "not_found", "Not found") : { status: 200, body: { quick_actions_enabled: false, quick_actions_default: "both", ...this.overlayConfig } };
@@ -127,7 +137,7 @@ export class FakeSettings {
                 const override = this.overrides.has(typed) || deviceOverride;
                 const defaults = fixture("settings_rows_216").definitions;
                 const fallback = typed === SPOILER_IMAGE_KEY || typed === SPOILER_OVERVIEW_KEY || typed === THEME_MUSIC_ENABLED_KEY || typed === THEME_MUSIC_LOOP_KEY ? false : Array.isArray(defaults) ? defaults.find(def => def.key === key)?.default_value : undefined;
-                const value = this.overrides.has(typed) ? this.overrides.get(typed) : deviceOverride ? deviceRows.get(typed) : profileRows.has(typed) ? profileRows.get(typed) : key === "ui.card_presentation" ? { poster_size: "standard", caption: "title_metadata" } : typed === QUALITY_KEY ? "auto" : SKIP_BACK.includes(typed) ? 10 : SKIP_FORWARD.includes(typed) ? 30 : typed === SUBTITLE_MODE_KEY ? "auto" : typed === SHOW_FORCED_KEY || typed === HDR_KEY ? true : key === BUFFERING_MODE_KEY ? "always" : fallback ?? null;
+                const value = this.overrides.has(typed) ? this.overrides.get(typed) : deviceOverride ? deviceRows.get(typed) : profileRows.has(typed) ? profileRows.get(typed) : key === "ui.card_presentation" ? { poster_size: "standard", caption: "title_metadata" } : typed === QUALITY_KEY ? "auto" : SKIP_BACK.includes(typed) ? 10 : SKIP_FORWARD.includes(typed) ? 30 : typed === SUBTITLE_MODE_KEY ? "auto" : typed === SHOW_FORCED_KEY || typed === HDR_KEY ? true : key === BUFFERING_MODE_KEY ? "always" : HOME_OPTION_DEFINITIONS.find(def => def.key === key)?.default_value ?? fallback ?? null;
                 return { key, value, source: override ? "profile_device" : rows.has(typed) ? "profile" : "default", definition_revision: this.revision, ...(this.constrained && typed === AUDIO_KEY ? { constrained: true, requested_value: rows.get(typed) ?? null, permitted_values: [null, "en"] } : {}) };
             });
             return { status: 200, body: { items, revision: this.revision } };
