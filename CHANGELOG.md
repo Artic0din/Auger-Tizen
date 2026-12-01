@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.26.2] - 2026-12-01
+
+### Fixes
+
+- **Watch Party**: Open the hub off the code field while a request runs ([#1057](https://github.com/Artic0din/Auger-Tizen/pull/1057), [`2dc0751a`](https://github.com/Artic0din/Auger-Tizen/commit/2dc0751a))
+- **Playback**: Start the next item when the pre-end countdown reaches the plan's end ([#1055](https://github.com/Artic0din/Auger-Tizen/pull/1055), [`b8536168`](https://github.com/Artic0din/Auger-Tizen/commit/b8536168))
+- **Watch Party**: Update a focused policy row in place when it changes ([#1059](https://github.com/Artic0din/Auger-Tizen/pull/1059), [`c747a429`](https://github.com/Artic0din/Auger-Tizen/commit/c747a429))
+- **Home**: Keep a row move going when a rows editor save fails ([#1054](https://github.com/Artic0din/Auger-Tizen/pull/1054), [`593d742d`](https://github.com/Artic0din/Auger-Tizen/commit/593d742d))
+
 ## [0.26.1] - 2026-12-01
 
 ### Fixes
