@@ -210,7 +210,7 @@ Reports keep showing `Sampling off` for long tasks and the frame estimate.
 A maintainer can still turn the gate on for one TV with the console commands above.
 
 All runs used the S95C (`QA77S95CAWXXY`, firmware `T-PTMCUABC-0090-2220.4`, Tizen 9.0, 4 cores, 2 GB), the Test profile, the same Home content and reduced motion off.
-Full logs are in the [30 Nov](https://github.com/Artic0din/Auger-Tizen/issues/872#issuecomment-7257707560) and [1 Dec](https://github.com/Artic0din/Auger-Tizen/issues/872#issuecomment-7298000279) comments on #872.
+Full logs are in the [30 Nov](https://github.com/Artic0din/Auger-Tizen/issues/872#issuecomment-7257707560) and 1 Dec ([checks](https://github.com/Artic0din/Auger-Tizen/issues/872#issuecomment-7298000279), [profile isolation](https://github.com/Artic0din/Auger-Tizen/issues/872#issuecomment-7299797756)) comments on #872.
 
 ### Part 1: overhead gate
 
@@ -240,8 +240,10 @@ Revisit only with a gate that can resolve the overhead, such as a top-bar loop t
 ### Part 2: submission checks
 
 Default off, manual after Home navigation, and sampling on and off ran on 30 Nov on build `4ddb8b09`.
-The other checks ran on 1 Dec on v0.22.1, rebuilt from tag `367ff890` and signed locally (`js/main.js` SHA-256 `32632a85208fb3f7bced04553b1ea0a299d910843df70daa8f39b43c7d262279`).
+The four error checks ran on 1 Dec on v0.22.1, rebuilt from tag `367ff890` and signed locally (`js/main.js` SHA-256 `32632a85208fb3f7bced04553b1ea0a299d910843df70daa8f39b43c7d262279`).
 The console capture answered every relay request, and the payloads were rendered through the real relay into one shared fake destination.
+Profile isolation ran last on 1 Dec, on a package whose `js/main.js` matched build `4ddb8b09`, with Automatic Error Reports off and every report answered locally.
+It used a temporary profile, created for the check and deleted afterwards, which left the profile list as it was.
 
 | Check | Result |
 | --- | --- |
@@ -251,7 +253,7 @@ The console capture answered every relay request, and the payloads were rendered
 | Automatic on, uncaught error | Pass. One payload with `auto: true` and `err: "TypeError"`, titled `Home navigation raised an uncaught TypeError`, source `Automatic error report`. `probe` appeared in neither the payload nor the issue. |
 | Manual for the same error | Pass. The `nav` block matched the automatic one (8 of 8 steps). Source `Manual (App / Navigation)`. The shared destination returned `duplicate` on the automatic report's issue. |
 | Unhandled rejection | Pass. A separate issue titled `Details navigation raised an uncaught RangeError`, with `nav.sc: "details"`. |
-| Profile isolation | PENDING |
+| Profile isolation | Pass. The Test report carried playback, an error, the event log and 6 nav steps. After switching to the temporary profile, the report had no `play`, `log` or `err`, and only that profile's own 5 nav steps. After switching back to Test, the earlier evidence was gone too, because it ended with that session. |
 | Sampling disabled and enabled | Pass. Off read `lt: "off"` and `fr: "off"`. On showed observed counts. |
 
 ### Platform fields on the S95C (Tizen 9.0)
