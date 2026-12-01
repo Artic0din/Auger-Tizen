@@ -336,7 +336,7 @@ export class DetailsState {
                     this.ratingSync = { kind: held ? "held" : "idle" };
                     this.showRating(this.confirmedRating);
                     if (!dropped && this.presentsAlerts) this.alert = held ? heldAlert("rating") : ITEM_UPDATE_FAILED;
-                    if (this.controller !== undefined) this.changed();
+                    this.changed();
                     return;
                 }
                 this.confirmedRating = next;
@@ -349,7 +349,7 @@ export class DetailsState {
             this.ratingSync = { kind: "writing" };
         }
         this.ratingSync = { kind: "idle" };
-        if (this.controller !== undefined) this.changed();
+        this.changed();
     }
 
     private seedRating(score: number | undefined): void {

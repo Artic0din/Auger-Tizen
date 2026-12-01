@@ -361,6 +361,26 @@ test("a write still out when another screen covers the page lands, and Back show
     } finally { h.state.stop(); }
 });
 
+test("a write answered after the page stopped still tells the page, so a reload deferred behind it can run", async () => {
+    const h = await setup(4);
+    let changes = 0;
+    const page = new DetailsState(h.state.detail, h.core.session, () => { changes++; }, async () => undefined);
+    page.presentsAlerts = true;
+    try {
+        page.start("personal");
+        await h.clock.advance(0);
+        const answer = h.fake.hold("/ratings/movie%3Am0001");
+        rate(page, 2);
+        await h.clock.advance(0);
+        page.stop();
+        const before = changes;
+        answer.release();
+        await h.clock.advance(0);
+        assert.equal(page.pending, false);
+        assert.ok(changes > before, "the page is told the write settled");
+    } finally { page.stop(); h.state.stop(); }
+});
+
 test("Saved still clears three seconds after the page comes back", async (t) => {
     const h = await setup();
     try {
