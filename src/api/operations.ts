@@ -41,11 +41,13 @@ import {
     decodeHiddenLibraries,
     decodeHomeCapabilities,
     decodeHomeSections,
+    decodeCatalogItemCollections,
     decodeItemDetail,
     decodeMarqueeDetail,
     decodeSeasons,
     decodeUserLibraries,
     decodeWatchDetail,
+    type CatalogItemCollections,
     type Episode,
     HIDDEN_LIBRARIES_KEY,
     type HomeSection,
@@ -331,6 +333,17 @@ export const operations = {
         path: `/catalog/items/${encodeURIComponent(contentId)}${query({ image_size: DETAIL_IMAGES, ...artwork })}`,
         retry: "safe",
         decode: decodeItemDetail,
+    }),
+    /**
+     * listCatalogItemCollections: the collections a movie or series page lists, with up to six of the
+     * collection's other titles when only one holds it. Sent only once getCatalogSearchCapabilities
+     * advertises `item_collections`; 404 is a missing, hidden, or non-title id.
+     */
+    listCatalogItemCollections: (contentId: string): Spec<CatalogItemCollections> => ({
+        method: "GET",
+        path: `/catalog/items/${encodeURIComponent(contentId)}/collections${query({ image_size: "medium" })}`,
+        retry: "safe",
+        decode: decodeCatalogItemCollections,
     }),
     /** getCatalogItem, read for the fields the Home marquee and Continue Watching cards add (the same request as Details'). */
     marqueeDetail: (contentId: string): Spec<MarqueeDetail> => ({

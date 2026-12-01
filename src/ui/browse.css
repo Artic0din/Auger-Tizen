@@ -1324,9 +1324,9 @@ svg.library-empty-icon { width: auto; }
 .home-section .browse-card-subtitle { margin: 4px 0 0; font-size: calc(20px * var(--silo-sf-cap-scale)); letter-spacing: 0; font-weight: 400; color: rgba(237,237,237,.32); }
 .home-section .skyline-continue .browse-card-title { margin-top: 14px; }
 /* TVCollectionPosterCard: Home and library Recommended collection cards use 16px spacing and centred captions. */
-.home-section .browse-card.collection-poster { --card-caption-gap: 16px; }
-.home-section .collection-poster .browse-card-title { width: 100%; margin: 16px 0 0; text-align: center; }
-.home-section .collection-poster .browse-card-subtitle { text-align: center; }
+.home-section .browse-card.collection-poster, .item-collections-row .browse-card.collection-poster { --card-caption-gap: 16px; }
+.home-section .collection-poster .browse-card-title, .item-collections-row .collection-poster .browse-card-title { width: 100%; margin: 16px 0 0; text-align: center; }
+.home-section .collection-poster .browse-card-subtitle, .item-collections-row .collection-poster .browse-card-subtitle { text-align: center; }
 /* SectionExploreAllCard.swift:72 strokes white .08 at 0.5pt, half of it outside the tile. A 1px CSS border on this
    1920-wide surface is twice that line, so it carries half the opacity for the same ink. */
 .home-section .skyline-explore .skyline-explore-tile, .box-set-row .skyline-explore .skyline-explore-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 8px; border: 1px solid rgba(255,255,255,.04); background: #15171c; color: #ededed; }

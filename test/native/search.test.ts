@@ -71,7 +71,7 @@ test("Search debounces input by 300 ms, aborts obsolete reads immediately, and c
         clock: h.clock,
         audiobooksEnabled: () => false,
         requestsEnabled: () => true,
-        onBoxSetsCapability: supported => { boxSetsCap = supported; },
+        onSearchCapability: capability => { boxSetsCap = capability.boxSets === true; },
     });
     search.arrive("push");
     assert.equal(search.snapshot().status, "idle");

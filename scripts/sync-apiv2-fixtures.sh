@@ -108,6 +108,9 @@ SELECTED=(
 # Kept until the name moves into SELECTED. See src/contracts/v2/README.md.
 KEPT=(
   request_status_ok
+  # Present at silo-server a78b690f1.
+  list_catalog_item_collections_ok
+  list_catalog_item_collections_single_preview
 )
 
 # The Settings manifest subset in settings_contract_ok.json (src/contracts/v2/README.md).

@@ -11,6 +11,7 @@ import { artworkUrl, clockTime, episodeLabel, playChoices, seriesPlayback, withS
 import { trailerCards, type TrailerCard } from "./trailerRail.ts";
 import { actionButton, artwork, cardItem, heading, lines, mediaItem, type ViewContext, zoneNode } from "./browseViews.ts";
 import { boxSetMovieRow, type BoxSetRowState } from "./boxSetRow.ts";
+import { itemCollectionsRow, type ItemCollectionsRowState } from "./itemCollectionsRow.ts";
 import { blurEpisodeStill, episodeDetailPresentation, hidesEpisodeListStill } from "./episodeSpoilers.ts";
 import { personMetadataBadges, personPortrait } from "./personHero.ts";
 import { el, onDecoded } from "./screen.ts";
@@ -63,6 +64,7 @@ interface DetailsDomCache {
     cast?: RetainedBlock | undefined;
     trailers?: RetainedBlock | undefined;
     boxSet?: RetainedBlock | undefined;
+    collections?: RetainedBlock | undefined;
     related?: RetainedBlock | undefined;
     facts?: RetainedBlock | undefined;
 }
@@ -89,7 +91,7 @@ function sameDeps(left: readonly unknown[], right: readonly unknown[]): boolean 
 
 function useRetained(
     cache: DetailsDomCache | undefined,
-    slot: "cast" | "trailers" | "boxSet" | "related" | "facts",
+    slot: "cast" | "trailers" | "boxSet" | "collections" | "related" | "facts",
     key: string,
     deps: readonly unknown[],
     build: () => { readonly content: readonly HTMLElement[]; readonly zones: readonly Zone[] },
@@ -420,7 +422,7 @@ function trailerStatus(state: DetailsState | undefined): HTMLElement | undefined
     return status;
 }
 
-export function itemView(detail: ItemDetail, seasons: readonly Season[], context: ViewContext, play: (request: PlayRequest) => void, back: () => void, state?: DetailsState, boxSet?: BoxSetRowState): View {
+export function itemView(detail: ItemDetail, seasons: readonly Season[], context: ViewContext, play: (request: PlayRequest) => void, back: () => void, state?: DetailsState, boxSet?: BoxSetRowState, collections?: ItemCollectionsRowState): View {
     detail = state === undefined ? detail : { ...detail, versions: state.detail.versions };
     let cache = state === undefined ? undefined : retainedDetails.get(state);
     if (state !== undefined && cache === undefined) {
@@ -647,6 +649,24 @@ export function itemView(detail: ItemDetail, seasons: readonly Season[], context
     content.push(...castBlock.content);
     zones.push(...castBlock.zones);
     if (castBlock.prepare !== undefined) prepareSteps.push(castBlock.prepare);
+    const overlaySnapshot = context.cardOverlays?.();
+    // TVMovieDetailView.swift:131-135 and TVSeriesDetailView.swift:305-309: after the box set on a movie, after Cast on a series.
+    const pushCollections = (): void => {
+        const block = useRetained(
+            cache,
+            "collections",
+            JSON.stringify([detail.id, context.baseUrl, posterScale, spoilers.hidesImages, spoilers.hidesOverviews, context.overlays ?? null, overlaySnapshot ?? null, context.seriesYears ?? null, context.continueWatching ?? null, language, catalogLanguage]),
+            [collections, collections?.value, context.overlays, overlaySnapshot],
+            () => {
+                const row = collections === undefined ? undefined : itemCollectionsRow(collections, deferredContext);
+                return row === undefined ? { content: [], zones: [] } : { content: row.content, zones: [row.zone] };
+            },
+        );
+        content.push(...block.content);
+        zones.push(...block.zones);
+        if (block.prepare !== undefined) prepareSteps.push(block.prepare);
+    };
+    if (detail.type === "series") pushCollections();
     if (state !== undefined && (detail.type === "movie" || detail.type === "series")) {
         const trailersBlock = useRetained(
             cache,
@@ -673,7 +693,6 @@ export function itemView(detail: ItemDetail, seasons: readonly Season[], context
         if (trailersBlock.prepare !== undefined) prepareSteps.push(trailersBlock.prepare);
     } else if (cache !== undefined) cache.trailers = undefined;
     // TVMovieDetailView.swift:107-119: Cast, Trailers & More, then the box set.
-    const overlaySnapshot = context.cardOverlays?.();
     const boxSetBlock = useRetained(
         cache,
         "boxSet",
@@ -687,6 +706,7 @@ export function itemView(detail: ItemDetail, seasons: readonly Season[], context
     content.push(...boxSetBlock.content);
     zones.push(...boxSetBlock.zones);
     if (boxSetBlock.prepare !== undefined) prepareSteps.push(boxSetBlock.prepare);
+    if (detail.type !== "series") pushCollections();
     if (state !== undefined) {
         const relatedBlock = useRetained(
             cache,
