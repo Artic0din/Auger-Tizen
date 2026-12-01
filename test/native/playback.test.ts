@@ -531,6 +531,35 @@ test("Pick Another on the pre-end Shuffle card replaces the pick while the video
     r.controller.destroy();
 });
 
+test("a pick that ends while its pre-end Pick Another is out counts down on the finished card instead of advancing at once (#1026)", async () => {
+    const r = await shufflePreEnd(true);
+    const skip = r.h.fake.hold("/shuffles/sh1/skip");
+    r.h.fake.script("/shuffles/sh1/skip", shuffleAnswer(MOVIE.contentId, "movie-3"));
+    r.controller.pickAnother();
+    await r.h.clock.advance(0);
+    r.avplay.listener?.onstreamcompleted();
+    for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
+    assert.equal(r.h.fake.requests.some(request => request.path === "/shuffles/sh1/advance"), false, "no advance while the pick is replaced");
+    assert.equal(completion(r).countdown, 10);
+    skip.release();
+    r.controller.destroy();
+});
+
+test("Retry after a pre-end Play Next Up whose new pick failed to load advances the Shuffle only once (#1026)", async () => {
+    const r = await shufflePreEnd(true);
+    r.h.fake.scripted.delete("/watch/movie-2");
+    r.h.fake.script("/watch/movie-2", problem(500, "internal_error", "Unavailable"));
+    for (let read = 0; read < 3; read++) r.h.fake.script("/watch/movie-2", pickAnswer("movie-2", "Second", "43"));
+    r.controller.playNext();
+    for (let step = 0; step < 10; step++) await r.h.clock.advance(0);
+    assert.equal(completion(r).state, "failed");
+    r.controller.retryCompletion();
+    for (let step = 0; step < 10; step++) await r.h.clock.advance(0);
+    assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1);
+    assert.equal(bodies(r.h, "/start")[1]?.file_id, "43");
+    r.controller.destroy();
+});
+
 test("a failed Pick Another on the pre-end Shuffle card keeps the pick and says it failed (#1026)", async () => {
     const r = await shufflePreEnd(true);
     r.h.fake.script("/shuffles/sh1/skip", problem(500, "internal_error", "Unavailable"));
