@@ -41,6 +41,8 @@ class SyncFakeWatchParty extends FakeWatchParty {
     anchorPositionSeconds = 0;
     attachedSessionId: string | undefined;
     selfSyncing = false;
+    guestSyncing = false;
+    managesRoom = true;
     withChaptersAndIntro = false;
     autoCommandOnAttach: { readonly action: "play" | "pause"; readonly playbackState: "waiting" | "paused" | "playing"; readonly positionSeconds: number } | undefined;
     private commandSeq = 0;
@@ -62,9 +64,10 @@ class SyncFakeWatchParty extends FakeWatchParty {
             anchor_position_seconds: this.anchorPositionSeconds,
             ...(this.attachedSessionId === undefined ? {} : { attached_session_id: this.attachedSessionId }),
             self_can_control_transport: canControl,
+            self_can_manage_room: host && this.managesRoom,
             members: [
                 { user_id: "1", profile_id: "p-owner", display_name: "Owner", is_host: true, is_self: host, connected: this.hostConnected, is_syncing: host && this.selfSyncing },
-                ...(this.guestJoined ? [{ user_id: "2", profile_id: "p-guest", display_name: "Sam", is_host: false, is_self: !host, connected: true, lobby_ready: this.guestReady, is_syncing: !host && this.selfSyncing }] : []),
+                ...(this.guestJoined ? [{ user_id: "2", profile_id: "p-guest", display_name: "Sam", is_host: false, is_self: !host, connected: true, lobby_ready: this.guestReady, is_syncing: host ? this.guestSyncing : this.selfSyncing }] : []),
             ],
         };
     }
@@ -919,6 +922,77 @@ test("WatchPartyRoomPanel keeps the focused row's element through playback and r
         await tag();
         await playbackTicks();
         assert.equal(await tagHeld(), true, "playback ticks keep the focused picker card");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+declare global { interface Window { keptControls: Record<string, Element | null> } }
+
+test("WatchPartyRoomPanel keeps unchanged controls and rows when something else on the same page changes (#1038)", async () => {
+    const { tv, party } = await setupAppWithParty({ role: "host" });
+    try {
+        await openWatchPartyLobby(tv, party, "create");
+        await button(tv, "choose").click();
+        await button(tv, "movie:m0004").click();
+        await button(tv, "confirm").click();
+        await tv.page.locator('[data-view="watchParty:lobby"]').waitFor();
+        party.autoCommandOnAttach = { action: "play", playbackState: "playing", positionSeconds: 0 };
+        await button(tv, "start").click();
+        await playRoom(tv, party, 1);
+        await tv.remote(BACK);
+        await tv.remote(BACK);
+        const panel = tv.page.locator('[data-screen="watch-party-panel"]');
+        await panel.waitFor();
+
+        const keep = (keys: readonly string[]): Promise<void> => tv.page.evaluate(keys => {
+            window.keptControls = Object.fromEntries(keys.map(key => [key, document.querySelector(`[data-screen="watch-party-panel"] [data-focus="${key}"]`)]));
+        }, keys);
+        const replaced = (): Promise<string[]> => tv.page.evaluate(() => Object.entries(window.keptControls)
+            .filter(([key, element]) => element === null || element !== document.querySelector(`[data-screen="watch-party-panel"] [data-focus="${key}"]`))
+            .map(([key]) => key));
+        const focusedIsKept = (key: string): Promise<boolean> => tv.page.evaluate(key => document.activeElement === window.keptControls[key], key);
+
+        assert.equal(await tv.focused(), "resume");
+        await keep(["resume", "change", "lobby-code", "options", "invite"]);
+        party.guestSyncing = true;
+        party.snapshot();
+        await tv.eventually(async () => await panel.locator('.watch-party-seat[data-state="syncing"]').count() === 1, "the guest's seat shows syncing");
+        assert.deepEqual(await replaced(), [], "a seat change leaves the page's controls as the same elements");
+        assert.equal(await focusedIsKept("resume"), true, "Return to playback keeps focus without being rebuilt");
+        const walked: string[] = [];
+        for (const key of [LEFT, RIGHT, UP, UP, DOWN, DOWN]) {
+            await tv.remote(key);
+            walked.push(await tv.page.evaluate(() => document.activeElement?.closest('[data-screen="watch-party-panel"]') === null ? "outside" : document.activeElement?.getAttribute("data-focus") ?? ""));
+        }
+        assert.deepEqual(walked, ["change", "resume", "invite", "lobby-code", "invite", "resume"], "the remote moves between the controls on screen");
+
+        await button(tv, "options").click();
+        await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:options"]').waitFor();
+        await tv.remote(UP);
+        assert.equal(await tv.focused(), "leave");
+        await keep(["stop", "end", "leave", "close", "policy"]);
+        party.guestControlPolicy = "guest_play_pause";
+        party.snapshot();
+        const policy = button(tv, "policy");
+        await tv.eventually(async () => (await policy.locator(".watch-party-option-value").textContent()) === "Guests can play and pause", "the new policy shows on the open sheet");
+        assert.deepEqual(await replaced(), ["policy"], "only the changed row is rebuilt");
+        assert.equal(await focusedIsKept("leave"), true, "the focused row keeps focus without being rebuilt");
+        await policy.click();
+        await tv.eventually(async () => party.roomChanges.some(change => change.call === "PATCH /policy"), "policy change sent");
+        assert.deepEqual(party.roomChanges.filter(change => change.call === "PATCH /policy").map(change => change.body?.guest_control_policy), ["host_only"], "the policy row acts on the policy it shows");
+
+        await tv.eventually(async () => tv.pendingReplies === 0, "the policy change landed");
+        await button(tv, "leave").focus();
+        await keep(["leave", "close"]);
+        party.managesRoom = false;
+        party.snapshot();
+        await tv.eventually(async () => await button(tv, "policy").count() === 0, "the host rows leave the sheet");
+        assert.deepEqual(await replaced(), [], "rows leaving the sheet leave the others in place");
+        assert.equal(await focusedIsKept("leave"), true);
+        await tv.remote(DOWN);
+        assert.equal(await tv.focused(), "close");
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();
