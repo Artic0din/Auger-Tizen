@@ -171,7 +171,7 @@ function entryView({ hub, input }: WatchPartyScreen, back: () => void): View {
         name: "watchParty:hub",
         content: [page],
         zones: [{ id: "party", layout: "column", items, skipDisabled: true }],
-        focus: { zone: "party", key: [rejoin, create, retry].find(item => item !== undefined && (running || enabled(item)))?.key ?? "code" },
+        focus: { zone: "party", key: [rejoin, create, retry].find(item => item !== undefined && (enabled(item) || (running && (item === retry || !unusable))))?.key ?? "code" },
         back,
     };
 }
