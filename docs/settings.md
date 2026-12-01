@@ -213,6 +213,7 @@ The editor's logic is a pure reducer (`src/ui/rowsEditorState.ts`); the page dra
   Saves run one at a time and each sends the latest rows.
   A refused save restores the order the server last confirmed and shows its error above the rows; a save whose answer was lost reads the layout again.
   Either way, changes made while that save was out are replayed on the server's order and saved next, as Apple's `pendingEdits`.
+  A grab in progress stays over the restored or reloaded order, beside the rows it was slid between (or where its row lands, if not slid yet), unless its row is gone or hidden there; it waits while the layout reloads, and Back ends it.
 - Back or Done leaves once the saves settle, staying open once when a save failed since the last Done so its error is seen.
   Focus returns to the Settings row that opened the editor.
 - When Settings closes after a save or a reset, Home and library pages read their rows again (the browse cache is cleared and their routes marked stale).
@@ -254,7 +255,6 @@ Apple draws a recipe-specific symbol on an empty filmstrip and on each recipe ca
 Apple keeps Home Options' error in the editor's banner too; Settings' error covers every setting, so Tizen shows it only on Options' Retry row.
 Apple reloads Home Options when they open after a failure; Tizen leaves that to the Retry row.
 Done does not wait for a Home Options change still out, where Apple's does; the change finishes in Settings, which shows its result.
-A failed save ends a grab, where Apple keeps the drag draft ([#1032](https://github.com/Artic0din/Auger-Tizen/issues/1032)).
 A replayed drop lands beside the rows it was dropped between, as Apple's `applyingDragPlacement`, but without Apple's stack of rows crossed on the way, which Apple tries when the preferred neighbour is gone.
 
 ## Show Audiobooks

@@ -186,8 +186,9 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
         case "loaded": {
             // A read answering while the reset is out describes the layout the reset is replacing (Apple invalidates concurrent reads).
             if (action.load !== state.load || state.reset === "sending") return state;
+            const rows = replay(state.unsent, action.rows);
             const loaded: RowsEditorState = {
-                ...state, phase: { kind: "ready" }, rows: replay(state.unsent, action.rows), baseline: action.rows, saved: action.saved, grab: undefined, overlay: withoutRowOptions(state.overlay),
+                ...state, phase: { kind: "ready" }, rows, baseline: action.rows, saved: action.saved, grab: keepGrab(state, rows), overlay: withoutRowOptions(state.overlay),
                 saveError: state.unacknowledgedFailure ? state.saveError : undefined,
             };
             const first = loaded.rows.find(row => !row.hidden);
@@ -196,7 +197,7 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
         }
         case "loadFailed":
             if (action.load !== state.load || state.reset === "sending") return state;
-            return settle({ ...state, phase: { kind: "failed", message: action.message }, saveError: action.message, focus: { zone: "footer", key: "retry" } });
+            return settle({ ...state, phase: { kind: "failed", message: action.message }, saveError: action.message, focus: { zone: "footer", key: "retry" }, grab: undefined });
         case "move":
             return state.leaving || state.overlay.kind !== "none" ? state : move(state, action.direction);
         case "select":
@@ -250,10 +251,12 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
         }
         case "saveFailed": {
             if (state.inFlight === undefined) return state;
-            const failed = { ...state, inFlight: undefined, saveError: action.message, unacknowledgedFailure: true, grab: undefined };
+            // As Apple's `activeDragPlacement` over `committedRows`, a grab survives the restore or reload while its row stays visible.
+            const failed = { ...state, inFlight: undefined, saveError: action.message, unacknowledgedFailure: true };
             // A PUT whose answer was lost may have landed: read the layout again rather than guess (`APIv2MutationOutcome.mayHaveApplied`).
             if (action.uncertain) return settle({ ...failed, phase: { kind: "loading" }, load: state.load + 1, overlay: withoutRowOptions(state.overlay), changed: true });
-            const restored = { ...failed, rows: replay(state.unsent, state.baseline) };
+            const rows = replay(state.unsent, state.baseline);
+            const restored = { ...failed, rows, grab: keepGrab(state, rows) };
             const overlay = state.overlay;
             const gone = overlay.kind === "row-options" && !restored.rows.some(row => row.id === overlay.id);
             return settle(normalize({ ...restored, overlay: gone ? NO_OVERLAY : overlay }));
@@ -264,6 +267,8 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
 function move(state: RowsEditorState, direction: Direction): RowsEditorState {
     const grab = state.grab;
     if (grab !== undefined) {
+        // `swapVisibleDuringDrag` waits for loaded rows.
+        if (state.phase.kind !== "ready") return state;
         const count = state.rows.filter(row => !row.hidden).length;
         const index = direction === "up" ? grab.index - 1 : direction === "down" ? grab.index + 1 : grab.index;
         return index < 0 || index >= count || index === grab.index ? state : { ...state, grab: { ...grab, index } };
@@ -293,6 +298,8 @@ function move(state: RowsEditorState, direction: Direction): RowsEditorState {
 function select(state: RowsEditorState, target: EditorFocus | undefined): RowsEditorState {
     const grab = state.grab;
     if (grab !== undefined) {
+        // `applyEdit` waits for loaded rows.
+        if (state.phase.kind !== "ready") return state;
         return edit({ ...state, grab: undefined, focus: { zone: "rows", key: grab.id } }, drop(state, grab));
     }
     const focused = target !== undefined && isTarget(state, target) ? { ...state, focus: target } : state;
@@ -355,6 +362,19 @@ function edit(state: RowsEditorState, change: RowsEdit): RowsEditorState {
     if (sameLayout(rows, state.rows)) return normalize(state);
     const fresh = state.inFlight === undefined ? { saveError: undefined, unacknowledgedFailure: false } : {};
     return normalize({ ...state, ...fresh, rows, unsent: [...state.unsent, change] });
+}
+
+/**
+ * The grab over new rows, as Apple draws `activeDragPlacement` over `committedRows`: an unslid row stays where it lands,
+ * a slid one goes beside the rows it was slid between (`drop`). It ends when its row is not visible there.
+ */
+function keepGrab(state: RowsEditorState, rows: readonly ProfileSectionSetting[]): Grab | undefined {
+    const grab = state.grab;
+    if (grab === undefined) return undefined;
+    const position = (order: readonly ProfileSectionSetting[]): number => order.filter(row => !row.hidden).findIndex(row => row.id === grab.id);
+    const origin = position(rows);
+    if (origin < 0) return undefined;
+    return { id: grab.id, origin, index: grab.index === grab.origin ? origin : position(drop(state, grab)(rows)) };
 }
 
 function replay(edits: readonly RowsEdit[], rows: readonly ProfileSectionSetting[]): readonly ProfileSectionSetting[] {

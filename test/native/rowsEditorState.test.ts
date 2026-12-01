@@ -266,6 +266,92 @@ test("dropping a row where it was is no edit, so a refused save replays nothing"
     assert.equal(nextSave(state), undefined);
 });
 
+/** a b c d e with a sent to the bottom and saving, then e grabbed and slid up one: b c e d a on screen. */
+function grabWhileSaving(): RowsEditorState {
+    const state = dropWhileSaving([{ type: "playPause" }, { type: "chooseOption", option: "move-bottom" }], [
+        { type: "move", direction: "up" }, { type: "select" }, { type: "move", direction: "up" },
+    ]);
+    assert.deepEqual(state.grab, { id: "e", origin: 3, index: 2 });
+    assert.deepEqual(ids(displayedRows(state)), ["b", "c", "e", "d", "a"]);
+    return state;
+}
+
+test("a refused save keeps a grab beside the row it was slid next to, over the restored order, until Select drops it or Back cancels it", () => {
+    const state = run(grabWhileSaving(), { type: "saveFailed", message: "Not allowed", uncertain: false });
+    assert.deepEqual(state.grab, { id: "e", origin: 4, index: 3 });
+    assert.deepEqual(ids(displayedRows(state)), ["a", "b", "c", "e", "d"], "e stays above d, where it was slid, as Apple's applyingDragPlacement over committedRows");
+    assert.deepEqual(state.focus, { zone: "rows", key: "e" });
+    assert.equal(state.saveError, "Not allowed");
+    assert.equal(nextSave(state), undefined, "no save while grabbed");
+    const dropped = run(state, { type: "move", direction: "up" }, { type: "select" });
+    assert.equal(dropped.grab, undefined);
+    assert.deepEqual(ids(dropped.rows), ["a", "b", "e", "c", "d"]);
+    assert.deepEqual(nextSave(dropped)?.rows, dropped.rows, "the drop saves the order the user sees");
+    assert.deepEqual(dropped.focus, { zone: "rows", key: "e" });
+    const cancelled = run(state, { type: "back" });
+    assert.equal(cancelled.grab, undefined);
+    assert.deepEqual(ids(cancelled.rows), ["a", "b", "c", "d", "e"]);
+    assert.equal(nextSave(cancelled), undefined);
+});
+
+test("a grab that was not slid stays where its row lands after a refused save, and its drop saves nothing", () => {
+    const state = dropWhileSaving([{ type: "playPause" }, { type: "chooseOption", option: "move-bottom" }], [{ type: "move", direction: "up" }, { type: "select" }]);
+    assert.deepEqual(state.grab, { id: "e", origin: 3, index: 3 });
+    const kept = run(state, { type: "saveFailed", message: "Not allowed", uncertain: false });
+    assert.deepEqual(kept.grab, { id: "e", origin: 4, index: 4 });
+    assert.deepEqual(ids(displayedRows(kept)), ["a", "b", "c", "d", "e"]);
+    const dropped = run(kept, { type: "select" });
+    assert.equal(dropped.grab, undefined);
+    assert.equal(nextSave(dropped), undefined, "a drop in place saves nothing");
+});
+
+test("a refused save clamps a grab to fewer visible rows, and drops it when the restore hides its row", () => {
+    const refused: EditorAction = { type: "saveFailed", message: "Not allowed", uncertain: false };
+    const down: EditorAction = { type: "move", direction: "down" };
+    // Hidden Rows, then Select on h shows it: a b c h mine, saving.
+    const shown = run(loaded(), down, down, down, down, { type: "move", direction: "right" }, { type: "select" }, { type: "select" });
+    assert.deepEqual(ids(shown.rows), ["a", "b", "c", "h", "mine"]);
+    const sent = nextSave(shown, counter());
+    assert.ok(sent !== undefined);
+    const saving = run(shown, { type: "saveStarted", save: sent });
+    const last = run(saving, { type: "move", direction: "up" }, { type: "move", direction: "up" }, { type: "move", direction: "up" }, { type: "select" }, down, down, down, down);
+    assert.deepEqual(last.grab, { id: "a", origin: 0, index: 4 });
+    const clamped = run(last, refused);
+    assert.deepEqual(clamped.grab, { id: "a", origin: 0, index: 3 });
+    assert.deepEqual(ids(displayedRows(clamped)), ["b", "c", "mine", "(h)", "a"]);
+    const dropped = run(clamped, { type: "select" });
+    assert.deepEqual(nextSave(dropped)?.rows, displayedRows(clamped), "the drop saves the order the user sees");
+    const hidden = run(saving, { type: "select" }, refused);
+    assert.equal(hidden.grab, undefined, "the restore hid the grabbed row");
+    assert.deepEqual(ids(hidden.rows), ["a", "b", "c", "(h)", "mine"]);
+});
+
+test("a lost save keeps a grab across the reload and drops it only when the reloaded rows lose or hide its row", () => {
+    const lost = run(grabWhileSaving(), { type: "saveFailed", message: "Network lost", uncertain: true });
+    assert.equal(lost.phase.kind, "loading");
+    assert.deepEqual(lost.grab, { id: "e", origin: 3, index: 2 });
+    const waiting = run(lost, { type: "move", direction: "up" }, { type: "select" });
+    assert.deepEqual(waiting.grab, lost.grab, "the grab neither slides nor drops while the rows reload");
+    const [a, b, c, d, e] = FIVE as [ProfileSectionSetting, ProfileSectionSetting, ProfileSectionSetting, ProfileSectionSetting, ProfileSectionSetting];
+    const reloaded = run(lost, { type: "loaded", load: CURRENT, rows: [b, c, d, e, a], saved: [] });
+    assert.deepEqual(reloaded.grab, { id: "e", origin: 3, index: 2 });
+    assert.deepEqual(ids(displayedRows(reloaded)), ["b", "c", "e", "d", "a"]);
+    assert.deepEqual(reloaded.focus, { zone: "rows", key: "e" });
+    assert.equal(reloaded.saveError, "Network lost");
+    const dropped = run(reloaded, { type: "move", direction: "up" }, { type: "select" });
+    assert.deepEqual(ids(dropped.rows), ["b", "e", "c", "d", "a"]);
+    assert.deepEqual(nextSave(dropped)?.rows, dropped.rows, "the drop saves the order the user sees");
+    const cancelled = run(reloaded, { type: "back" });
+    assert.equal(cancelled.grab, undefined);
+    assert.equal(nextSave(cancelled), undefined);
+    const gone = run(lost, { type: "loaded", load: CURRENT, rows: [a, b, c, d], saved: [] });
+    assert.equal(gone.grab, undefined, "the reloaded rows lost the grabbed row");
+    assert.deepEqual(gone.focus, { zone: "rows", key: "a" });
+    const hidden = run(lost, { type: "loaded", load: CURRENT, rows: [a, b, c, d, { ...e, hidden: true }], saved: [] });
+    assert.equal(hidden.grab, undefined, "the reloaded rows hide the grabbed row");
+    assert.equal(run(lost, { type: "loadFailed", load: CURRENT, message: "Server unreachable" }).grab, undefined, "a failed reload ends the grab");
+});
+
 test("a lost save keeps an edit made while it was out, replayed on the layout read again", () => {
     let state = run(editWhileSaving(), { type: "saveFailed", message: "Network lost", uncertain: true });
     state = run(state, { type: "loaded", load: CURRENT, rows: [B, C, H, MINE, A], saved: [] });
