@@ -1751,7 +1751,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                         return;
                     }
                     const details = createItemDetails(current, data.detail, data.artwork);
-                    details.restore(previous);
+                    // As the audiobook route: a cleared cache must not cut the page off from its title's earlier page, whose rating write may still be out.
+                    details.restore(previous ?? visitedDetails.get(current.id));
                     const repick = repickSeasons.delete(data.detail.id);
                     if (data.detail.type === "series") details.series = new SeriesEpisodes(session, data.detail.id, data.seasons, reason => details.warmSeriesEpisodes(reason === "load"), repick ? previous === undefined ? data.contextSeason : undefined : previous?.series?.seasonNumber ?? data.contextSeason ?? (current.seriesContext === undefined ? seriesSeasons.get(data.detail.id) : undefined), current.seriesContext?.episodeId, episodeArtworkWhenKnown);
                     details.series?.restore(repick ? undefined : previous?.series, true);
