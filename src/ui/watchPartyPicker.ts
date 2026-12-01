@@ -331,7 +331,7 @@ function preferredResumeEpisode(episodes: readonly Episode[], initialEpisodeId: 
         ?? episodes[0];
 }
 
-function episodeCard(series: Card, episode: Episode, baseUrl: string, spoilers: EpisodeSpoilerSettings, onPress: () => void, onFocus: () => void): FocusItem {
+function episodeCard(series: Card, episode: Episode, baseUrl: string, spoilers: EpisodeSpoilerSettings, onPress: () => void, onFocus: (card: HTMLElement) => void): FocusItem {
     const item = actionButton(episode.id, "", onPress);
     item.element.classList.add("watch-party-episode");
     const art = artwork("watch-party-episode-still", episode.stillUrl, baseUrl, defaultArtwork("tv"));
@@ -351,7 +351,7 @@ function episodeCard(series: Card, episode: Episode, baseUrl: string, spoilers: 
     const meta = [episodeAirDate(episode.airDate), episodeRuntime(episode.runtimeMinutes)].filter(Boolean).join("  ·  ");
     item.element.append(art, caption, ...(meta === "" ? [] : [el("span", "watch-party-episode-meta", meta)]));
     item.element.setAttribute("aria-label", `${series.title}, season ${episode.seasonNumber}, episode ${episode.episodeNumber}`);
-    item.element.addEventListener("focus", onFocus);
+    item.element.addEventListener("focus", () => { onFocus(item.element); });
     return item;
 }
 
@@ -373,7 +373,14 @@ export function episodesView({ hub, baseUrl, spoilers = NO_SPOILERS }: PickerCon
     const cards = list.map(episode => episodeCard(
         series, episode, baseUrl, spoilers,
         () => { hub.show({ kind: "choice", choice: choiceFromEpisode(series, episode), from: { kind: "episodes", series, season, ...(from === undefined ? {} : { from }), initialEpisodeId: episode.id } }); },
-        () => { lineNode.textContent = episodeLine(episode); overviewNode.textContent = episodeOverview(series, episode, spoilers); },
+        card => {
+            // The room panel can keep a card across draws that replace the hero, so write the hero on screen.
+            const page = card.closest(".watch-party-episodes");
+            const line = page?.querySelector(".watch-party-episodes-line");
+            const overview = page?.querySelector(".watch-party-episodes-overview");
+            if (line != null) line.textContent = episodeLine(episode);
+            if (overview != null) overview.textContent = episodeOverview(series, episode, spoilers);
+        },
     ));
     const page = el("div", "watch-party-episodes watch-party-ui");
     const hero = el("div", "watch-party-episodes-hero");

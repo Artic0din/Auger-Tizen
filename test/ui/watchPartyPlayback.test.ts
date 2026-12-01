@@ -993,6 +993,24 @@ test("WatchPartyRoomPanel keeps unchanged controls and rows when something else 
         assert.equal(await focusedIsKept("leave"), true);
         await tv.remote(DOWN);
         assert.equal(await tv.focused(), "close");
+
+        party.managesRoom = true;
+        party.snapshot();
+        await tv.remote(BACK);
+        await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:lobby"]').waitFor();
+        await button(tv, "change").click();
+        await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:picker:shelves"]').waitFor();
+        await button(tv, "series:s2").click();
+        await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:episodes"]').waitFor();
+        await panel.locator(".watch-party-episode").nth(1).waitFor();
+        const line = panel.locator(".watch-party-episodes-line");
+        const opening = await line.textContent();
+        for (let tick = 0; tick < 4; tick++) await tv.page.evaluate(ms => { window.appHarness.avplay.tick(ms); }, (tick + 1) * S95C_TIME_UPDATE_MS);
+        party.snapshot();
+        await afterPaint(tv);
+        await tv.remote(RIGHT);
+        await tv.eventually(async () => (await line.textContent()) !== opening, "focusing the next episode after a redraw updates the line on screen");
+        assert.equal(await panel.locator(".watch-party-episodes-line").count(), 1);
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();
