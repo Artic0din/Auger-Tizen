@@ -27,16 +27,20 @@ const SAVED = { items: [
     { id: "mine", section_id: "", position: 4, hidden: false, removed: false, section_type: "", title: "", featured: null, item_limit: 20, is_user_added: true, user_section_type: "collection", user_title: "My Picks", user_config: { user_collection_id: "col-1" } },
 ] };
 
-interface Sections { settingsReply: () => Reply; putReply: () => Reply; readonly puts: unknown[] }
+interface Sections { settingsReply: () => Reply; putReply: () => Reply; readonly puts: { readonly path: string; readonly body: unknown }[] }
+
+const SCOPE = /^\?scope=(home|library&library_id=\d+)$/;
 
 async function setup(): Promise<{ tv: Tv; sections: Sections }> {
     const tv = await openTv(browser, { app: "browse" });
     tv.fake.catalog = new FakeCatalog();
     const sections: Sections = { settingsReply: () => ({ status: 200, body: settingsBody() }), putReply: () => ({ status: 204 }), puts: [] };
     tv.fake.extraRoutes.push((method, path, _headers, body) => {
-        if (method === "GET" && path === "/profile/sections/settings?scope=home") return sections.settingsReply();
-        if (method === "GET" && path === "/profile/sections?scope=home") return { status: 200, body: SAVED };
-        if (method === "PUT" && path === "/profile/sections?scope=home") { sections.puts.push(body); return sections.putReply(); }
+        const [route, query = ""] = path.split(/(?=\?)/);
+        if (!SCOPE.test(query)) return undefined;
+        if (method === "GET" && route === "/profile/sections/settings") return sections.settingsReply();
+        if (method === "GET" && route === "/profile/sections") return { status: 200, body: SAVED };
+        if (method === "PUT" && route === "/profile/sections") { sections.puts.push({ path, body }); return sections.putReply(); }
         return undefined;
     });
     await tv.page.evaluate(() => window.browseHarness.connect());
@@ -51,13 +55,13 @@ async function setup(): Promise<{ tv: Tv; sections: Sections }> {
     return { tv, sections };
 }
 
-async function openEditor(tv: Tv): Promise<void> {
+async function openEditor(tv: Tv, page = "home"): Promise<void> {
     await tv.page.locator('[data-focus="profiles"]').focus();
     await tv.page.keyboard.press("Enter");
     await tv.page.getByRole("menuitem", { name: "Settings", exact: true }).click();
-    const home = tv.page.locator('[data-focus="customize-rows:home"]');
-    await home.waitFor();
-    await home.focus();
+    const entry = tv.page.locator(`[data-focus="customize-rows:${page}"]`);
+    await entry.waitFor();
+    await entry.focus();
     await tv.page.keyboard.press("Enter");
     await tv.page.locator(".rows-editor").waitFor();
 }
@@ -82,6 +86,7 @@ test("General offers Customize Rows for Home and each visible library, and the e
             ["customize-rows:14", "Audiobooks", "Customize Rows"],
         ], "the hidden Archive library is not offered");
         assert.equal(await tv.page.locator(".settings-section-header", { hasText: "HOME AND LIBRARY ROWS" }).count(), 1);
+        assert.equal(await tv.page.getByText("Reorder, hide, and add rows", { exact: false }).count(), 0, "no footer promising Add Row before it ships");
         const before = tv.fake.requests.length;
         await tv.page.locator('[data-focus="customize-rows:home"]').focus();
         assert.equal(tv.fake.requests.length, before, "focus reads nothing");
@@ -124,7 +129,7 @@ test("a grabbed row moves with Up and Down and saves on drop; Done waits for the
         const hold = tv.fake.hold("/profile/sections");
         await tv.page.keyboard.press("Enter");
         await tv.eventually(async () => sections.puts.length === 1, "drop saves");
-        assert.deepEqual(positions(sections.puts[0]), [["books", 0, false], ["continue_watching", 1, false], ["recently_added", 2, false], ["trending", 3, true], ["mine", 4, false]]);
+        assert.deepEqual(positions(sections.puts[0]?.body), [["books", 0, false], ["continue_watching", 1, false], ["recently_added", 2, false], ["trending", 3, true], ["mine", 4, false]]);
         assert.equal(await focusedKey(tv), "continue_watching");
         await tv.page.locator(".rows-editor-saving").waitFor();
         for (let step = 0; step < 4; step++) await tv.page.keyboard.press("ArrowDown");
@@ -197,6 +202,29 @@ test("a failed load shows the error with Retry and Done, and Retry loads the row
         await tv.page.locator(".rows-editor-row").first().waitFor();
         assert.equal(await focusedKey(tv), "continue_watching");
         assert.equal(await tv.page.locator(".rows-editor-error").count(), 0);
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
+test("a library's editor reads and saves that library's rows only, and returns to its Settings row", async () => {
+    const { tv, sections } = await setup();
+    try {
+        const before = tv.fake.requests.length;
+        await openEditor(tv, "12");
+        await tv.page.locator(".rows-editor-row").first().waitFor();
+        assert.equal(await tv.page.locator(".rows-editor-title").textContent(), "Customize Movies");
+        const reads = tv.fake.requests.slice(before).map(request => request.path).filter(path => path.startsWith("/profile/sections"));
+        assert.deepEqual(reads.sort(), ["/profile/sections/settings?scope=library&library_id=12", "/profile/sections?scope=library&library_id=12"]);
+        await tv.page.keyboard.press("MediaPlayPause");
+        await tv.page.locator(".rows-editor-options-panel").waitFor();
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => sections.puts.length === 1, "hide saves");
+        assert.equal(sections.puts[0]?.path, "/profile/sections?scope=library&library_id=12");
+        assert.deepEqual(positions(sections.puts[0]?.body).find(([id]) => id === "continue_watching"), ["continue_watching", null, true]);
+        await tv.eventually(async () => tv.pendingReplies === 0, "settled");
+        await tv.remote(10009);
+        await tv.page.locator('[data-focus="customize-rows:12"]').waitFor();
+        assert.equal(await focusedKey(tv), "customize-rows:12");
         assert.deepEqual(tv.console, []);
     } finally { await tv.page.context().close(); }
 });
