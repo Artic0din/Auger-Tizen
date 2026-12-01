@@ -362,6 +362,8 @@ const SCREEN = { width: 1920, height: 1080 };
 const MANUAL_COUNTDOWN_THRESHOLD_SECONDS = 100;
 /** The countdown after a video ends before the next one starts (Apple's `nextUpCountdownDefaultSeconds`). */
 export const AUTOPLAY_COUNTDOWN_SECONDS = 10;
+/** PlayerViewModel.updateNextUpCountdownForActivePlayback: this little of the plan left plays the next item. */
+const NEXT_UP_END_SECONDS = 0.35;
 
 type TrackInfo = { readonly state: "loading" | "failed" } | { readonly state: "ready"; readonly versions: readonly FileVersionTracks[] };
 
@@ -4274,6 +4276,9 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 this.retryDeck(attempt);
             }
             this.publishOffer(attempt);
+            // The countdown reaching the plan's end plays the next item without waiting for the stream to complete.
+            const plan = attempt.plan;
+            if (plan !== undefined && !offer.credits && this.promptCountdown(attempt, plan) !== undefined && (plan.durationSeconds ?? Infinity) - attempt.sourceSeconds <= NEXT_UP_END_SECONDS) this.advanceNext(undefined, true);
         }
     }
 

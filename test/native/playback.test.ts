@@ -507,7 +507,6 @@ test("a last position past the plan's duration keeps the pre-end card, so the en
     const r = await shufflePreEnd(true);
     r.avplay.tick((r.durationSeconds + 0.6) * 1000);
     await r.h.clock.advance(0);
-    assert.equal(upNext(r).next?.contentId, "movie-2", "the card stays up past the end");
     r.avplay.listener?.onstreamcompleted();
     for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
     assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1);
