@@ -1,4 +1,4 @@
-// The collections row on movie and series Details (silo-apple b4da090b TVItemCollectionsRow.swift); issue #1006.
+// The collections row on movie and series Details (silo-apple b4da090b TVItemCollectionsRow.swift).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
@@ -17,7 +17,6 @@ const ROW = '[data-detail-section="collections"]';
 const BACK = 10009;
 const [UP, RIGHT, DOWN] = [38, 39, 40];
 
-/** Answers each page's collections read with `answer` and counts the reads. */
 function collectionsTest(name: string, answer: (id: string) => { status: number; json: unknown }, body: (tv: Tv, reads: () => number) => Promise<void>): void {
     test(name, async () => {
         const tv = await openTv(browser, { app: "browse", locale: "en-AU" });

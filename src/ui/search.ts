@@ -31,7 +31,6 @@ export interface SearchOptions {
     readonly audiobooksEnabled: () => boolean;
     readonly requestsEnabled: () => boolean;
     readonly isBlocked?: () => boolean;
-    /** The search capability it read, which also advertises the title page rows. */
     readonly onSearchCapability?: (capability: CatalogSearchCapabilities) => void;
     readonly onRequestsRefused?: () => void;
     readonly onChange?: (paint?: Paint) => void;

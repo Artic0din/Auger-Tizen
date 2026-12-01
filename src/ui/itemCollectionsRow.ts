@@ -1,4 +1,3 @@
-// The collections holding a movie or series, on its Details page.
 // Apple: TVItemCollectionsRow.swift, ItemCollectionsRowContent (ItemCollectionsModels.swift).
 
 import { operations } from "../api/operations.ts";
@@ -12,10 +11,8 @@ import { collectionRowCards } from "./collectionCards.ts";
 import { el } from "./screen.ts";
 import { TitleRowRead } from "./titleRowRead.ts";
 
-/** At most this many of the one collection's titles; the server sends up to six. */
-export const ITEM_COLLECTION_MAX_TITLES = 6;
+const ITEM_COLLECTION_MAX_TITLES = 6;
 
-/** What the row shows: the only collection's other titles under its name, or "Also in" with a card per collection. */
 export type ItemCollectionsRowContent =
     | { readonly kind: "titles"; readonly collection: SectionCollectionCard; readonly items: readonly Card[] }
     | { readonly kind: "collections"; readonly cards: readonly SectionCollectionCard[] };
@@ -28,7 +25,6 @@ export function itemCollectionsRowContent(read: CatalogItemCollections | undefin
     return { kind: "collections", cards: read.cards };
 }
 
-/** Loads the collections holding one movie or series beside its page. */
 export class ItemCollectionsRowState extends TitleRowRead<CatalogItemCollections> {
     /** Opens a collection. The browse owner sets this; the row does not push routes itself. */
     open: (card: SectionCollectionCard) => void = () => undefined;
@@ -62,7 +58,6 @@ export function itemCollectionsRow(row: ItemCollectionsRowState, context: ViewCo
     for (const item of items) node.appendChild(item.element);
     return {
         content: [el("h2", "browse-section-title", title), node],
-        // One focus section entered on the card last left while it is still shown, else the first.
         zone: { id: "item-collections", layout: "row", items, restoreEntry: first.key },
     };
 }

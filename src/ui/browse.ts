@@ -560,10 +560,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         for (const row of titleRowWork) row.stop();
         titleRowWork = [];
     };
-    /** The title page rows' reads in flight: the box set and the collections. */
     let titleRowWork: TitleRowRead<unknown>[] = [];
     let titlePageAnswer: Promise<CatalogSearchCapabilities | undefined> | undefined;
-    /** The search capability that advertises the title page rows' reads; a failed read is asked again next time. */
     const titlePageFeatures = (): Promise<CatalogSearchCapabilities | undefined> => {
         if (titlePageAnswer !== undefined) return titlePageAnswer;
         const pending = session.call({ ...operations.getCatalogSearchCapabilities(), profileScoped: true }).then(capability => {

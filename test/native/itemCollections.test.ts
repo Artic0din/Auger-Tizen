@@ -30,7 +30,6 @@ test("one collection with titles draws them under its name, at most six", () => 
     const many = { ...read, preview: Array.from({ length: 8 }, (_, index) => ({ ...read.preview[0]!, id: `movie:${index}` })) };
     const content = itemCollectionsRowContent(many);
     assert.equal(content?.kind === "titles" ? content.items.length : 0, 6);
-    // One collection the server sent no titles for still shows its card.
     assert.deepEqual(itemCollectionsRowContent({ ...read, preview: [] }), { kind: "collections", cards: read.cards });
 });
 
