@@ -503,16 +503,32 @@ test("Play Next Up on the pre-end Shuffle card ends the pick, advances the Shuff
 });
 
 // S95C at 3cc99e8a: AVPlay's last position lands past the plan's duration (1445 s played of a 1444 s plan).
-test("a last position past the plan's duration keeps the pre-end card, so the end advances the Shuffle at once (#1026)", async () => {
-    const r = await shufflePreEnd(true);
-    r.avplay.tick((r.durationSeconds + 0.6) * 1000);
-    await r.h.clock.advance(0);
-    assert.equal(upNext(r).next?.contentId, "movie-2", "the card stays up past the end");
-    r.avplay.listener?.onstreamcompleted();
-    for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
-    assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1);
-    assert.equal(r.views.some(view => view.phase === "completion" && view.countdown !== undefined), false, "no finished-card countdown");
-    r.controller.destroy();
+test("a last position past the plan's duration keeps the pre-end card with Auto-play off, and advances the Shuffle at once with Auto-play on (#1026, #1051)", async () => {
+    // Auto-play off: card stays up past the plan's duration instead of closing.
+    {
+        const r = await shufflePreEnd(false);
+        r.avplay.tick((r.durationSeconds + 0.6) * 1000);
+        await r.h.clock.advance(0);
+        assert.equal(upNext(r).next?.contentId, "movie-2", "the card stays up past the end");
+        r.avplay.listener?.onstreamcompleted();
+        for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
+        assert.equal(completion(r).countdown, undefined);
+        assert.equal(r.h.fake.requests.some(request => request.path === "/shuffles/sh1/advance"), false);
+        r.controller.destroy();
+    }
+    // Auto-play on: reaching past duration triggers threshold advance immediately without waiting for onstreamcompleted.
+    {
+        const r = await shufflePreEnd(true);
+        const listener = r.avplay.listener;
+        r.avplay.tick((r.durationSeconds + 0.6) * 1000);
+        for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
+        assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1);
+        listener?.onstreamcompleted();
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1);
+        assert.equal(r.views.some(view => view.phase === "completion" && view.countdown !== undefined), false, "no finished-card countdown");
+        r.controller.destroy();
+    }
 });
 
 test("a last position past the plan's duration keeps Keep Watching's dismissal, so the end counts nothing down (#1026)", async () => {
@@ -528,21 +544,38 @@ test("a last position past the plan's duration keeps Keep Watching's dismissal, 
     r.controller.destroy();
 });
 
-test("a last position past the plan's duration keeps a next episode's pre-end card, so the end starts it with no second countdown (#1026)", async () => {
-    const r = await autoplayRig(true);
-    await playMovie(r, EPISODE);
-    const view = last(r.views);
-    assert.ok(view.phase === "playing" && view.durationSeconds !== undefined);
-    r.avplay.tick((view.durationSeconds - 20) * 1000);
-    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
-    assert.equal(upNext(r).next?.contentId, "episode:s1e13");
-    r.avplay.tick((view.durationSeconds + 0.6) * 1000);
-    await r.h.clock.advance(0);
-    r.avplay.listener?.onstreamcompleted();
-    for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
-    assert.equal(bodies(r.h, "/start").length, 2, "the next episode starts at the end");
-    assert.equal(r.views.some(candidate => candidate.phase === "completion" && candidate.countdown !== undefined), false, "no finished-card countdown");
-    r.controller.destroy();
+test("a last position past the plan's duration keeps a next episode's pre-end card with Auto-play off, and starts at once with Auto-play on (#1026, #1051)", async () => {
+    {
+        const r = await autoplayRig(false);
+        await playMovie(r, EPISODE);
+        const view = last(r.views);
+        assert.ok(view.phase === "playing" && view.durationSeconds !== undefined);
+        r.avplay.tick((view.durationSeconds - 20) * 1000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(upNext(r).next?.contentId, "episode:s1e13");
+        r.avplay.tick((view.durationSeconds + 0.6) * 1000);
+        await r.h.clock.advance(0);
+        assert.equal(upNext(r).next?.contentId, "episode:s1e13", "pre-end card stays up past duration with Auto-play off");
+        r.controller.destroy();
+    }
+    {
+        const r = await autoplayRig(true);
+        await playMovie(r, EPISODE);
+        const view = last(r.views);
+        assert.ok(view.phase === "playing" && view.durationSeconds !== undefined);
+        const listener = r.avplay.listener;
+        r.avplay.tick((view.durationSeconds - 20) * 1000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(upNext(r).next?.contentId, "episode:s1e13");
+        r.avplay.tick((view.durationSeconds + 0.6) * 1000);
+        for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
+        assert.equal(bodies(r.h, "/start").length, 2, "the next episode starts at once without waiting for onstreamcompleted");
+        listener?.onstreamcompleted();
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(bodies(r.h, "/start").length, 2, "late onstreamcompleted does not double-start");
+        assert.equal(r.views.some(candidate => candidate.phase === "completion" && candidate.countdown !== undefined), false, "no finished-card countdown");
+        r.controller.destroy();
+    }
 });
 
 test("a pre-end Shuffle countdown that runs out advances the Shuffle once at the end, with no second countdown (#1026)", async () => {
@@ -7471,5 +7504,507 @@ test("transient setDisplayRect refusal during suspendedReady resume keeps playin
 
     r.avplay.tick(1000);
     assert.deepEqual(r.avplay.displayRects.slice(rectsBefore), [[0, 0, 1920, 1080]]);
+    r.controller.destroy();
+});
+
+// #1051: pre-end Up Next advances at remaining <= 0.35 s instead of waiting for onstreamcompleted (silo-apple b4da090b).
+test("pre-end next-episode card holds at remaining = 0.5 s, advances at remaining <= 0.35 s without onstreamcompleted, and counts once on Still Watching (#1051)", async () => {
+    const ep1: PlayRequest = { contentId: "episode:s1e11", fileId: "42", title: "Harbor Lights chapter 1.1", startSeconds: 0, episode: true };
+    const run = async (threshold: number) => {
+        const r = await episodeRig(undefined, undefined, () => threshold);
+        const settings = new FakeSettings(r.h.fake);
+        settings.remainingRows = true;
+        settings.overrides.set("playback.auto_play_next", true);
+        r.catalog.fileIds.set("episode:s1e11", "42");
+        r.catalog.fileIds.set("episode:s1e12", "43");
+        r.catalog.fileIds.set("episode:s1e13", "42");
+        r.server.items.set("episode:s1e11", ["42"]);
+        r.server.items.set("episode:s1e12", ["43"]);
+        r.server.items.set("episode:s1e13", ["42"]);
+        const firstId = await playMovie(r, ep1);
+        const view = last(r.views);
+        assert.ok(view.phase === "playing" && view.durationSeconds === 7200);
+        const listener = r.avplay.listener;
+        r.avplay.tick((view.durationSeconds - 20) * 1000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(upNext(r).next?.contentId, "episode:s1e12");
+
+        r.avplay.tick((view.durationSeconds - 0.5) * 1000);
+        await r.h.clock.advance(0);
+        assert.equal(upNext(r).countdown, 1, "remaining = 0.5 displays countdown 1 and stays open");
+        assert.equal(bodies(r.h, `/playback/${firstId}`).length, 0, "no STOP at remaining = 0.5");
+        assert.equal(bodies(r.h, "/start").length, 1);
+
+        r.avplay.tick((view.durationSeconds - 0.35) * 1000);
+        for (let step = 0; step < 8; step++) await r.h.clock.advance(0);
+        assert.equal(only(bodies(r.h, `/playback/${firstId}`)).position, 7200, "STOP reports plan duration");
+        assert.equal(bodies(r.h, "/start").length, 2, "next episode started without onstreamcompleted");
+        assert.equal(bodies(r.h, "/start")[1]?.file_id, "43");
+
+        // Late tick and late onstreamcompleted on the retired transport must not double-advance or double-count.
+        listener?.oncurrentplaytime(7200_000);
+        listener?.onstreamcompleted();
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(bodies(r.h, "/start").length, 2, "retired callbacks do not trigger a duplicate advance");
+
+        r.avplay.finishPrepare();
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        r.avplay.tick((7200 - 20) * 1000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        return r;
+    };
+
+    const gated = await run(1);
+    assert.equal(upNext(gated).next?.contentId, "episode:s1e13");
+    assert.equal(upNext(gated).countdown, undefined, "Still Watching threshold 1 gates after 1 threshold advance");
+    gated.avplay.tick((7200 - 0.35) * 1000);
+    for (let step = 0; step < 8; step++) await gated.h.clock.advance(0);
+    assert.equal(bodies(gated.h, "/start").length, 2, "gated card does not advance on threshold");
+    gated.controller.destroy();
+
+    const allowed = await run(2);
+    assert.equal(upNext(allowed).countdown, 20, "threshold 2 still allows episode 2 when only 1 advance was recorded");
+    allowed.avplay.tick((7200 - 0.35) * 1000);
+    for (let step = 0; step < 8; step++) await allowed.h.clock.advance(0);
+    assert.equal(bodies(allowed.h, "/start").length, 3, "episode 2 advances at threshold on count 1 -> 2");
+    allowed.controller.destroy();
+});
+
+test("pre-end next-episode card still advances via onstreamcompleted when stream completes before remaining <= 0.35 s (#1051)", async () => {
+    const r = await autoplayRig(true);
+    const id = await playMovie(r, EPISODE);
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.durationSeconds !== undefined);
+    r.avplay.tick((view.durationSeconds - 5) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(upNext(r).countdown, 5);
+    r.avplay.listener?.onstreamcompleted();
+    for (let step = 0; step < 10; step++) await r.h.clock.advance(0);
+    assert.equal(only(bodies(r.h, `/playback/${id}`)).position, view.durationSeconds);
+    assert.equal(bodies(r.h, "/start").length, 2);
+    assert.equal(r.views.some(candidate => candidate.phase === "completion" && candidate.countdown !== undefined), false);
+    r.controller.destroy();
+});
+
+test("overrun past plan.durationSeconds keeps reporting plan.durationSeconds on periodic progress and final STOP while Up Next is open (#1051)", async () => {
+    // Auto-play off: periodic progress during overrun still reports plan.durationSeconds.
+    {
+        const r = await autoplayRig(false);
+        await playMovie(r, EPISODE);
+        const view = last(r.views);
+        assert.ok(view.phase === "playing" && view.durationSeconds === 7200);
+        r.avplay.tick(7180_000);
+        await r.h.clock.advance(0);
+        assert.equal(upNext(r).next?.contentId, "episode:s1e13");
+        r.avplay.tick(7200_600);
+        await r.h.clock.advance(10_000);
+        assert.equal(upNext(r).next?.contentId, "episode:s1e13", "pre-end card stays open during overrun with Auto-play off");
+        assert.equal(only(bodies(r.h, "/progress")).position, 7200, "periodic progress clamps overrun to plan.durationSeconds");
+        r.controller.destroy();
+    }
+    // Auto-play on: jumping directly past plan.durationSeconds triggers threshold STOP at plan.durationSeconds, not overrun.
+    {
+        const r = await autoplayRig(true);
+        const id = await playMovie(r, EPISODE);
+        r.avplay.tick(7195_000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(upNext(r).next?.contentId, "episode:s1e13");
+        r.avplay.tick(7200_600);
+        for (let step = 0; step < 8; step++) await r.h.clock.advance(0);
+        assert.equal(only(bodies(r.h, `/playback/${id}`)).position, 7200, "final STOP reports plan.durationSeconds on overrun advance");
+        assert.equal(bodies(r.h, "/start").length, 2);
+        r.controller.destroy();
+    }
+});
+
+test("pre-end Shuffle card holds at remaining = 0.5 s, advances at remaining <= 0.35 s without onstreamcompleted, and counts once on Still Watching (#1051)", async () => {
+    const run = async (threshold: number) => {
+        const r = await episodeRig(undefined, undefined, () => threshold);
+        const settings = new FakeSettings(r.h.fake);
+        settings.remainingRows = true;
+        settings.overrides.set("playback.auto_play_next", true);
+        for (let read = 0; read < 4; read++) {
+            scriptParts(r, [{ file_id: "42", duration_seconds: 7200 }]);
+            r.h.fake.script("/watch/movie-2", pickAnswer("movie-2", "Second", "43"));
+            r.h.fake.script("/watch/movie-3", pickAnswer("movie-3", "Third", "44"));
+        }
+        r.h.fake.script("/shuffles/sh1", shuffleAnswer(MOVIE.contentId, "movie-2"), shuffleAnswer("movie-2", "movie-3"));
+        r.h.fake.script("/shuffles/sh1/advance", shuffleAnswer("movie-2", "movie-3"), shuffleAnswer("movie-3", "movie-4"));
+        r.h.fake.script("/watch/movie-4", pickAnswer("movie-4", "Fourth", "45"));
+        r.server.items.set("movie-2", ["43"]);
+        r.server.items.set("movie-3", ["44"]);
+        r.server.items.set("movie-4", ["45"]);
+        const firstId = await playMovie(r, { ...MOVIE, shuffleId: "sh1", startSeconds: 0 });
+        const listener = r.avplay.listener;
+        r.avplay.tick((7200 - 20) * 1000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(upNext(r).next?.contentId, "movie-2");
+
+        r.avplay.tick((7200 - 0.5) * 1000);
+        await r.h.clock.advance(0);
+        assert.equal(upNext(r).countdown, 1);
+        assert.equal(r.h.fake.requests.some(request => request.path === "/shuffles/sh1/advance"), false);
+        assert.equal(bodies(r.h, `/playback/${firstId}`).length, 0);
+
+        r.avplay.tick((7200 - 0.35) * 1000);
+        for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
+        assert.equal(only(bodies(r.h, `/playback/${firstId}`)).position, 7200);
+        assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1);
+        assert.equal(bodies(r.h, "/start").length, 2);
+        assert.equal(bodies(r.h, "/start")[1]?.file_id, "43");
+        assert.equal(bodies(r.h, "/start")[1]?.start_position, 0);
+
+        listener?.oncurrentplaytime(7200_000);
+        listener?.onstreamcompleted();
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1);
+        assert.equal(bodies(r.h, "/start").length, 2);
+
+        r.avplay.finishPrepare();
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        r.avplay.tick((7200 - 20) * 1000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        return r;
+    };
+
+    const gated = await run(1);
+    assert.equal(upNext(gated).next?.contentId, "movie-3");
+    assert.equal(upNext(gated).countdown, undefined, "Still Watching threshold 1 gates after 1 Shuffle threshold advance");
+    gated.avplay.tick((7200 - 0.35) * 1000);
+    for (let step = 0; step < 12; step++) await gated.h.clock.advance(0);
+    assert.equal(bodies(gated.h, "/start").length, 2);
+    gated.controller.destroy();
+
+    const allowed = await run(2);
+    assert.equal(upNext(allowed).countdown, 20, "threshold 2 allows second Shuffle pick after 1 advance");
+    allowed.avplay.tick((7200 - 0.35) * 1000);
+    for (let step = 0; step < 12; step++) await allowed.h.clock.advance(0);
+    assert.equal(bodies(allowed.h, "/start").length, 3);
+    allowed.controller.destroy();
+});
+
+test("pre-end Shuffle Pick Another in flight holds threshold advance until it settles (#1051)", async () => {
+    // Settling with a playable replacement advances immediately at remaining <= 0.35 s.
+    {
+        const r = await shufflePreEnd(true);
+        const skip = r.h.fake.hold("/shuffles/sh1/skip");
+        r.h.fake.script("/shuffles/sh1/skip", shuffleAnswer(MOVIE.contentId, "movie-3"));
+        r.h.fake.script("/watch/movie-3", pickAnswer("movie-3", "Third", "44"));
+        r.h.fake.scripted.delete("/shuffles/sh1/advance");
+        r.h.fake.script("/shuffles/sh1/advance", shuffleAnswer("movie-3", "movie-4"));
+        r.h.fake.script("/watch/movie-3", pickAnswer("movie-3", "Third", "44"));
+        r.server.items.set("movie-3", ["44"]);
+        r.controller.pickAnother();
+        await r.h.clock.advance(0);
+
+        r.avplay.tick((r.durationSeconds - 0.35) * 1000);
+        r.avplay.tick((r.durationSeconds + 0.6) * 1000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(r.h.fake.requests.some(request => request.path === "/shuffles/sh1/advance"), false, "no advance while Pick Another is in flight");
+        assert.equal(bodies(r.h, "/start").length, 1);
+
+        skip.release();
+        for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
+        assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1, "advances once Pick Another settles");
+        assert.equal(only(playbackRequests(r.h).filter(request => request.method === "DELETE")).body?.position, r.durationSeconds);
+        assert.equal(bodies(r.h, "/start").length, 2);
+        assert.equal(bodies(r.h, "/start")[1]?.file_id, "44");
+        r.controller.destroy();
+    }
+    // Settling with a failed Pick Another (500) keeps the prior pick and advances at remaining <= 0.35 s.
+    {
+        const r = await shufflePreEnd(true);
+        const skip = r.h.fake.hold("/shuffles/sh1/skip");
+        r.h.fake.script("/shuffles/sh1/skip", problem(500, "internal_error", "Unavailable"));
+        r.controller.pickAnother();
+        await r.h.clock.advance(0);
+
+        r.avplay.tick((r.durationSeconds - 0.2) * 1000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(r.h.fake.requests.some(request => request.path === "/shuffles/sh1/advance"), false);
+
+        skip.release();
+        for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
+        assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1);
+        assert.equal(bodies(r.h, "/start")[1]?.file_id, "43");
+        r.controller.destroy();
+    }
+});
+
+test("manual showUpNext counts down only below 100 s and advances at remaining <= 0.35 s even when promptSeconds is 0 (#1051)", async () => {
+    for (const promptSeconds of [30, 0] as const) {
+        const r = await autoplayRig(true, promptSeconds);
+        const id = await playMovie(r, EPISODE);
+        const view = last(r.views);
+        assert.ok(view.phase === "playing" && view.durationSeconds === 7200);
+        r.avplay.tick((7200 - 100) * 1000);
+        await r.h.clock.advance(0);
+        r.controller.showUpNext();
+        await r.h.clock.advance(0);
+        assert.equal(upNext(r).next?.contentId, "episode:s1e13");
+        assert.equal(upNext(r).countdown, undefined, `promptSeconds=${promptSeconds}: no countdown at 100 s`);
+        assert.equal(upNext(r).countdownTotal, 100);
+
+        r.avplay.tick((7200 - 99) * 1000);
+        await r.h.clock.advance(0);
+        assert.equal(upNext(r).countdown, 99, `promptSeconds=${promptSeconds}: countdown starts below 100 s`);
+        assert.equal(bodies(r.h, "/start").length, 1);
+
+        r.avplay.tick((7200 - 0.5) * 1000);
+        await r.h.clock.advance(0);
+        assert.equal(upNext(r).countdown, 1);
+        assert.equal(bodies(r.h, `/playback/${id}`).length, 0);
+
+        r.avplay.tick((7200 - 0.35) * 1000);
+        for (let step = 0; step < 8; step++) await r.h.clock.advance(0);
+        assert.equal(bodies(r.h, `/playback/${id}`).length, 1);
+        assert.equal(bodies(r.h, "/start").length, 2, `promptSeconds=${promptSeconds}: advances at <= 0.35 s`);
+        r.controller.destroy();
+    }
+});
+
+test("delayed next-episode discovery settling at remaining <= 0.35 s advances immediately instead of stalling at 0 (#1051)", async () => {
+    const r = await autoplayRig(true);
+    const hold = await playMovieWith(r, EPISODE, () => r.h.fake.hold("/watch/" + encodeURIComponent(EPISODE.contentId)));
+    r.avplay.tick((7200 - 0.2) * 1000);
+    await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 1, "does not advance before discovery resolves");
+    hold.release();
+    for (let step = 0; step < 10; step++) await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 2, "advances immediately once delayed discovery settles");
+    assert.equal(only(playbackRequests(r.h).filter(request => request.method === "DELETE")).body?.position, 7200);
+    r.controller.destroy();
+});
+
+test("turning Auto-play on via toggleAutoNext while pre-end card is open at remaining <= 0.35 s advances immediately (#1051)", async () => {
+    const r = await autoplayRig(false);
+    const id = await playMovie(r, EPISODE);
+    r.avplay.tick((7200 - 20) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    r.avplay.tick((7200 - 0.35) * 1000);
+    await r.h.clock.advance(0);
+    assert.equal(upNext(r).next?.contentId, "episode:s1e13");
+    assert.equal(upNext(r).countdown, undefined);
+    assert.equal(bodies(r.h, "/start").length, 1);
+
+    r.controller.toggleAutoNext();
+    for (let step = 0; step < 8; step++) await r.h.clock.advance(0);
+    assert.equal(only(bodies(r.h, `/playback/${id}`)).position, 7200);
+    assert.equal(bodies(r.h, "/start").length, 2, "turning Auto-play on at threshold advances at once");
+    await r.h.clock.advance(750);
+    const writes = r.h.fake.requests.filter(request => request.method === "PUT" && request.path.includes("playback.auto_play_next"));
+    assert.deepEqual(writes.map(request => [request.path, request.body]), [["/settings/values/playback.auto_play_next?scope=profile_device", { value: true }]]);
+    r.controller.destroy();
+});
+
+test("Auto-play off, On Deck, Keep Watching, Watch Party, and missing or zero duration never trigger a threshold advance (#1051)", async () => {
+    // 1. Auto-play off
+    {
+        const r = await autoplayRig(false);
+        await playMovie(r, EPISODE);
+        r.avplay.tick((7200 - 20) * 1000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        r.avplay.tick((7200 - 0.35) * 1000);
+        r.avplay.tick((7200 + 0.6) * 1000);
+        await r.h.clock.advance(0);
+        assert.equal(upNext(r).next?.contentId, "episode:s1e13");
+        assert.equal(upNext(r).countdown, undefined);
+        assert.equal(bodies(r.h, "/start").length, 1);
+        r.controller.destroy();
+    }
+    // 2. On Deck item (exhausted series with Auto-play on)
+    {
+        const r = await autoplayRig(true);
+        for (const id of ["episode:s1e13", "episode:s1e21", "episode:s1e22", "episode:s1e23"]) r.catalog.removed.add(id);
+        await playMovie(r, EPISODE);
+        r.avplay.tick((7200 - 20) * 1000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(upNext(r).next?.contentId, "movie:m0001");
+        r.avplay.tick((7200 - 0.35) * 1000);
+        r.avplay.tick((7200 + 0.6) * 1000);
+        await r.h.clock.advance(0);
+        assert.equal(upNext(r).next?.contentId, "movie:m0001");
+        assert.equal(upNext(r).countdown, undefined);
+        assert.equal(bodies(r.h, "/start").length, 1);
+        r.controller.destroy();
+    }
+    // 3. Keep Watching dismissal
+    {
+        const r = await autoplayRig(true);
+        await playMovie(r, EPISODE);
+        r.avplay.tick((7200 - 20) * 1000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        r.controller.keepWatching();
+        await r.h.clock.advance(0);
+        r.avplay.tick((7200 - 0.35) * 1000);
+        r.avplay.tick((7200 + 0.6) * 1000);
+        await r.h.clock.advance(0);
+        const view = last(r.views);
+        assert.ok(view.phase === "playing" && view.upNext === undefined);
+        assert.equal(bodies(r.h, "/start").length, 1);
+        r.controller.destroy();
+    }
+    // 4. Watch Party playback
+    {
+        const r = await autoplayRig(true);
+        await playMovie(r, { ...EPISODE, watchParty: true });
+        r.avplay.tick((7200 - 20) * 1000);
+        r.avplay.tick((7200 - 0.35) * 1000);
+        r.avplay.tick((7200 + 0.6) * 1000);
+        await r.h.clock.advance(0);
+        assert.equal(bodies(r.h, "/start").length, 1);
+        r.controller.destroy();
+    }
+    // 5. Missing (null) and zero plan.durationSeconds (including manual showUpNext)
+    for (const durationSeconds of [null, 0] as const) {
+        const r = await autoplayRig(true);
+        r.server.next.push({ durationSeconds });
+        await playMovie(r, EPISODE);
+        r.avplay.tick(7200_000);
+        await r.h.clock.advance(0);
+        r.controller.showUpNext();
+        await r.h.clock.advance(0);
+        const card = upNext(r);
+        assert.equal(card.next?.contentId, "episode:s1e13");
+        assert.equal(card.countdown, undefined, `durationSeconds=${String(durationSeconds)} shows no countdown`);
+        r.avplay.tick(7205_000);
+        await r.h.clock.advance(0);
+        assert.equal(bodies(r.h, "/start").length, 1, `durationSeconds=${String(durationSeconds)} never threshold-advances`);
+        r.controller.destroy();
+    }
+});
+
+test("threshold advance holds while busy or restoring and fires once the operation settles (#1051)", async () => {
+    // Busy (in-flight quality change)
+    {
+        const r = await autoplayRig(true);
+        r.server.next.push({ availableQualities: [{ label: "1080p-medium", height: 1080, bitrate_kbps: 6000, preserves_source: false }] });
+        const id = await playMovie(r, EPISODE);
+        r.avplay.tick((7200 - 20) * 1000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(upNext(r).next?.contentId, "episode:s1e13");
+
+        const response = r.h.fake.hold(`/playback/${id}/replan`);
+        r.server.next.push({ terminal: "adaptation_unavailable" });
+        r.controller.selectQuality("1080p-medium");
+        await r.h.clock.advance(0);
+
+        r.avplay.tick((7200 - 0.35) * 1000);
+        await r.h.clock.advance(0);
+        assert.equal(bodies(r.h, "/start").length, 1, "does not advance while quality change is in flight");
+
+        response.release();
+        for (let step = 0; step < 8; step++) await r.h.clock.advance(0);
+        assert.equal(bodies(r.h, "/start").length, 2, "advances once quality change settles back to active playback");
+        r.controller.destroy();
+    }
+    // Hidden / suspended / restoring (deferred discovery settling during restoreAsync)
+    {
+        const r = await autoplayRig(true);
+        const episodePart = "/catalog/series/series%3As1/seasons?image_size=small";
+        const deckPart = "/home/sections?image_size=small";
+        const held = await playMovieWith(r, EPISODE, () => ({
+            episode: r.h.fake.hold(episodePart),
+            deck: r.h.fake.hold(deckPart),
+        }));
+        r.avplay.tick((7200 - 0.2) * 1000);
+        await r.h.clock.advance(0);
+        r.controller.setPaused(true);
+        r.controller.suspend();
+        r.controller.restore();
+        await r.h.clock.advance(0);
+
+        held.episode.release();
+        held.deck.release();
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(last(r.views).phase, "loading");
+        assert.equal(bodies(r.h, "/start").length, 1, "does not advance while restoreAsync is pending");
+
+        r.avplay.finishRestore();
+        for (let step = 0; step < 10; step++) await r.h.clock.advance(0);
+        assert.equal(bodies(r.h, "/start").length, 2, "advances once restore finishes");
+        r.controller.destroy();
+    }
+});
+
+test("Skip Credits-to-EOF keeps its fixed 10 s wall-clock countdown past remaining <= 0.35 s and overrun (#1051)", async () => {
+    const r = await creditsAutoplayRig(true);
+    r.h.fake.scripted.set("/markers/files/42", [{ status: 200, body: { file_id: "42", marker_segments: [
+        { kind: "credits", start_seconds: 7190, end_seconds: 7200 },
+    ] } }]);
+    await playMovie(r, EPISODE);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    r.avplay.tick(7190_000);
+    assert.equal(upNext(r).countdown, 10);
+    assert.equal(upNext(r).countdownTotal, 10);
+
+    await r.h.clock.advance(2000);
+    assert.equal(upNext(r).countdown, 8);
+    r.avplay.tick(7199_800);
+    r.avplay.tick(7202_000);
+    await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 1, "remaining <= 0.35 s and overrun do not preempt credits countdown");
+    assert.equal(upNext(r).countdown, 8);
+    assert.equal(upNext(r).countdownTotal, 10);
+
+    await r.h.clock.advance(8000);
+    for (let step = 0; step < 8; step++) await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 2, "advances only after the full 10 s credits countdown expires");
+    r.controller.destroy();
+});
+
+test("manual showUpNext after Keep Watching inside the prompt window counts down and advances at remaining <= 0.35 s (#1051)", async () => {
+    const r = await autoplayRig(true);
+    const id = await playMovie(r, EPISODE);
+    r.avplay.tick((7200 - 20) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(upNext(r).next?.contentId, "episode:s1e13");
+
+    r.controller.keepWatching();
+    await r.h.clock.advance(0);
+    r.avplay.tick((7200 - 10) * 1000);
+    await r.h.clock.advance(0);
+    r.controller.showUpNext();
+    await r.h.clock.advance(0);
+    assert.equal(upNext(r).countdown, 10, "reopening Up Next manually restores the countdown");
+
+    r.avplay.tick((7200 - 0.35) * 1000);
+    for (let step = 0; step < 8; step++) await r.h.clock.advance(0);
+    assert.equal(only(bodies(r.h, `/playback/${id}`)).position, 7200);
+    assert.equal(bodies(r.h, "/start").length, 2, "advances at threshold after manual reopen");
+    r.controller.destroy();
+});
+
+test("clearing Still Watching via setPaused while paused at remaining <= 0.35 s advances immediately (#1051)", async () => {
+    const ep1: PlayRequest = { contentId: "episode:s1e11", fileId: "42", title: "Harbor Lights chapter 1.1", startSeconds: 0, episode: true };
+    const r = await episodeRig(undefined, undefined, () => 1);
+    const settings = new FakeSettings(r.h.fake);
+    settings.remainingRows = true;
+    settings.overrides.set("playback.auto_play_next", true);
+    r.catalog.fileIds.set("episode:s1e11", "42");
+    r.catalog.fileIds.set("episode:s1e12", "43");
+    r.catalog.fileIds.set("episode:s1e13", "42");
+    r.server.items.set("episode:s1e11", ["42"]);
+    r.server.items.set("episode:s1e12", ["43"]);
+    r.server.items.set("episode:s1e13", ["42"]);
+
+    await playMovie(r, ep1);
+    r.avplay.tick((7200 - 20) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    r.avplay.tick((7200 - 0.35) * 1000);
+    for (let step = 0; step < 8; step++) await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 2);
+
+    r.avplay.finishPrepare();
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    r.avplay.tick((7200 - 0.35) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(upNext(r).next?.contentId, "episode:s1e13");
+    assert.equal(upNext(r).countdown, undefined, "Still Watching gates episode 2 at threshold");
+    assert.equal(bodies(r.h, "/start").length, 2);
+
+    r.controller.setPaused(true);
+    for (let step = 0; step < 8; step++) await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 3, "viewer action via setPaused clears gate and advances at threshold");
     r.controller.destroy();
 });

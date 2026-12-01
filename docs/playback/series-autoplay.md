@@ -9,14 +9,14 @@ Its Auto-play toggles, in the player's Video pane and on the Up Next card, write
 Absent, incompatible, unreadable or false preferences leave continuation manual.
 
 The pre-end panel uses `playback.next_up_prompt_seconds`, with Apple's default of 30 seconds.
-A position past the plan's duration still counts as inside that window, because AVPlay can play slightly past the duration the plan reports; the panel stays up, and a Keep Watching dismissal holds, until the stream completes.
+A position past the plan's duration still counts as inside that window, because AVPlay can play slightly past the duration the plan reports; non-advancing open cards (Auto-play off, On Deck, or Still Watching gating) stay up, and a Keep Watching dismissal holds, until the stream completes.
 The tvOS timing choices are At end (0), 10, 30, 60 and 120 seconds; the contract accepts every integer from 0 through 120.
 Playback Settings exposes Show Next Up immediately after Auto-Play Next Episode in EPISODES.
 Saving changes this TV's override; Use Profile Setting clears that override and restores the profile's effective timing.
 The editor follows the tvOS-only source at `7baff3ef657757cc0a69202e86dd4bd5c7fcb585`, `TVPlaybackSettingsView.swift:264-288,502-508` and `TVSettingsComponents.swift:72-78`.
 That source revision does not identify the installed Apple build.
 Play Next Up finalizes the current session before starting its successor.
-Inside the prompt window, progress and the final stop report the duration, following Apple's completion policy.
+Inside the prompt window (including when a pre-end card is open past the plan's duration), progress and the final stop report the duration, following Apple's completion policy.
 Keep Watching dismisses the panel for this prompt window and resumes playback.
 The remote's Back does the same; after EOF it starts the current title's final ten seconds through a fresh authorized playback attempt.
 A stream that ends short of its natural end (more than 8 seconds and 1.5% before the duration) also offers Keep Watching beside Exit Playback on the finished card, once the session has ended and was not refused; Keep Watching and Back then resume where the stream stopped (silo-apple `fc86b201`, `PlayerViewModel.nextUpOffersKeepWatching`).
@@ -24,6 +24,8 @@ Exit Playback always leaves the player, as Stop does (silo-apple `fc86b201`).
 During a Shuffle the pre-end card offers the Shuffle's announced pick, read (`GET /shuffles/{id}`) when the prompt window opens, with Pick Another on its own row; no card appears while the pick has a later part to play.
 Its Play Next Up ends the pick, then advances the Shuffle as the finished card does; Pick Another replaces the pick while the video plays.
 A pick whose card is up at the end advances at once with Auto-play on, and Keep Watching or Auto-play off leaves the finished card without a countdown (silo-apple `b4da090b`, `PlayerViewModel.updateNextUpPresentation`, `beginNextUpPostroll`, `playNextShufflePick`, `pickAnotherShufflePick`).
+With Auto-play on, an eligible open pre-end card (a next episode, a Shuffle pick once no Pick Another is in flight, or a manually opened next-episode card below the 100-second HUD countdown threshold) starts the unattended advance automatically once remaining time to a positive finite plan duration reaches 0.35 seconds or less (`silo-apple` `b4da090b`, `PlayerViewModel.updateNextUpCountdownForActivePlayback`).
+A Skip Credits-to-EOF Up Next card keeps its fixed 10-second wall-clock countdown and is not preempted by that 0.35-second threshold.
 The EOF screen retains the first twelve distinct On Deck candidates in server order, excluding the current title and series.
 On Deck also appears after movies, and its titles require explicit selection.
 

@@ -360,6 +360,10 @@ const RESEND_DELAYS_MS = [1000, 2000];
 const SCREEN = { width: 1920, height: 1080 };
 /** Apple tvOS `nextUpHUDCountdownThresholdSeconds`: a manual panel counts down only inside this. */
 const MANUAL_COUNTDOWN_THRESHOLD_SECONDS = 100;
+/** Apple tvOS `updateNextUpCountdownForActivePlayback`: advance once playback is within this many seconds of the plan's end. */
+const PRE_END_ADVANCE_THRESHOLD_SECONDS = 0.35;
+/** Absorbs float64 error on whole-ms ticks such as `7200 - 7199650 / 1000` (`0.3500000000003638`). */
+const PRE_END_THRESHOLD_EPSILON_SECONDS = 1e-9;
 /** The countdown after a video ends before the next one starts (Apple's `nextUpCountdownDefaultSeconds`). */
 export const AUTOPLAY_COUNTDOWN_SECONDS = 10;
 
@@ -903,7 +907,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         if (this.isSyncedWatchParty(attempt) && kind === "speed") return;
         this.stillWatching.recordViewerAction();
         attempt.hud.setVideo(this.deps.avplay, attempt.plan, kind, value);
-        this.showPlayback(attempt);
+        this.publishPlayback(attempt);
     }
 
     retryChapters(): void {
@@ -922,12 +926,14 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         // the local value changes and the countdown updates at once, while the flusher debounces, retries transient
         // failures, and holds exhausted writes for Settings without showing an error in the player.
         const enabled = !attempt.autoNext;
+        const live = attempt.live;
         this.stillWatching.recordViewerAction();
         attempt.settingsEpoch += 1;
         attempt.autoNext = enabled;
-        if (attempt.live && attempt.offer.credits) this.startCreditsCountdownIfNeeded(attempt);
-        this.showPlayback(attempt);
-        if (!attempt.live) this.completionAutoNextChanged(attempt);
+        if (live && attempt.offer.credits) this.startCreditsCountdownIfNeeded(attempt);
+        if (live) this.publishPlayback(attempt);
+        else this.showPlayback(attempt);
+        if (!live) this.completionAutoNextChanged(attempt);
         this.flusher.enqueue(AUTO_NEXT_KEY, enabled, "profile_device");
     }
 
@@ -967,7 +973,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             this.showPlayback(attempt);
             return;
         }
-        if (attempt.paused === paused) { this.showPlayback(attempt); return; }
+        if (attempt.paused === paused) { this.publishPlayback(attempt); return; }
         if (attempt.busy && !attempt.subtitles.isReporting && !(attempt.change.state === "changing" && attempt.change.kind === "quality")) {
             return;
         }
@@ -985,7 +991,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         } catch {
             // Not allowed in the player's state right now; the next key press tries again.
         }
-        this.showPlayback(attempt);
+        this.publishPlayback(attempt);
     }
 
     seekBy(seconds: number): void {
@@ -1093,17 +1099,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
 
     /** PlayerViewModel.startNextUpCountdownIfNeeded for `.credits`: fixed 10 s countdown while credits keep playing. */
     private startCreditsCountdownIfNeeded(attempt: Attempt): void {
-        const prompt = attempt.prompt;
-        const canRun = attempt.offer.credits
-            && prompt !== undefined
-            && prompt.loading !== true
-            && prompt.failed !== true
-            && !prompt.fromDeck
-            && prompt.next !== undefined
-            && attempt.autoNext
-            && !this.stillWatchingGated()
-            && !attempt.promptDismissed
-            && this.completion === undefined;
+        const canRun = attempt.offer.credits && this.promptAutoplays(attempt) && this.completion === undefined;
         if (!canRun) {
             this.cancelCreditsCountdown(attempt);
             return;
@@ -1112,7 +1108,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         const deadline = attempt.offer.creditsDeadline ?? (this.deps.clock.now() + AUTOPLAY_COUNTDOWN_SECONDS * 1000);
         attempt.offer.creditsDeadline = deadline;
         const tick = (): void => {
-            if (this.active() !== attempt || !attempt.offer.credits || attempt.prompt === undefined || attempt.prompt.next === undefined || !attempt.autoNext || this.stillWatchingGated() || attempt.promptDismissed || this.completion !== undefined) {
+            if (this.active() !== attempt || !attempt.offer.credits || !this.promptAutoplays(attempt) || this.completion !== undefined) {
                 this.cancelCreditsCountdown(attempt);
                 return;
             }
@@ -1238,10 +1234,11 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                     this.cancelCreditsCountdown(attempt);
                 }
                 this.updatePrompt(attempt);
+                if (this.active() !== attempt) return;
             }
             this.flushPendingRect(attempt);
             this.finishSkipSeek(attempt, moved);
-            this.showPlayback(attempt);
+            if (this.publishPlayback(attempt)) return;
             // A switch that settled while this seek held the controls left its queued subtitle choice for now (#738).
             if (!attempt.busy && attempt.change.state !== "changing") {
                 attempt.subtitles.onSeekSettled();
@@ -1971,9 +1968,13 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 if (attempt.started && (attempt.trace.stage === "track_change" || attempt.trace.stage === "quality_change")) {
                     enterStage(attempt.trace, "playing");
                 }
-                this.showPlayback(attempt);
                 if (postSettle.kind === "recover_route") {
+                    this.showPlayback(attempt);
                     this.routeFailed(attempt, postSettle.classification);
+                } else if (postSettle.kind === "none") {
+                    this.publishPlayback(attempt);
+                } else {
+                    this.showPlayback(attempt);
                 }
             },
             releaseBusyForReselect: () => {
@@ -2177,7 +2178,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             this.beginCompletion(attempt);
             return;
         }
-        this.showPlayback(attempt);
+        this.publishPlayback(attempt);
     }
 
     /** A quality change did not become a plan: the controller hears that its own replan failed, or that the viewer's pick did. */
@@ -2298,11 +2299,13 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         if (attempt.started && (attempt.trace.stage === "track_change" || attempt.trace.stage === "quality_change")) {
             enterStage(attempt.trace, "playing");
         }
-        this.showPlayback(attempt);
         const failure = attempt.changeFailure;
         attempt.changeFailure = undefined;
         if (failure !== undefined) {
+            this.showPlayback(attempt);
             this.routeFailed(attempt, failure);
+        } else {
+            this.publishPlayback(attempt);
         }
     }
 
@@ -2526,7 +2529,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             // Apple reads the next episode and On Deck once the item loads (PlayerViewModel.swift:6604-6607), so Show Up Next is offered from the start.
             this.beginDiscovery(attempt);
             this.updatePrompt(attempt);
-            this.showPlayback(attempt);
+            if (this.active() !== attempt) return;
+            if (this.publishPlayback(attempt)) return;
             if (this.isSyncedWatchParty(attempt)) this.publishWatchPartySnapshot();
             attempt.subtitles.consumePreparedChoices(plan);
             this.runQueuedReanchor(attempt);
@@ -2606,7 +2610,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                         return;
                     }
                     this.updatePrompt(attempt);
-                    this.showPlayback(attempt);
+                    if (this.active() !== attempt) return;
+                    if (this.publishPlayback(attempt)) return;
                     if (this.isSyncedWatchParty(attempt)) {
                         this.updateWatchPartyCatchup(attempt);
                         this.publishWatchPartySnapshot();
@@ -2847,6 +2852,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         // A hidden button opens nothing: a film with nothing to offer stays closed.
         if (!this.episodesVisible(attempt)) return;
         this.stillWatching.recordViewerAction();
+        if (attempt.prompt === undefined) attempt.promptDismissed = false;
         attempt.offer.manual = true;
         if (!attempt.offer.started) this.beginDiscovery(attempt);
         else {
@@ -3901,8 +3907,9 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 if (attempt.plan !== undefined && attempt.subtitles.alignOpenStream(attempt.plan) !== "aligned") return;
                 attempt.appliedRect = undefined;
                 this.updatePrompt(attempt);
+                if (this.active() !== attempt) return;
                 this.paintRect(attempt);
-                this.showPlayback(attempt);
+                if (this.publishPlayback(attempt)) return;
                 if (attempt.plan !== undefined) attempt.subtitles.consumePreparedChoices(attempt.plan);
                 if (this.isSyncedWatchParty(attempt)) {
                     this.publishWatchPartySnapshot();
@@ -3928,6 +3935,10 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             this.scheduleRecovery(attempt, Math.max(0, due - this.deps.clock.now()));
             this.showLoading(attempt, "reconnecting");
             return;
+        }
+        if (attempt.started) {
+            this.updatePrompt(attempt);
+            if (this.active() !== attempt || this.publishPlayback(attempt)) return;
         }
         this.restartProgress(attempt);
     }
@@ -4028,8 +4039,15 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                     }
                     attempt.appliedRect = undefined;
                     this.updatePrompt(attempt);
+                    if (this.active() !== attempt) {
+                        resolve(true);
+                        return;
+                    }
                     this.paintRect(attempt);
-                    this.showPlayback(attempt);
+                    if (this.publishPlayback(attempt)) {
+                        resolve(true);
+                        return;
+                    }
                     resolve(true);
                 }, () => resolve(false));
             } catch {
@@ -4212,7 +4230,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
 
     private inPromptWindow(attempt: Attempt): boolean {
         const duration = attempt.plan?.durationSeconds;
-        if (duration === undefined || duration <= 0 || attempt.promptSeconds === 0) return false;
+        if (duration === undefined || !Number.isFinite(duration) || duration <= 0 || attempt.promptSeconds === 0 || !Number.isFinite(attempt.sourceSeconds)) return false;
         // Past the plan's duration is still the end, not before the window: AVPlay can play a little longer than the plan says.
         return duration - attempt.sourceSeconds <= attempt.promptSeconds;
     }
@@ -4227,13 +4245,61 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         return attempt.request.episode === true || offer.manual || offer.episodeLoading || offer.deckLoading || offer.episode !== undefined || offer.deck.length > 0 || offer.episodeFailed || deckRetryable;
     }
 
-    private promptCountdown(attempt: Attempt, plan: { durationSeconds: number | undefined }): number | undefined {
+    /** Whether an open pre-end prompt is eligible to count down or auto-advance (`PlayerViewModel.nextUpPickAutoPlays`). */
+    private promptAutoplays(attempt: Attempt): boolean {
         const prompt = attempt.prompt;
-        if (prompt === undefined || prompt.loading === true || prompt.failed === true || prompt.fromDeck || prompt.next === undefined || !attempt.autoNext || attempt.offer.pickingAnother !== undefined || this.stillWatchingGated()) return undefined;
-        if (attempt.offer.credits) return attempt.offer.creditsCountdown;
-        const remaining = (plan.durationSeconds ?? Infinity) - attempt.sourceSeconds;
+        return prompt !== undefined
+            && prompt.loading !== true
+            && prompt.failed !== true
+            && !prompt.fromDeck
+            && prompt.next !== undefined
+            && attempt.request.watchParty !== true
+            && !attempt.promptDismissed
+            && attempt.autoNext
+            && attempt.offer.pickingAnother === undefined
+            && !this.stillWatchingGated();
+    }
+
+    /** Remaining seconds to plan end for an active non-credits pre-end countdown (`PlayerViewModel.updateNextUpCountdownForActivePlayback`). */
+    private activePromptRemaining(attempt: Attempt, plan: { durationSeconds: number | undefined }): number | undefined {
+        if (attempt.offer.credits || !this.promptAutoplays(attempt)) return undefined;
+        const duration = plan.durationSeconds;
+        if (duration === undefined || !Number.isFinite(duration) || duration <= 0 || !Number.isFinite(attempt.sourceSeconds)) return undefined;
+        const remaining = duration - attempt.sourceSeconds;
         if (attempt.offer.manual && remaining >= MANUAL_COUNTDOWN_THRESHOLD_SECONDS) return undefined;
-        return Math.max(0, Math.ceil(remaining));
+        return remaining;
+    }
+
+    /** Publishes the active playback view and advances once an eligible pre-end card reaches the plan-end threshold. */
+    private publishPlayback(attempt: Attempt): boolean {
+        this.showPlayback(attempt);
+        return this.advancePreEndIfDue(attempt);
+    }
+
+    /** PlayerViewModel.updateNextUpCountdownForActivePlayback (silo-apple b4da090b): advance once playback reaches the plan's end threshold. */
+    private advancePreEndIfDue(attempt: Attempt): boolean {
+        const plan = attempt.plan;
+        if (
+            this.active() !== attempt
+            || !attempt.started
+            || plan === undefined
+            || attempt.ended
+            || this.completion !== undefined
+            || attempt.busy
+            || attempt.recovery?.active === true
+            || !this.canApplyDisplayRect(attempt)
+            || (this.current.phase !== "playing" && this.current.phase !== "paused")
+        ) return false;
+        const remaining = this.activePromptRemaining(attempt, plan);
+        if (remaining === undefined || remaining > PRE_END_ADVANCE_THRESHOLD_SECONDS + PRE_END_THRESHOLD_EPSILON_SECONDS) return false;
+        this.advanceNext(undefined, true);
+        return true;
+    }
+
+    private promptCountdown(attempt: Attempt, plan: { durationSeconds: number | undefined }): number | undefined {
+        if (attempt.offer.credits) return this.promptAutoplays(attempt) ? attempt.offer.creditsCountdown : undefined;
+        const remaining = this.activePromptRemaining(attempt, plan);
+        return remaining === undefined ? undefined : Math.max(0, Math.ceil(remaining));
     }
 
     private flushPendingRect(attempt: Attempt): void {
@@ -4302,7 +4368,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
 
     private reportPosition(attempt: Attempt): number {
         const duration = attempt.plan?.durationSeconds;
-        return attempt.prompt !== undefined && duration !== undefined && (attempt.offer.credits || (attempt.promptSeconds > 0 && duration - attempt.sourceSeconds >= 0 && duration - attempt.sourceSeconds <= attempt.promptSeconds)) ? duration : attempt.sourceSeconds;
+        if (attempt.prompt === undefined || duration === undefined || !Number.isFinite(duration) || duration <= 0) return attempt.sourceSeconds;
+        return attempt.offer.credits || this.inPromptWindow(attempt) ? duration : attempt.sourceSeconds;
     }
 
     /** The Resolution cap that ranks the next pick. A cap read still in flight is waited for; a failed one reads as no cap. */
@@ -4417,8 +4484,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         attempt.prompt = { next: displayed, deck: offer.deckFailed ? [] : offer.deck, fromDeck, ...(loading ? { loading: true } : {}), ...(failed ? { failed: true } : {}) };
         this.paintRect(attempt);
         if (offer.credits) this.startCreditsCountdownIfNeeded(attempt);
-        this.showPlayback(attempt);
-        if (displayed !== undefined && !fromDeck && attempt.offer.presentationFor !== displayed.contentId) {
+        if (this.publishPlayback(attempt)) return;
+        if (this.active() === attempt && displayed !== undefined && !fromDeck && attempt.offer.presentationFor !== displayed.contentId) {
             attempt.offer.presentationFor = displayed.contentId;
             this.loadPresentation(displayed, attempt.signal, enriched => {
                 if (this.active() !== attempt || attempt.offer.episode?.contentId !== displayed.contentId || attempt.prompt?.next?.contentId !== displayed.contentId) return;
