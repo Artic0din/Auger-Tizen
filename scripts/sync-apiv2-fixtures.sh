@@ -62,6 +62,7 @@ SELECTED=(
   list_auth_providers_ok
   list_catalog_item_versions_ok
   list_catalog_items_ok
+  list_collections_ok
   list_effective_settings_ok
   list_home_sections_ok
   list_library_sections_ok

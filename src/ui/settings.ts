@@ -30,7 +30,7 @@ import { EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ExperimentalFeatu
 import { applyLayoutDirection } from "../i18n/direction.ts";
 import { translate, translateTv, type MessageKey } from "../i18n/translate.ts";
 import { heldSelect } from "./selectRelease.ts";
-import { mountRowsEditor, type RowsEditorPage } from "./rowsEditor.ts";
+import { mountRowsEditor, type HomePreferences, type RowsEditorPage } from "./rowsEditor.ts";
 import type { HomeSection, UserLibrary } from "../contracts/v2/catalog.ts";
 import type { ProfileSectionsScope } from "../contracts/v2/profileSections.ts";
 import { buildDiagnosticsReportUrl, DIAGNOSTICS_CATEGORIES, type DiagnosticsCategory, DiagnosticsCollector, type DiagnosticsSendResult, formatDeviceDetails, sendDiagnosticsReportFor } from "../diagnostics.ts";
@@ -102,7 +102,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
     let choosingStillWatching = false;
     let languageRead = false;
     let torn = false;
-    let rowsEditor: { destroy(): void } | undefined;
+    let rowsEditor: { destroy(): void; refresh(): void } | undefined;
     let rowsChanged = false;
     let heldBusy = false;
     let heldDiscardFailed = false;
@@ -129,7 +129,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             render();
         });
     };
-    const state = new SettingsState(session, () => render());
+    const state = new SettingsState(session, () => { if (rowsEditor === undefined) render(); else rowsEditor.refresh(); });
     const connection = new ConnectionSpeed(session, () => { if (!torn) render(host.focused()); });
     const stopSpoilers = spoilers?.subscribe(() => { if (!torn) render(host.focused()); }) ?? (() => undefined);
     const stopPlayerSettings = actions?.playerSettings?.subscribe(() => {
@@ -232,6 +232,16 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         returnRow = next;
         render();
     };
+    const blocked = (key: string): boolean => state.busy || (state.canRetry && key !== "retry");
+    const homePreferences: HomePreferences = {
+        value: key => state.effective.get(key)?.value,
+        canEdit: key => state.loaded && !blocked(key) && state.definitions.some(def => def.key === key),
+        // HomePreferencesModel.refreshScope(.home): Home's rows depend on these, so leaving Settings reads them again.
+        save: (key, value) => { rowsChanged = true; void state.save(key, value); },
+        get error() { return state.error; },
+        get busy() { return state.busy; },
+        retry: () => { void state.retry(); },
+    };
     // TVGeneralSettingsView's Customize Rows: a full-screen editor over Settings, which returns to its row when it leaves.
     const customizeRows = (page: RowsEditorPage, key: string): void => {
         const homeRows = actions?.homeRows;
@@ -239,6 +249,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         host.stop(); container.hidden = true;
         rowsEditor = mountRowsEditor(root, session, {
             page, sections: homeRows.sections(page.scope), baseUrl: session.http.base.baseUrl, spoilers: spoilers?.settings ?? { hidesImages: false, hidesOverviews: false },
+            libraries: homeRows.libraries(), preferences: homePreferences,
             close: changed => {
                 rowsEditor = undefined;
                 rowsChanged ||= changed;
@@ -255,9 +266,8 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         if (!torn && startedPicker === picker && !state.busy && state.error === undefined) { picker = undefined; render(rowFocus()); }
     };
     const button = (key: string, label: string, action: () => void): FocusItem => {
-        const blocked = state.busy || (state.canRetry && key !== "retry");
-        const item = actionButton(key, label, () => { if (!blocked) action(); });
-        if (blocked) item.element.setAttribute("aria-disabled", "true");
+        const item = actionButton(key, label, () => { if (!blocked(key)) action(); });
+        if (blocked(key)) item.element.setAttribute("aria-disabled", "true");
         return item;
     };
     const devicePlaybackKeys = (): readonly SettingsKey[] => [QUALITY_KEY, BITRATE_KEY, AUDIO_KEY, HDR_KEY, ...settingsRows("playback", state).map(row => row.key)];
@@ -1285,7 +1295,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             }
         }
         if (category === "general" && actions?.homeRows !== undefined) {
-            // TVGeneralSettingsView.swift:125-141: Home, then each library the profile sees. Apple's footer promises Add Row, which this editor lacks, so it is left out.
+            // TVGeneralSettingsView.swift:125-143: Home, then each library the profile sees, then the footer line.
             const pages: readonly (readonly [string, string, RowsEditorPage])[] = [
                 ["customize-rows:home", translate("tab.home"), { scope: { kind: "home" } }],
                 ...actions.homeRows.libraries().map(library => [`customize-rows:${library.id}`, library.name, { scope: { kind: "library", libraryId: library.id }, name: library.name }] as const),
@@ -1297,6 +1307,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
                 rows.push(item);
                 body.appendChild(item.element);
             }
+            body.appendChild(el("p", "settings-value", translate("home.customize.settingsDescription")));
         }
         if (category === "general" && actions?.showAudiobooks !== undefined) {
             // TVGeneralSettingsView TOP MENU: a client_local opt-in, stored on this TV per profile.

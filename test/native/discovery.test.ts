@@ -336,3 +336,13 @@ test("shelves refill three at a time in layout order", async () => {
     assert.deepEqual(results.map(result => result.section.id), rows.map(row => row.id));
     assert.deepEqual(results.flatMap(result => result.section.items.map(item => item.id)), Array(6).fill("show"));
 });
+
+test("personal collections read GET /collections and keep what Add Row shows", () => {
+    const spec = api.listCollections();
+    assert.deepEqual([spec.method, spec.path, spec.retry], ["GET", "/collections", "safe"]);
+    assert.deepEqual(spec.decode(fixture("list_collections_ok")), [
+        { id: "c1", name: "Rainy days", itemCount: 4, posterUrl: "", posterThumbhash: "" },
+        { id: "c2", name: "Family night", itemCount: 4, posterUrl: "", posterThumbhash: "" },
+    ]);
+    assert.throws(() => spec.decode({ items: [{ id: "c1", name: "Rainy days", item_count: -1, poster_url: "" }], groups: [] }), WireError);
+});

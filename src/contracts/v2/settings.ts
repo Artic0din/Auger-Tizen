@@ -39,7 +39,15 @@ export const THEME_MUSIC_LOOP_KEY = "ui.theme_music_loop";
 /** Profile and profile-device language tag from settings manifest revision 28, read and written by `AppLanguagePreferences` only. Null follows the device. */
 export const APP_LANGUAGE_KEY = "ui.app_language";
 export const SPOILER_OVERVIEW_KEY = "catalog.hide_unwatched_episode_overviews";
-export const SETTINGS_KEYS = [HIDDEN_KEY, AUDIO_KEY, QUALITY_KEY, BITRATE_KEY, ...SKIP_KEYS, ...HDR_KEYS, TITLE_ART_KEY, AUTO_NEXT_KEY, NEXT_UP_KEY, ...ROW_KEYS] as const;
+/**
+ * Home Options in the rows editor (silo-apple HomePreferencesModel): profile-only, from manifest revisions 1, 18 and 12.
+ * The manifest's platform list for `home.hide_watched_items` omits tizen; Apple TV, the parity target, edits all three.
+ */
+export const NEXT_UP_MODE_KEY = "ui.next_up_mode";
+export const NEW_RELEASES_FIRST_KEY = "ui.next_up_new_releases_first";
+export const HIDE_WATCHED_KEY = "home.hide_watched_items";
+export const HOME_PREFERENCE_KEYS = [NEXT_UP_MODE_KEY, NEW_RELEASES_FIRST_KEY, HIDE_WATCHED_KEY] as const;
+export const SETTINGS_KEYS = [HIDDEN_KEY, AUDIO_KEY, QUALITY_KEY, BITRATE_KEY, ...SKIP_KEYS, ...HDR_KEYS, TITLE_ART_KEY, AUTO_NEXT_KEY, NEXT_UP_KEY, ...ROW_KEYS, ...HOME_PREFERENCE_KEYS] as const;
 export type SettingsKey = (typeof SETTINGS_KEYS)[number] | typeof AUTO_NEXT_KEY | typeof SUBTITLE_LANGUAGE_KEY | typeof SUBTITLE_MODE_KEY | typeof SHOW_FORCED_KEY | typeof CARD_OVERLAYS_KEY | typeof CARD_OVERLAYS_ENABLED_KEY | typeof CARD_PRESENTATION_KEY | typeof PRIMARY_MENU_KEY | typeof SPOILER_IMAGE_KEY | typeof SPOILER_OVERVIEW_KEY | typeof THEME_MUSIC_ENABLED_KEY | typeof THEME_MUSIC_LOOP_KEY | typeof APP_LANGUAGE_KEY;
 type Json = null | boolean | string | number | readonly Json[] | { readonly [member: string]: Json | undefined };
 export type SettingValue = null | boolean | string | number | readonly number[] | { readonly [member: string]: Json | undefined };
@@ -121,6 +129,8 @@ export function decodeSettingsContract(value: unknown): SettingsContract {
         }
         const schema = object(def.value_schema, "setting_definition.value_schema");
         const extra = ROW_KEYS.some(row => row === key);
+        const home = HOME_PREFERENCE_KEYS.some(preference => preference === key);
+        if (home && (def.persistence !== "remote" || schema.type !== (key === NEXT_UP_MODE_KEY ? "enum" : "boolean"))) continue;
         if (extra && (def.persistence !== "remote" || schema.type !== (key === INTRO_SKIP_KEY || key === BUFFERING_MODE_KEY ? "enum" : key === METADATA_KEY ? "language_tag" : key === APPEARANCE_KEY || key === CARD_PRESENTATION_KEY ? "object" : "boolean"))) continue;
         const seek = isSkipKey(key);
         const titleArt = key === TITLE_ART_KEY;
@@ -186,9 +196,9 @@ export function decodeSettingsContract(value: unknown): SettingsContract {
             });
             if (definitions.some(def => def.key === key)) throw new WireError("setting_definition.key", "each skip key once");
         }
-        // Only the four skip keys and title art have approved advisory-platform adoption for a profile row.
+        // Only the four skip keys, title art and the Home Options keys have approved advisory-platform adoption for a profile row.
         // HDR keys are device-only, so a platform list that omits tizen does not hide them.
-        definitions.push({ key, introducedIn: integer(def, "introduced_in", "setting_definition"), profile: scopes.includes("profile") && (extra || seek || titleArt || subtitleLanguage || subtitleMode || showForced || platforms === undefined || platforms.includes("tizen")), device: scopes.includes("profile_device"), client: scopes.includes("profile_client"), options });
+        definitions.push({ key, introducedIn: integer(def, "introduced_in", "setting_definition"), profile: scopes.includes("profile") && (extra || home || seek || titleArt || subtitleLanguage || subtitleMode || showForced || platforms === undefined || platforms.includes("tizen")), device: scopes.includes("profile_device"), client: scopes.includes("profile_client"), options });
     }
     return { apiVersion: integer(obj, "api_version", "settings_contract"), revision: integer(obj, "revision", "settings_contract"), definitions };
 }
@@ -242,6 +252,15 @@ export function decodeSettingValue(key: SettingsKey, value: unknown): SettingVal
     }
     if (key === NEXT_UP_KEY) {
         if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 120) throw new WireError(key, "an integer from 0 to 120");
+        return value;
+    }
+    if (key === NEXT_UP_MODE_KEY) {
+        // A mode this client does not know reads as combined, as Apple's `NextUpMode(rawValue:) ?? .combined`, rather than failing the batch.
+        if (typeof value !== "string" || value.trim() === "") throw new WireError("next_up_mode.value", "a nonblank string");
+        return value;
+    }
+    if (key === NEW_RELEASES_FIRST_KEY || key === HIDE_WATCHED_KEY) {
+        if (typeof value !== "boolean") throw new WireError(key, "a boolean");
         return value;
     }
     if (key === AUTO_NEXT_KEY) {

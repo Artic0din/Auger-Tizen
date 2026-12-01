@@ -140,7 +140,7 @@ They intercept it first, in an earlier phase of the DOM event path.
 | 3 | Card actions (`cardActions.ts`) | `document`, capture | Registered while its menu or failure alert is open. Up and Down move through the single column, Left and Right stay put, a fresh Enter chooses on its release, Back closes; then `stopImmediatePropagation`. |
 | 4 | `Skyline.onKey` | container, capture | Menus, dwell panels, Down into a panel, Back inside the shell. |
 | 4 | Settings (`settings.ts`) | container, capture | Left to the categories and the credits scroll. |
-| 4 | Rows editor (`rowsEditor.ts`) | container, capture | While Row Options are closed, the arrows and Play/Pause go to its reducer, the one focus owner of the row list and footer, which then calls `FocusHost.show` with the `{ zone, key }` it chose. |
+| 4 | Rows editor (`rowsEditor.ts`) | container, capture | While no overlay is open, the arrows and Play/Pause go to its reducer, the one focus owner of the row list and footer, which then calls `FocusHost.show` with the `{ zone, key }` it chose. In Options, Right on a submenu row opens it and Left in a submenu leaves it; Row Options, Options and Add Row otherwise move with `FocusHost`. |
 | 5 | `FocusHost.onKey`, `ScreenHost.onKey`, player `onKey` | `document`, bubble | Ordinary movement. `FocusHost` returns at once if `event.defaultPrevented`. |
 | 6 | App `onBack` (`src/app.ts`) | `window`, bubble | Opens the Exit dialog on an unhandled Back. |
 | 7 | Select release (`selectRelease.ts`) | `window`, bubble | Takes the browser's click from an Enter no earlier listener prevented, and clicks the same button on Enter's `keyup`. |
