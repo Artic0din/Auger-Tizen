@@ -3,6 +3,7 @@
 
 import { decodeServerBranding } from "../contracts/v2/branding.ts";
 import { ratingOperations } from "./ratingOperations.ts";
+import { profileSectionOperations } from "./profileSectionOperations.ts";
 import { shuffleOperations } from "./shuffleOperations.ts";
 import { recommendationOperations } from "./recommendationOperations.ts";
 import {
@@ -106,6 +107,7 @@ export const operations = {
     ...bandwidthProbeOperations,
     ...recommendationOperations,
     ...ratingOperations,
+    ...profileSectionOperations,
     ...shuffleOperations,
     ...subtitleOperations,
     watchDetail: (contentId: string): Spec<ReturnType<typeof decodeWatchDetail>> => ({

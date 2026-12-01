@@ -51,6 +51,7 @@ SELECTED=(
   get_device_login_capability_ok
   get_library_collections_ok
   get_library_section_items_ok
+  get_profile_section_settings_ok
   get_ratings_capability_ok
   get_system_info_ok
   get_watch_state_ok
@@ -64,8 +65,11 @@ SELECTED=(
   list_effective_settings_ok
   list_home_sections_ok
   list_library_sections_ok
+  list_profile_section_overrides_library_id_required
+  list_profile_section_overrides_ok
   list_profiles_ok
   list_season_episodes_ok
+  list_section_recipes_ok
   list_series_seasons_ok
   list_series_seasons_without_artwork
   login_account_required
@@ -91,6 +95,7 @@ SELECTED=(
   refresh_session_ok
   refresh_session_provider_unavailable
   refresh_session_revoked
+  replace_profile_section_overrides_null_not_clearable
   start_device_login_ok
   token_refresh_required
   user_libraries
