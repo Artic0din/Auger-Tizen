@@ -421,7 +421,8 @@ interface Attempt {
         deck: PlayRequest[];
         /** Successor whose catalog presentation was requested. Ticks must not read it again. */
         presentationFor: string | undefined;
-        pickingAnother: boolean;
+        /** A Pick Another on the pre-end card that is out; it settles once its answer is applied or dropped. */
+        pickingAnother: Promise<void> | undefined;
         pickAnotherError: MessageKey | undefined;
     };
     transportCommandCount: number;
@@ -668,7 +669,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             bufferingQuality, bufferingMode: syncedWatchParty ? "never" : (this.lastBufferingMode ?? DEFAULT_BUFFERING_QUALITY_MODE), bufferingAdvertised: false, bufferingRestore: undefined, skipPillShown: false,
             autoNextSupported: false,
             promptSeconds: 30, promptSupported: false, promptDismissed: false, promptPending: false, promptLookedUp: false, prompt: undefined,
-            offer: { started: false, manual: false, credits: false, creditsCountdown: undefined, creditsDeadline: undefined, cancelCreditsTimer: undefined, episodeLoading: false, deckLoading: false, episodeSettled: false, episodeFailed: false, episode: undefined, deckSettled: false, deckFailed: false, episodeWindowRetried: false, deckWindowRetried: false, deckRetried: false, episodeManualRetried: false, deckManualRetried: false, deck: [], presentationFor: undefined, pickingAnother: false, pickAnotherError: undefined },
+            offer: { started: false, manual: false, credits: false, creditsCountdown: undefined, creditsDeadline: undefined, cancelCreditsTimer: undefined, episodeLoading: false, deckLoading: false, episodeSettled: false, episodeFailed: false, episode: undefined, deckSettled: false, deckFailed: false, episodeWindowRetried: false, deckWindowRetried: false, deckRetried: false, episodeManualRetried: false, deckManualRetried: false, deck: [], presentationFor: undefined, pickingAnother: undefined, pickAnotherError: undefined },
             rectPending: false,
             appliedRect: undefined,
             transportCommandCount: 0,
@@ -2879,7 +2880,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             if (request === undefined) return;
             // PlayerViewModel.playNextShufflePick: the pick ends, then the Shuffle advances as from the finished card.
             if (attempt.request.shuffleId !== undefined) {
-                if (!attempt.offer.pickingAnother) this.beginCompletion(attempt, { unattended });
+                if (attempt.offer.pickingAnother === undefined) this.beginCompletion(attempt, { unattended });
                 return;
             }
             if (unattended) this.stillWatching.recordAutoAdvance();
@@ -3033,26 +3034,25 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     /** PlayerViewModel.pickAnotherShufflePick before the end: the server replaces the announced pick while the video plays. */
     private pickAnotherBeforeEnd(attempt: Attempt, shuffleId: string, skippedContentId: string): void {
         const offer = attempt.offer;
-        if (offer.pickingAnother) return;
+        if (offer.pickingAnother !== undefined) return;
         this.stillWatching.recordViewerAction();
-        offer.pickingAnother = true;
         offer.pickAnotherError = undefined;
-        this.showPlayback(attempt);
         const live = (): boolean => this.active() === attempt && !attempt.signal.aborted;
-        void this.pickQuality(attempt.signal).then(quality => skipShuffle(spec => this.deps.session.call({ ...spec, profileScoped: true, signal: attempt.signal }), shuffleId, skippedContentId, quality)).then(result => {
+        offer.pickingAnother = this.pickQuality(attempt.signal).then(quality => skipShuffle(spec => this.deps.session.call({ ...spec, profileScoped: true, signal: attempt.signal }), shuffleId, skippedContentId, quality)).then(result => {
             if (!live()) return;
-            offer.pickingAnother = false;
+            offer.pickingAnother = undefined;
             offer.episode = result.kind === "ok" ? result.next : undefined;
             offer.episodeFailed = result.kind === "lookup_failed";
             this.publishOffer(attempt);
         }, (error: unknown) => {
             if (!live()) return;
-            offer.pickingAnother = false;
+            offer.pickingAnother = undefined;
             // A 409 leaves nothing to play (ShuffleError.nothingToPlay), which is no failure to report.
             if (error instanceof ApiError && error.status === 409) offer.episode = undefined;
             else offer.pickAnotherError = "upNext.pickAnotherFailed";
             this.publishOffer(attempt);
         });
+        this.showPlayback(attempt);
     }
 
     stopShuffling(): void {
@@ -3230,6 +3230,12 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                     this.startPlay(picked, unattended);
                     return;
                 }
+                // PlayerViewModel.startNextUpCountdownIfNeeded: a pick replaced before the end counts down once its answer is in.
+                const pickedAnother = attempt.offer.pickingAnother;
+                if (pickedAnother !== undefined) {
+                    await pickedAnother;
+                    if (!current()) return;
+                }
                 const refreshed = await refreshShuffle(spec => {
                     if (!current()) throw abortedError();
                     return this.deps.session.call({ ...spec, profileScoped: true, signal: abort.signal });
@@ -3244,7 +3250,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 show("ready", next, false, next === undefined ? "upNext.headingFinished" : "upNext.headingShuffle");
                 // PlayerViewModel.beginNextUpPostroll: a pick whose card was up before the end advances at once; Keep Watching there holds it.
                 if (current() && next !== undefined && attempt.autoNext && !attempt.promptDismissed && !this.stillWatchingGated()) {
-                    if (attempt.prompt !== undefined && !attempt.offer.pickingAnother) this.advanceNext(undefined, true);
+                    if (attempt.prompt !== undefined && pickedAnother === undefined) this.advanceNext(undefined, true);
                     else this.startAutoplay(completion);
                 }
                 return;
@@ -4223,7 +4229,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
 
     private promptCountdown(attempt: Attempt, plan: { durationSeconds: number | undefined }): number | undefined {
         const prompt = attempt.prompt;
-        if (prompt === undefined || prompt.loading === true || prompt.failed === true || prompt.fromDeck || prompt.next === undefined || !attempt.autoNext || attempt.offer.pickingAnother || this.stillWatchingGated()) return undefined;
+        if (prompt === undefined || prompt.loading === true || prompt.failed === true || prompt.fromDeck || prompt.next === undefined || !attempt.autoNext || attempt.offer.pickingAnother !== undefined || this.stillWatchingGated()) return undefined;
         if (attempt.offer.credits) return attempt.offer.creditsCountdown;
         const remaining = (plan.durationSeconds ?? Infinity) - attempt.sourceSeconds;
         if (attempt.offer.manual && remaining >= MANUAL_COUNTDOWN_THRESHOLD_SECONDS) return undefined;
