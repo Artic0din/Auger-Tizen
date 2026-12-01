@@ -685,6 +685,7 @@ export function mountPlayerScreen(
     const showPickAnother = (visible: boolean): void => {
         pickAnother.hidden = !visible;
         if (visible) {
+            labelWithSymbol(pickAnother, shuffleIcon(), translate("upNext.pickAnother"), { size: 26, gap: 16 });
             if (pickRow.parentNode !== actions) actions.insertBefore(pickRow, secondaryRow);
         } else {
             pickRow.remove();
@@ -1298,6 +1299,15 @@ export function mountPlayerScreen(
             shuffleError.hidden = true;
             shuffleError.textContent = "";
         };
+        // PlayerView.shuffleBadge and shuffleActionErrorText.
+        const showShuffleBanner = (scopeLabel: string | undefined, error: MessageKey | undefined): void => {
+            shuffleBadge.hidden = scopeLabel === undefined || scopeLabel === "";
+            if (!shuffleBadge.hidden && scopeLabel !== undefined) {
+                labelWithSymbol(shuffleBadge, shuffleIcon(), translate("upNext.shuffling", { scope: scopeLabel }), { size: 19, gap: 10 });
+            }
+            shuffleError.hidden = error === undefined;
+            shuffleError.textContent = error === undefined ? "" : translate(error);
+        };
         const ensureUpNextFocus = (fallback: HTMLButtonElement): void => {
             if (roomPanel === undefined && (!failure.contains(document.activeElement) || (document.activeElement instanceof HTMLElement && document.activeElement.hidden))) {
                 fallback.focus();
@@ -1399,14 +1409,15 @@ export function mountPlayerScreen(
             if (view.phase !== "completion") {
                 const loading = prompt?.loading === true;
                 const failed = prompt?.failed === true;
-                clearShuffleBanner();
+                const shuffle = prompt?.shuffle === true;
+                showShuffleBanner(prompt?.shuffleScopeLabel, prompt?.shuffleActionError);
                 next.hidden = loading || failed || candidate === undefined;
                 labelWithSymbol(next, playIcon(), translate("upNext.playNow"), { size: 32, gap: 18 });
-                showPickAnother(false);
+                showPickAnother(!next.hidden && shuffle);
                 retry.hidden = true;
-                showAutoPlay(loading || failed || candidate === undefined || (view.phase !== "playing" && view.phase !== "paused") ? undefined : view.hud?.autoNext, prompt?.shuffle === true);
+                showAutoPlay(loading || failed || candidate === undefined || (view.phase !== "playing" && view.phase !== "paused") ? undefined : view.hud?.autoNext, shuffle);
                 nextSpinner.hidden = !loading;
-                nextTitle(loading ? undefined : candidate, loading ? translate("upNext.finding") : translate("upNext.almostFinished"));
+                nextTitle(loading ? undefined : candidate, loading ? translate(shuffle ? "upNext.picking" : "upNext.finding") : translate("upNext.almostFinished"));
                 failureTitle.classList.toggle("player-next-working", loading);
                 failureText.textContent = loading ? "" : failed ? translate("upNext.lookupFailed") : candidate === undefined ? translate("upNext.noNext") : "";
                 ring.set(loading || failed || candidate === undefined ? undefined : seconds, prompt?.countdownTotal);
@@ -1416,17 +1427,10 @@ export function mountPlayerScreen(
                 status.hidden = true;
                 return;
             }
-            const scopeLabel = view.shuffleScopeLabel ?? view.next?.shuffleScopeLabel;
-            shuffleBadge.hidden = scopeLabel === undefined || scopeLabel === "";
-            if (!shuffleBadge.hidden && scopeLabel !== undefined) {
-                labelWithSymbol(shuffleBadge, shuffleIcon(), translate("upNext.shuffling", { scope: scopeLabel }), { size: 19, gap: 10 });
-            }
+            showShuffleBanner(view.shuffleScopeLabel ?? view.next?.shuffleScopeLabel, view.shuffleActionError);
             next.hidden = view.state !== "ready" || view.next === undefined;
             labelWithSymbol(next, playIcon(), translate("upNext.playNow"), { size: 32, gap: 18 });
             showPickAnother(!next.hidden && view.shuffle === true);
-            if (!pickAnother.hidden) labelWithSymbol(pickAnother, shuffleIcon(), translate("upNext.pickAnother"), { size: 26, gap: 16 });
-            shuffleError.hidden = view.shuffleActionError === undefined;
-            shuffleError.textContent = view.shuffleActionError === undefined ? "" : translate(view.shuffleActionError);
             retry.textContent = translate("common.retry");
             retry.hidden = view.state !== "failed" || !view.retryable;
             showAutoPlay(view.state === "ready" && view.next !== undefined ? view.autoNext : undefined, view.shuffle === true);

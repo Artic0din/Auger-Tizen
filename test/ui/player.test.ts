@@ -5601,6 +5601,38 @@ test("Up Next shows a spinner while loading, Shuffling badge above eyebrow, and 
     } finally { await page.close(); }
 });
 
+// silo-apple b4da090b: PlayerView.nextUpPanel and actionRow draw a Shuffle's pre-end card like its finished card.
+test("the pre-end Shuffle card shows the badge, Play Next Up, Pick Another on its own row, Keep Watching and Exit Playback, and keeps focus (#1026)", async () => {
+    const { page, logs } = await open();
+    try {
+        const pick = { contentId: "movie-2", fileId: "43", title: "Second", startSeconds: 0, shuffleId: "sh1", shuffleScopeLabel: "Movies" };
+        const card = { next: pick, deck: [], countdown: 20, countdownTotal: 30, status: "Up Next at Random", shuffle: true as const, shuffleScopeLabel: "Movies" };
+        await show(page, { ...playing(TRACKS), upNext: card });
+        assert.equal(await text(page, ".player-shuffle-badge"), "Shuffling Movies");
+        for (const id of ["play-next", "pick-another", "keep-watching", "back"]) assert.equal(await page.locator(`[data-focus="${id}"]`).isVisible(), true, id);
+        assert.equal(await text(page, '[data-focus="pick-another"]'), "Pick Another");
+        const top = (selector: string): Promise<number> => page.evaluate(sel => document.querySelector(sel)!.getBoundingClientRect().top, selector);
+        assert.ok(await top('[data-focus="pick-another"]') > await top('[data-focus="play-next"]'), "Pick Another sits below Play Next Up");
+        assert.ok(await top('[data-focus="keep-watching"]') > await top('[data-focus="pick-another"]'), "Keep Watching sits below Pick Another");
+        assert.equal(await focused(page), "play-next");
+        await remote(page, DOWN);
+        assert.equal(await focused(page), "pick-another");
+        await show(page, { ...playing(TRACKS), upNext: { ...card, countdown: 19 } });
+        assert.equal(await focused(page), "pick-another");
+        await show(page, { ...playing(TRACKS), upNext: { ...card, countdown: 18, next: { ...pick, contentId: "movie-3", fileId: "44", title: "Third" } } });
+        assert.equal(await focused(page), "pick-another");
+        await remote(page, ENTER);
+        await remote(page, DOWN);
+        assert.equal(await focused(page), "keep-watching");
+        await remote(page, RIGHT);
+        assert.equal(await focused(page), "back");
+        assert.deepEqual(await commands(page), ["pickAnother"]);
+        await show(page, { ...playing(TRACKS), upNext: { ...card, shuffleActionError: "upNext.pickAnotherFailed" } });
+        assert.equal(await text(page, ".player-shuffle-error"), "Couldn't pick another.");
+        assert.deepEqual(logs, []);
+    } finally { await page.close(); }
+});
+
 test("Chapters draws single-line rows with play symbol for current chapter and untitled fallback (#779)", async () => {
     const { page, logs } = await open();
     try {
