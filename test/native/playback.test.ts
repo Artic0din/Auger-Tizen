@@ -573,6 +573,22 @@ test("with Auto-play off or after Keep Watching the plan's end starts nothing be
     }
 });
 
+test("a Show Up Next card opened with Up Next timing at the end starts the next episode at the plan's end (#1051)", async () => {
+    const r = await autoplayRig(true, 0);
+    await playMovie(r, EPISODE);
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.durationSeconds !== undefined);
+    r.avplay.tick((view.durationSeconds - 50) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    r.controller.showUpNext();
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(upNext(r).countdown, 50);
+    r.avplay.tick((view.durationSeconds - 0.3) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 2, "the next episode starts");
+    r.controller.destroy();
+});
+
 test("a Shuffle pick's pre-end countdown reaching the plan's end advances the Shuffle once (#1051)", async () => {
     const r = await shufflePreEnd(true);
     r.avplay.tick((r.durationSeconds - 0.3) * 1000);
