@@ -195,15 +195,15 @@ S95C checks on 16 and 22 Nov 2026 (#529, main `2ccaadf3`) found the `<audio>` el
 
 General's HOME AND LIBRARY ROWS section sits above TOP MENU, as in Apple's `TVGeneralSettingsView.swift:125-143` (silo-apple `b4da090b`).
 It lists Home, then each library the profile sees (hidden libraries are left out), each with the value Customize Rows.
-Apple's footer, `Reorder, hide, and add rows on Home and library pages.` (`home.customize.settingsDescription`), promises Add Row, so it is left out until Add Row ships (#1014).
+Apple's footer line, `Reorder, hide, and add rows on Home and library pages.` (`home.customize.settingsDescription`), follows them.
 Select opens the rows editor (`src/ui/rowsEditor.ts`), a full-screen page over Settings ported from `TVHomeCustomizeOverlay.swift`.
 The editor's logic is a pure reducer (`src/ui/rowsEditorState.ts`); the page draws it and sends its keys to it.
 
 - Opening reads the page's rows and saved overrides (`getProfileSectionSettings`, `listProfileSectionOverrides`, [native-api-v2.md](native-api-v2.md#profile-sections)).
-  While they load the page shows Loading and Done; a failed read shows its error with Retry and Done.
+  While they load the page shows Loading with Add Row, Options and Done; a failed read shows its error with Retry and Done.
 - Each row shows up to four posters from the rows the page last loaded (never a new read), a film symbol when none are in memory, its title, Server or Yours, and its item count.
   Episode stills follow the profile's spoiler setting.
-- The footer holds Hidden Rows (n), only while a row is hidden, and Done.
+- The footer holds Add Row, Hidden Rows (n) (only while a row is hidden), Options (Home Options on Home) and Done.
   Hidden Rows lists the hidden rows under the visible ones; Select on a hidden row shows it again.
 - Select grabs a row, Up and Down slide it through the visible rows, Select drops it and Back puts it back.
   Hidden rows keep their place in the page order.
@@ -215,10 +215,44 @@ The editor's logic is a pure reducer (`src/ui/rowsEditorState.ts`); the page dra
   Either way, changes made while that save was out are replayed on the server's order and saved next, as Apple's `pendingEdits`.
 - Back or Done leaves once the saves settle, staying open once when a save failed since the last Done so its error is seen.
   Focus returns to the Settings row that opened the editor.
-- When Settings closes after a save, Home and library pages read their rows again (the browse cache is cleared and their routes marked stale).
+- When Settings closes after a save or a reset, Home and library pages read their rows again (the browse cache is cleared and their routes marked stale).
 
-Add Row, Home Options (Next Up mode, New Releases First, Hide Watched Items) and Reset to Server Default are #1014.
-Apple draws a recipe-specific symbol on an empty filmstrip; Tizen draws one film symbol.
+### Add Row
+
+Add Row (`src/ui/addRowModal.ts`, data in `src/ui/addRowCatalog.ts`) is Apple's `TVAddRowModal`: a full-screen page with Done, the editor's save error, and three tabs.
+It opens on the Rows tab with focus there, reads all three sources each time it opens, and Back or Done returns focus to Add Row.
+
+- **Rows** lists the server's row recipes (`listSectionRecipes`), each preset once, grouped under Keep Watching, What's New, Popular, For You and Moods & Discovery, then any other category.
+  Admin-only recipes, collection rows and Next Up (which Next Up Mode governs) are left out.
+  When the read fails or lists nothing, Apple's curated recipes stand in, in Apple's English.
+- **Your Collections** lists the profile's collections and those shared with it (`listCollections`, `GET /collections`).
+- **Server Collections** lists the collections of each library the profile sees, or of the page's own library on a library page (`getLibraryCollections`), sorted by title with the library's name and item count.
+  A household member's personal collection shown in a library's personal group is offered here and saved as a personal collection; the profile's own are left to Your Collections.
+- Each tab shows Loading, its error with Retry, or No Collections in place of its cards; a failed library keeps the others listed above its error.
+- Select on a card adds its row at once, after the page's highest position, and marks the card added; a card already on the page (a visible row of that recipe and settings, or that pinned collection) adds nothing.
+  A hidden row of the same recipe or collection and title is shown again instead of added twice.
+  The add is an edit like the others: a refused or lost save replays it, with the same row id, on the rows the server holds.
+
+### Options
+
+Options opens Apple's popover, titled Options, with focus on its first enabled row.
+Right on a row with a chevron opens its submenu and Left or Back leaves it onto that row; Back from Options returns focus to their pill.
+
+- On Home, the first three rows are Home Options, read and written through Settings' own state (`SettingsState`, `src/ui/settingsState.ts`) at the profile scope:
+  - **Next Up Mode** (`ui.next_up_mode`) opens a submenu of With Continue Watching and Separate Row; choosing one saves it and closes Options.
+  - **New Releases First** (`ui.next_up_new_releases_first`) and **Hide Watched Items** (`home.hide_watched_items`) switch at Select and keep Options open.
+  - Each row is dimmed whenever Settings would dim its own rows: before Settings has read the profile's settings, while a settings change is out or awaiting Retry, or when the server's contract does not offer the key.
+    The manifest lists `home.hide_watched_items` for other platforms only; Apple TV edits it, so Tizen offers it as a profile setting too.
+  - After a Settings error, a Retry row heads Options with the error under it.
+- **Reset to Server Default** opens Apple's confirmation submenu, Reset Layout, which sends `resetProfileSectionOverrides` (`DELETE /profile/sections?scope=`).
+  It waits for a save that is out, takes no edits and does not leave while it runs, then reads the page's rows again with focus on Options.
+  A refused reset keeps the edits not yet sent and replays them on the rows read again; a reset whose answer was lost drops them.
+- A library page's Options hold only Reset to Server Default.
+
+Apple draws a recipe-specific symbol on an empty filmstrip and on each recipe card; Tizen draws one film symbol and one rows symbol.
+Apple keeps Home Options' error in the editor's banner too; Settings' error covers every setting, so Tizen shows it only on Options' Retry row.
+Apple reloads Home Options when they open after a failure; Tizen leaves that to the Retry row.
+Done does not wait for a Home Options change still out, where Apple's does; the change finishes in Settings, which shows its result.
 A failed save ends a grab, where Apple keeps the drag draft ([#1032](https://github.com/Artic0din/Auger-Tizen/issues/1032)).
 A replayed drop lands beside the rows it was dropped between, as Apple's `applyingDragPlacement`, but without Apple's stack of rows crossed on the way, which Apple tries when the preferred neighbour is gone.
 
