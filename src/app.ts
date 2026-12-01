@@ -25,6 +25,8 @@ export interface AppOptions {
     readonly diagnostics?: DiagnosticsDeviceInfo;
     readonly player: PlayerPlatform | undefined;
     readonly exit: () => void;
+    /** Browse's `allowAudiobooks`. The Samsung TV app leaves it unset; only tests of the hidden audiobook code set it. */
+    readonly allowAudiobooks?: boolean;
 }
 
 export interface SiloApp { destroy(): void; }
@@ -329,6 +331,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
         const content = mountBrowse(root, {
             server,
             diagnostics,
+            ...(options.allowAudiobooks === true ? { allowAudiobooks: true } : {}),
             sendDiagnostics: (collector, signal, category) => sendDiagnosticsReportFor(collector.reportFor(category), activeCore.fetch, { signal }),
             profileName: active.profile.name,
             ...(avatar === undefined ? {} : { profileAvatarUrl: avatar }),

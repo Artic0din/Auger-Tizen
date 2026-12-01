@@ -1,6 +1,7 @@
 # Audiobook playback
 
 Audiobooks play natively on Samsung TV through AVPlay under protocol V3 while keeping video playback and video continuations isolated ([#55](https://github.com/Artic0din/Auger-Tizen/issues/55)).
+The shipped app keeps this code unreachable: Browse shows audiobooks only with its `allowAudiobooks` option, which the app leaves off ([Show Audiobooks](../settings.md#show-audiobooks)).
 
 ## Engine and progress synchronization
 

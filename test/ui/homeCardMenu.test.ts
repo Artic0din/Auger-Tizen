@@ -63,7 +63,8 @@ async function start(tv: Tv, catalog = new HomeMenuFake()): Promise<HomeMenuFake
     await tv.jump(5000);
     await tv.eventually(async () => await tv.page.evaluate(() => window.browseHarness.loginPhase === "signed_in"), "login");
     await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
-    await tv.page.evaluate(() => window.browseHarness.mount());
+    // The menus cover the audiobook card too, which only an opted-in Browse shows.
+    await tv.page.evaluate(() => { window.browseHarness.allowAudiobooks = true; window.browseHarness.mount(); });
     await tv.page.locator('[data-section="continue_watching"] .browse-card').first().waitFor();
     await homeDetailsRead(tv);
     // A late Home answer repaints the rows and swaps the card the test is about to hold; no test holds a reply before this returns.

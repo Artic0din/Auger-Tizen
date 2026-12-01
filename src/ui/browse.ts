@@ -17,9 +17,9 @@ import { requestsView, type RequestsSource } from "./requests.ts";
 import { createRequests } from "./requestsModule.ts";
 import { RequestRecordMenu } from "./requestRecordMenu.ts";
 import type { RequestSpec } from "../api/http.ts";
-import { operations } from "../api/operations.ts";
+import { operations as apiOperations } from "../api/operations.ts";
 import type { Audiobook } from "../contracts/v2/audiobooks.ts";
-import { ShowAudiobooks } from "./audiobookPreference.ts";
+import { ShowAudiobooks, withoutAudiobookCards, withoutAudiobookItemCollections, withoutAudiobookRows } from "./audiobookPreference.ts";
 import { boxSetOperations } from "../api/boxSetOperations.ts";
 import { BoxSetRowState } from "./boxSetRow.ts";
 import { ItemCollectionsRowState } from "./itemCollectionsRow.ts";
@@ -123,6 +123,8 @@ export interface BrowseOptions {
     readonly keyManager?: TizenKeyManager;
     /** Replaces the `<audio>` element behind theme music. For tests. */
     readonly themeOutput?: (grant: ThemePlayback) => ThemeAudioOutput;
+    /** Shows audiobooks: the Audiobooks tab and its Settings, filters, and cards. The Samsung TV app leaves it off, so its audiobook code stays unreachable. */
+    readonly allowAudiobooks?: boolean;
 }
 
 export interface Browse {
@@ -203,6 +205,24 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     if (session.activeProfile === undefined) {
         throw new Error("mountBrowse needs a selected profile");
     }
+    const allowAudiobooks = options.allowAudiobooks === true;
+    let knownAudiobookLibraryIds: ReadonlySet<string> = new Set();
+    const audiobookLibraryIds = (): ReadonlySet<string> => {
+        const ids = new Set(knownAudiobookLibraryIds);
+        for (const list of [pendingHomeLibraries, home?.kind === "home" ? home.data?.libraries : undefined, cache?.peek(apiOperations.listUserLibraries())]) {
+            if (list === undefined) continue;
+            for (const library of list) if (library.type === "audiobooks") ids.add(library.id);
+        }
+        return ids;
+    };
+    const hideAudiobooks = <T>(spec: RequestSpec<T>, strip: (value: T) => T): RequestSpec<T> => allowAudiobooks ? spec : { ...spec, decode: raw => strip(spec.decode(raw)) };
+    // Catalog reads below go through these specs, so a hidden audiobook card or audiobook-library collection never reaches a row, grid or cache peek; the cache keeps the raw answer.
+    const operations: typeof apiOperations = allowAudiobooks ? apiOperations : {
+        ...apiOperations,
+        listHomeSections: (...args) => hideAudiobooks(apiOperations.listHomeSections(...args), sections => withoutAudiobookRows(sections, audiobookLibraryIds())),
+        recommendations: (...args) => hideAudiobooks(apiOperations.recommendations(...args), sections => withoutAudiobookRows(sections, audiobookLibraryIds())),
+        queryCatalogItems: (...args) => hideAudiobooks(apiOperations.queryCatalogItems(...args), withoutAudiobookCards),
+    };
     let profileName = options.profileName ?? "Profiles";
     let profileAvatarUrl = options.profileAvatarUrl;
     let profileAvatarText = options.profileAvatarText;
@@ -238,7 +258,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     let activeBrowse: Pages | undefined;
     let activePersonal: object | undefined;
     const personalSnapshots = new WeakMap<Extract<Route, { kind: "personal" }>, SectionSnapshot>();
-    const showAudiobooks = new ShowAudiobooks(options.publicStorage, `silo.nav.showAudiobooks:${JSON.stringify([server.server.serverId, session.account?.id ?? "", session.activeProfile.id])}`);
+    // Without allowAudiobooks the stored `nav.show_audiobooks` choice is never read, so no earlier opt-in brings the tab back.
+    const showAudiobooks = allowAudiobooks ? new ShowAudiobooks(options.publicStorage, `silo.nav.showAudiobooks:${JSON.stringify([server.server.serverId, session.account?.id ?? "", session.activeProfile.id])}`) : undefined;
     const stillWatching = new StillWatchingPreference(options.publicStorage, `silo.player.stillWatchingThreshold:${JSON.stringify([server.server.serverId, session.account?.id ?? "", session.activeProfile.id])}`);
     const playerSettings = new PlayerSettingsFlusher(sessionPlayerSettingsTransport(session), clock, {
         scopeId: () => JSON.stringify([server.server.serverId, session.account?.id ?? "", session.activeProfile?.id ?? ""]),
@@ -691,7 +712,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         },
     });
     /** Apple SearchView.audiobooksAvailable on tvOS: the opt-in is on and the profile can see an audiobook library. */
-    const audiobooksInSearch = (): boolean => showAudiobooks.value && (pendingHomeLibraries ?? []).some(library => library.type === "audiobooks");
+    const audiobooksInSearch = (): boolean => showAudiobooks?.value === true && (pendingHomeLibraries ?? []).some(library => library.type === "audiobooks");
     const makeSearchRoute = (): Extract<Route, { kind: "search" }> => {
         let searchRoute!: Extract<Route, { kind: "search" }>;
         searchRoute = newRoute({
@@ -1201,6 +1222,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         ]).then(([libraries, hidden]) => {
             if (signal.aborted || torn || current.kind !== "home") return;
             homeLibrariesFailed = false;
+            knownAudiobookLibraryIds = new Set(libraries.filter(library => library.type === "audiobooks").map(library => library.id));
             const hadAudiobooks = audiobooksInSearch();
             const visible = visibleLibraries(libraries, hidden);
             rememberLibraryTabs(visible);
@@ -1211,7 +1233,13 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             // Library tabs fill the bar while Home is still the empty loading page (TVMainTabView
             // seeds them before sections; waiting for rows left the bar short).
             const focus = host.focused();
-            if (current.data !== undefined) current.data = { ...current.data, libraries: visible };
+            let homeSectionsChanged = false;
+            if (current.data !== undefined) {
+                const prevSections = current.data.sections;
+                const nextSections = allowAudiobooks ? prevSections : withoutAudiobookRows(prevSections, audiobookLibraryIds());
+                homeSectionsChanged = nextSections.length !== prevSections.length || nextSections.some((section, index) => section !== prevSections[index]);
+                current.data = { ...current.data, libraries: visible, sections: nextSections };
+            }
             shell.update(visible);
             const shown = top();
             if (audiobooksChanged && shown?.kind === "personal" && shown.source === "favorites") {
@@ -1231,7 +1259,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             const shownShell = shown?.kind === "home" || shown?.kind === "for_you" || shown?.kind === "library" || shown?.kind === "personal" || shown?.kind === "calendar";
             // Library views (for serverLibrary/canShuffle) and Favorites after an audiobooks change rebuild body content;
             // other shell routes only need chrome/zone sync so Home DOM stays intact when a dropdown is open.
-            const needsFullRender = shown?.kind === "library" || (audiobooksChanged && shown?.kind === "personal" && shown.source === "favorites");
+            const needsFullRender = shown?.kind === "library" || (homeSectionsChanged && shown === current) || (audiobooksChanged && shown?.kind === "personal" && shown.source === "favorites");
             if (!playing && shownShell && settingsScreen === undefined && !cardActions.active) {
                 if (needsFullRender) render(focus);
                 else refreshChrome(focus);
@@ -1465,11 +1493,11 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             const snapshot = await readSectionCatalog(
                 effectivePrevious,
                 effectiveAppend,
-                async cursor => read(readPersonalPage(current.source, activeFilter, cursor, rawItems => {
+                async cursor => read(hideAudiobooks(readPersonalPage(current.source, activeFilter, cursor, rawItems => {
                     if (!elsewhere && otherFilters.length > 0 && rawItems.some(card => otherFilters.some(other => matchesPersonalFilter(card, other)))) {
                         elsewhere = true;
                     }
-                }), signal),
+                }), withoutAudiobookCards), signal),
                 signal,
             );
             if (snapshot.unavailable) throw new ApiError({ kind: "http", status: 404, retryAfterSeconds: undefined });
@@ -1667,10 +1695,11 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     return { data, artworkQuery };
                 }, ({ data, artworkQuery }) => {
                     if (current.discovery !== undefined) {
-                        current.discovery.data = data;
+                        const shown = allowAudiobooks ? data : { ...data, sections: withoutAudiobookRows(data.sections, audiobookLibraryIds()) };
+                        current.discovery.data = shown;
                         if (current.discovery.mode === "Recommended") {
                             libraryArtworkAttempts.set(current, artworkQuery);
-                            presentEnrichment(data.sections.filter(section => section.featured !== true), false);
+                            presentEnrichment(shown.sections.filter(section => section.featured !== true), false);
                             queueMicrotask(upgradeLibraryArtwork);
                         }
                     }
@@ -1698,7 +1727,14 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                         current.data.boxSet = row;
                         titleRowWork.push(row);
                     }
-                    const collections = new ItemCollectionsRowState(session, current.id, current.libraryId, () => titlePage.supports("itemCollections"), changed);
+                    const collections = new ItemCollectionsRowState(
+                        session,
+                        current.id,
+                        current.libraryId,
+                        () => titlePage.supports("itemCollections"),
+                        changed,
+                        allowAudiobooks ? undefined : read => withoutAudiobookItemCollections(read, audiobookLibraryIds()),
+                    );
                     collections.restore(previousCollections);
                     collections.open = card => { if (top() === current && !playing) openCollection(card, undefined); };
                     current.data.collections = collections;
@@ -2086,7 +2122,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             push(personRoute);
             return;
         }
-        if (destination.kind === "audiobook") { push(newRoute({ kind: "audiobook", id: destination.id, title: destination.title, ...(destination.seed === undefined ? {} : { seed: destination.seed }), data: undefined })); return; }
+        if (destination.kind === "audiobook") { if (!allowAudiobooks) return; push(newRoute({ kind: "audiobook", id: destination.id, title: destination.title, ...(destination.seed === undefined ? {} : { seed: destination.seed }), data: undefined })); return; }
         push(destination.kind === "item"
             ? newRoute({ kind: "item", id: destination.id, title: destination.title, ...(destination.seriesContext === undefined ? {} : { seriesContext: destination.seriesContext }), ...(destination.seed === undefined ? {} : { seed: destination.seed }), ...(destination.fromRelated === true ? { fromRelated: true } : {}), ...(destination.libraryId === undefined ? {} : { libraryId: destination.libraryId }), data: undefined })
             : newRoute({ kind: "season", ...(destination.id === undefined ? {} : { id: destination.id }), ...(destination.episodeId === undefined ? {} : { episodeId: destination.episodeId }), seriesId: destination.seriesId, seasonNumber: destination.seasonNumber, title: destination.title, data: undefined }));
@@ -2569,7 +2605,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     browseStack.publish({ kind: "catalog.changed" });
                 }
                 container.hidden = false;
-                shell.setShowAudiobooks(showAudiobooks.value);
+                shell.setShowAudiobooks(showAudiobooks?.value === true);
                 presentation.reload();
                 resolutionCap.reload();
                 void navigation.reload();
@@ -2597,7 +2633,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 if (spoilersBeforeSettings?.hidesImages !== spoilersAfterSettings?.hidesImages || spoilersBeforeSettings?.hidesOverviews !== spoilersAfterSettings?.hidesOverviews) shell.repaint();
                 probeWatchParty();
             }, server.profileLaunch, {
-                showAudiobooks,
+                ...(showAudiobooks === undefined ? {} : { showAudiobooks }),
                 stillWatching,
                 playerSettings,
                 profileName,
@@ -2608,7 +2644,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 serverName: cachedBranding(options.publicStorage, context.baseUrl)?.serverName,
                 removesServer: () => signOutRemovesServer(() => server.accounts.directory.list(), context.baseUrl),
                 homeRows: {
-                    libraries: () => (home.kind === "home" ? home.data?.libraries : undefined) ?? visibleLibraries(cache.peek(operations.listUserLibraries()) ?? [], cache.peek(operations.hiddenLibraries()) ?? []),
+                    libraries: () => ((home.kind === "home" ? home.data?.libraries : undefined) ?? visibleLibraries(cache.peek(operations.listUserLibraries()) ?? [], cache.peek(operations.hiddenLibraries()) ?? []))
+                        .filter(library => allowAudiobooks || library.type !== "audiobooks"),
                     sections: scope => scope.kind === "home"
                         ? (home.kind === "home" ? home.data?.sections : undefined) ?? cache.peek(operations.listHomeSections()) ?? []
                         : browseStack.entries().flatMap(entry => entry.kind === "library" && entry.library.id === scope.libraryId ? entry.discovery?.data?.sections ?? [] : []),
@@ -2679,7 +2716,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     shell.rowChangeRead = () => { if (enrichedScene()) homeDetails.readNow(); };
     // This profile's last bar, or no library tabs when it has none. An empty
     // update here would drop Movies and Series that a later failed read should keep.
-    shell.setShowAudiobooks(showAudiobooks.value);
+    shell.setShowAudiobooks(showAudiobooks?.value === true);
     shell.update(pendingHomeLibraries ?? []);
     void navigation.reload();
     void requests.probe();

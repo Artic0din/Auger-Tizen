@@ -99,8 +99,7 @@ test("General offers Customize Rows for Home and each visible library, and the e
             ["customize-rows:home", "Home", "Customize Rows"],
             ["customize-rows:12", "Movies", "Customize Rows"],
             ["customize-rows:13", "Shows", "Customize Rows"],
-            ["customize-rows:14", "Audiobooks", "Customize Rows"],
-        ], "the hidden Archive library is not offered");
+        ], "neither the hidden Archive library nor, with audiobooks hidden, the Audiobooks library is offered");
         assert.equal(await tv.page.locator(".settings-section-header", { hasText: "HOME AND LIBRARY ROWS" }).count(), 1);
         assert.equal(await tv.page.locator(".settings-value", { hasText: "Reorder, hide, and add rows on Home and library pages." }).count(), 1, "the group's footer line, as TVGeneralSettingsView.swift:143");
         const before = tv.fake.requests.length;

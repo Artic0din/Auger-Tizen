@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { operations } from "../../src/api/operations.ts";
-import { decodeCard, type Card, type UserLibrary } from "../../src/contracts/v2/catalog.ts";
+import { decodeCard, type Card, type HomeSection, type SectionCollectionCard, type UserLibrary } from "../../src/contracts/v2/catalog.ts";
 import { decodeCatalogQueryPage } from "../../src/contracts/v2/discovery.ts";
 import { translate } from "../../src/i18n/translate.ts";
-import { ShowAudiobooks } from "../../src/ui/audiobookPreference.ts";
+import { ShowAudiobooks, withoutAudiobookCards, withoutAudiobookItemCollections, withoutAudiobookRows } from "../../src/ui/audiobookPreference.ts";
 import { browseCardDestination, destinationOf, searchScope, visibleLibraries } from "../../src/ui/browseModel.ts";
 import { homeRowLayout } from "../../src/ui/browseViews.ts";
 import { libraryScope } from "../../src/ui/libraryDiscovery.ts";
@@ -110,4 +110,42 @@ test("Show Audiobooks is off until chosen, kept per profile, and survives unusab
     const session = new ShowAudiobooks(broken, "x");
     session.set(true);
     assert.equal(session.value, true, "the choice holds for this run");
+});
+
+test("hidden audiobooks leave rows and pages without audiobook cards, dropping only rows that filtering emptied", () => {
+    const book = card("audiobook");
+    const movie = { ...card("movie"), id: "movie:m1" };
+    const audioCollection: SectionCollectionCard = { id: "c1", source: "library", title: "Audio Shelf", posterUrl: undefined, posterThumbhash: undefined, backdropUrl: undefined, backdropThumbhash: undefined, itemCount: 1, libraryId: "14", creatorProfileId: undefined };
+    const movieCollection: SectionCollectionCard = { ...audioCollection, id: "c2", title: "Movie Shelf", libraryId: "12" };
+    const userCollection: SectionCollectionCard = { ...audioCollection, id: "c3", source: "user", title: "Personal", libraryId: undefined };
+    const row = (id: string, items: Card[], extra: Partial<HomeSection> = {}): HomeSection => ({ id, sectionType: "recently_added", title: id, items, ...extra });
+    const untouched = row("movies", [movie], { totalCount: 5 });
+    const audiobookLibs = new Set(["14"]);
+    const shown = withoutAudiobookRows([
+        row("listen", [book], { totalCount: 1 }),
+        row("mixed-whole", [movie, book], { totalCount: 2 }),
+        row("mixed-partial", [movie, book], { totalCount: 10 }),
+        untouched,
+        row("empty", []),
+        row("audio-collections", [], { sectionType: "collection_posters", collections: [audioCollection] }),
+        row("mixed-collections", [book], { sectionType: "collection_posters", collections: [audioCollection, movieCollection, userCollection] }),
+    ], audiobookLibs);
+    assert.deepEqual(shown.map(section => [section.id, section.items.map(item => item.id), section.totalCount, section.collections?.map(c => c.id)]), [
+        ["mixed-whole", ["movie:m1"], 1, undefined],
+        ["mixed-partial", ["movie:m1"], undefined, undefined],
+        ["movies", ["movie:m1"], 5, undefined],
+        ["empty", [], undefined, undefined],
+        ["mixed-collections", [], undefined, ["c2", "c3"]],
+    ]);
+    assert.equal(shown[2], untouched, "a row with no audiobook is passed through");
+    const page = { items: [book, movie], nextCursor: "n", total: 2, totalExact: true };
+    assert.deepEqual(withoutAudiobookCards(page), { items: [movie], nextCursor: "n", total: 2, totalExact: false });
+    const videoPage = { ...page, items: [movie] };
+    assert.equal(withoutAudiobookCards(videoPage), videoPage);
+
+    const itemColls = withoutAudiobookItemCollections({ cards: [audioCollection, userCollection], preview: [book, movie] }, audiobookLibs);
+    assert.deepEqual(itemColls.cards.map(c => c.id), ["c3"]);
+    assert.deepEqual(itemColls.preview.map(item => item.id), ["movie:m1"]);
+    const videoOnlyColls = { cards: [movieCollection], preview: [movie] };
+    assert.equal(withoutAudiobookItemCollections(videoOnlyColls, audiobookLibs), videoOnlyColls);
 });

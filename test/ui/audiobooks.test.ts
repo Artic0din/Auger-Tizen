@@ -7,6 +7,7 @@ import { mkdir } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import type { Browser, Route } from "playwright";
 import { FakeAudiobooks } from "../native/support/fakeAudiobooks.ts";
+import { FakeSettings } from "../native/support/fakeSettings.ts";
 import { problem } from "../native/support/fakeSilo.ts";
 import { selectLibraryMode } from "./support/library.ts";
 import { afterPaint, launchBrowser, openTv, type Tv } from "./support/tv.ts";
@@ -20,7 +21,8 @@ let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser.close(); });
 
-function audiobookTest(name: string, body: (tv: Tv, catalog: FakeAudiobooks) => Promise<void>, setup?: (catalog: FakeAudiobooks) => void): void {
+/** Mounts Browse with `allowAudiobooks`, which the app never passes, unless `allowAudiobooks` is false. */
+function audiobookTest(name: string, body: (tv: Tv, catalog: FakeAudiobooks) => Promise<void>, setup?: (catalog: FakeAudiobooks) => void, allowAudiobooks = true): void {
     test(name, async () => {
         const tv = await openTv(browser, { app: "browse" });
         try {
@@ -34,7 +36,7 @@ function audiobookTest(name: string, body: (tv: Tv, catalog: FakeAudiobooks) => 
             await tv.jump(5000);
             await tv.eventually(async () => (await tv.page.evaluate(() => window.browseHarness.loginPhase)) === "signed_in", "sign-in");
             assert.equal(await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner")), "selected");
-            await tv.page.evaluate(() => window.browseHarness.mount());
+            await tv.page.evaluate(allow => { window.browseHarness.allowAudiobooks = allow; window.browseHarness.mount(); }, allowAudiobooks);
             await showing(tv, "home");
             await body(tv, catalog);
             assert.deepEqual(tv.console, [], "the page logs nothing");
@@ -491,6 +493,104 @@ audiobookTest("the Audiobooks library Browse grid offers only audiobook filter f
     assert.equal(query?.body?.type, undefined);
     assert.deepEqual(query?.body?.groups, [{ match: "any", rules: [{ field: "author", op: "is", value: "Brandon Sanderson" }] }]);
 });
+
+/** For You with an all-audiobook row and a row that mixes a movie with an audiobook. */
+function audiobookRecommendations(catalog: FakeAudiobooks): void {
+    const route = catalog.route.bind(catalog);
+    catalog.route = (method, path, profile, body) => new URL(path, "https://fake.invalid").pathname === "/recommendations/discover"
+        ? { status: 200, body: { items: [
+            { type: "popular", title: "Listen Again", kind: "popular", items: [{ content_id: TIDE, type: "audiobook", title: "The Tide Owes" }] },
+            { type: "top-rated", title: "Mixed Picks", kind: "top-rated", items: [{ content_id: "movie:m0001", type: "movie", title: "Movie 0001" }, { content_id: "audiobook:dune", type: "audiobook", title: "Dune" }] },
+        ] } }
+        : route(method, path, profile, body);
+}
+
+audiobookTest("without allowAudiobooks, as the app mounts Browse, no audiobook shows anywhere, even with Show Audiobooks stored on (#1079)", async tv => {
+    new FakeSettings(tv.fake);
+    await showAudiobooks(tv);
+    await tv.page.locator('.skyline-roots [data-focus="audiobooks"]').waitFor();
+    await tv.page.locator(`[data-view="home"] [data-section="shelf"] [data-focus="${TIDE}"]`).waitFor();
+    // The stored choice stays "true"; a mount without the opt-in must ignore it.
+    await tv.page.evaluate(() => { window.browseHarness.destroy(); window.browseHarness.allowAudiobooks = false; window.browseHarness.mount(); });
+    await tv.page.locator('[data-view="home"] .browse-card').first().waitFor();
+
+    assert.equal(await tv.page.locator('.skyline-roots [data-focus="audiobooks"]').count(), 0, "no Audiobooks tab");
+    assert.ok(!(await tv.page.locator(".skyline-roots [data-focus]").allInnerTexts()).includes("Audiobooks"));
+    assert.equal(await tv.page.locator('[data-view="home"] [data-section="listen"], [data-view="home"] [data-section="shelf"]').count(), 0, "audiobook-only rows are dropped");
+    assert.equal(await tv.page.locator('.browse [data-focus^="audiobook:"]').count(), 0, "no audiobook card on Home");
+
+    await tv.page.locator('[data-focus="profiles"]').click();
+    await tv.page.locator('[data-focus="settings"]').click();
+    await tv.page.locator('[data-focus="customize-rows:home"]').waitFor();
+    assert.equal(await tv.page.locator('[data-focus="show-audiobooks"]').count(), 0, "no Show Audiobooks switch");
+    assert.ok(!(await tv.page.locator(".settings-section-header").allTextContents()).includes("TOP MENU"));
+    assert.equal(await tv.page.locator('[data-focus="customize-rows:14"]').count(), 0, "no audiobook library under Customize Rows");
+    assert.ok(await tv.page.locator('[data-focus^="customize-rows:"]').count() > 1, "video libraries stay under Customize Rows");
+    await tv.page.locator('[data-focus="playback"]').click();
+    await tv.page.locator('[data-focus="seek-back"]').waitFor();
+    assert.equal(await tv.page.locator('[data-focus="audiobook-seek-back"], [data-focus="audiobook-seek-forward"]').count(), 0, "no audiobook skip intervals");
+    assert.ok(!(await tv.page.locator(".settings-section-header").allTextContents()).includes("AUDIOBOOKS"));
+    await leaveSettings(tv);
+
+    await tv.page.locator('[data-focus="search"]').click();
+    assert.equal(await tv.page.locator("#browse-search").getAttribute("placeholder"), "Search movies and series...");
+    await tv.page.fill("#browse-search", "Dune"); await tv.remote(IME_DONE);
+    await tv.page.getByText("Try a different search term").first().waitFor();
+    assert.equal(await tv.page.locator('[data-focus="search-filter:audiobook"]').count(), 0, "no Audiobooks Search filter");
+    const types = tv.fake.requests.filter(request => request.path.startsWith("/catalog?")).map(request => new URL(request.path, "https://fake.invalid").searchParams.get("type"));
+    assert.ok(types.length > 0 && types.every(type => type === "video" || type === "video_with_episodes"), `search names a video scope, got ${types.join()}`);
+});
+
+for (const allowAudiobooks of [false, true]) audiobookTest(`For You ${allowAudiobooks ? "keeps" : "drops"} audiobook cards and audiobook-only rows ${allowAudiobooks ? "with" : "without"} allowAudiobooks (#1079)`, async tv => {
+    await tv.page.locator('[data-focus="for_you"]').click();
+    await tv.page.locator('[data-view="for_you"] [data-focus="movie:m0001"]').first().waitFor();
+    assert.equal(await tv.page.getByText("Listen Again", { exact: true }).count() > 0, allowAudiobooks, "the all-audiobook row");
+    assert.ok(await tv.page.getByText("Mixed Picks", { exact: true }).count() > 0, "a row with a video card stays");
+    assert.equal(await tv.page.locator('.browse [data-focus^="audiobook:"]').count() > 0, allowAudiobooks, "audiobook cards");
+}, audiobookRecommendations, allowAudiobooks);
+
+audiobookTest("hidden audiobooks drop stale mixed-row Explore All, audiobook library collection rows, and Details collection audiobook previews (#1079)", async tv => {
+    await tv.page.locator('[data-section="mixed-two"] [data-focus="movie:m0001"]').waitFor();
+    assert.equal(await tv.page.locator('[data-section="mixed-two"] [data-focus^="audiobook:"]').count(), 0);
+    assert.equal(await tv.page.locator('[data-section="mixed-two"] [data-focus="expand:mixed-two"]').count(), 0, "stripped mixed row does not spawn a false Explore all card");
+    await tv.eventually(async () => await tv.page.getByText("Audio Collections Only", { exact: true }).count() === 0, "audiobook-library-only collection row is removed once libraries load");
+    assert.equal(await tv.page.locator('[data-focus="collection:library:c-audio"]').count(), 0, "audiobook library collection card is hidden");
+    assert.equal(await tv.page.locator('[data-focus="collection:library:c-movies"]').count(), 1, "video library collection card stays");
+
+    await tv.page.locator('[data-section="mixed-two"] [data-focus="movie:m0001"]').click();
+    await tv.page.locator('[data-detail-section="collections"]').waitFor();
+    assert.equal(await tv.page.locator('[data-detail-section="collections"] [data-focus^="audiobook:"]').count(), 0, "audiobook preview cards stay out of Details collection rows");
+    assert.equal(await tv.page.locator('[data-detail-section="collections"] [data-focus="movie:m0002"]').count(), 1, "video preview card stays in Details collection row");
+}, catalog => {
+    catalog.searchCapabilities = { ...catalog.searchCapabilities, item_collections: true };
+    const household = catalog.households.get("p-owner");
+    assert.ok(household !== undefined);
+    household.sections.push(
+        { id: "mixed-two", sectionType: "continue_watching", title: "Mixed Two", items: ["movie:m0001", "audiobook:dune"], totalCount: 2 },
+        { id: "audio-colls", sectionType: "collection_posters", title: "Audio Collections Only", items: [], collections: [{ id: "c-audio", source: "library", title: "Book Series", item_count: 3, library_id: "14" }] },
+        { id: "mixed-colls", sectionType: "collection_posters", title: "Mixed Collections", items: [], collections: [
+            { id: "c-audio", source: "library", title: "Book Series", item_count: 3, library_id: "14" },
+            { id: "c-movies", source: "library", title: "Film Series", item_count: 2, library_id: "12" },
+        ] },
+    );
+    const route = catalog.route.bind(catalog);
+    catalog.route = (method, path, profile, body) => {
+        const pathname = new URL(path, "https://fake.invalid").pathname;
+        if (pathname === "/catalog/items/movie%3Am0001/collections") {
+            return {
+                status: 200,
+                body: {
+                    items: [{ id: "u-mix", source: "user", title: "Shared List", item_count: 2 }],
+                    preview_items: [
+                        { content_id: "audiobook:dune", type: "audiobook", title: "Dune" },
+                        { content_id: "movie:m0002", type: "movie", title: "Movie 0002" },
+                    ],
+                },
+            };
+        }
+        return route(method, path, profile, body);
+    };
+}, false);
 
 audiobookTest("with Show Audiobooks off, Search offers no Audiobooks filter and keeps to a video scope", async tv => {
     await tv.page.locator('[data-focus="search"]').click();
