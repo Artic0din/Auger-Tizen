@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.25.0] - 2026-12-01
+
+### Features
+
+- **Home**: Reorder and hide rows in a Settings rows editor ([#1031](https://github.com/Artic0din/Auger-Tizen/pull/1031), [`6015b776`](https://github.com/Artic0din/Auger-Tizen/commit/6015b776))
+
+### Fixes
+
+- **Playback**: Show playback errors in a centred card as tvOS does ([#1016](https://github.com/Artic0din/Auger-Tizen/pull/1016), [`dd6373e9`](https://github.com/Artic0din/Auger-Tizen/commit/dd6373e9))
+
 ## [0.24.0] - 2026-12-01
 
 ### Features
