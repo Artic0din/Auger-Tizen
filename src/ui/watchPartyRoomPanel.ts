@@ -161,10 +161,25 @@ function reconcile(live: Element, fresh: Element, kept: Map<Element, HTMLElement
             return live;
         }
     }
-    // Controls and control-free parts (an image's fallback) carry listeners from their own draw, so they are kept whole or replaced, never patched.
+    // A control marked data-live-action reads the room when pressed, so it can take its new text and state in place and keep focus.
+    if (before !== undefined && live.matches("[data-live-action]") && fresh.matches("[data-live-action]") && live.getAttribute("data-focus") === fresh.getAttribute("data-focus")) return update(live, fresh, before.shell, markup, kept);
+    // Other controls and control-free parts (an image's fallback) carry listeners from their own draw, so they are kept whole or replaced, never patched.
     if (before?.shell !== shellOf(fresh) || fresh.matches("[data-focus]") || !hasControl(live) || !hasControl(fresh)) return adopt(fresh);
     reconcileChildren(live, fresh, kept);
     drawn.set(live, { markup, shell: before.shell });
+    return live;
+}
+
+/** Changes only what the two draws differ in, so state the page added since (data-pressed while Select is held) stays. */
+function update(live: Element, fresh: Element, shell: string, markup: string, kept: Map<Element, HTMLElement>): Element {
+    const template = document.createElement("template");
+    template.innerHTML = shell;
+    const previous = template.content.firstElementChild;
+    for (const { name } of Array.from(previous?.attributes ?? [])) if (!fresh.hasAttribute(name)) live.removeAttribute(name);
+    for (const { name, value } of Array.from(fresh.attributes)) if (previous?.getAttribute(name) !== value) live.setAttribute(name, value);
+    live.replaceChildren(...fresh.childNodes);
+    drawn.set(live, { markup, shell: shellOf(fresh) });
+    if (live instanceof HTMLElement) kept.set(fresh, live);
     return live;
 }
 

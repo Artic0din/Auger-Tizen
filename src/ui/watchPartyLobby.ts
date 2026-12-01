@@ -294,8 +294,13 @@ export function optionsView(context: LobbyContext, room: Room, panel?: LobbyPane
         if (room.phase === "lobby" && capabilities?.selectionModeSwitch === true) {
             rows.push(optionRow("mode", translate("watchParty.options.whoChooses"), translate(room.selectionMode === "vote" ? "watchParty.options.everyoneVotes" : "watchParty.options.hostChooses"), false, () => { void hub.setMode(room.selectionMode === "vote" ? "host_pick" : "vote"); }));
         }
-        rows.push(optionRow("policy", translate("watchParty.options.playbackControls"), translate(room.guestControlPolicy === "guest_play_pause" ? "watchParty.options.guestsPlayPause" : "watchParty.options.hostOnly"), false,
-            () => { void hub.setPolicy(room.guestControlPolicy === "guest_play_pause" ? "host_only" : "guest_play_pause"); }));
+        const policy = optionRow("policy", translate("watchParty.options.playbackControls"), translate(room.guestControlPolicy === "guest_play_pause" ? "watchParty.options.guestsPlayPause" : "watchParty.options.hostOnly"), false, () => {
+            const current = hub.state.room?.guestControlPolicy;
+            if (current !== undefined) void hub.setPolicy(current === "guest_play_pause" ? "host_only" : "guest_play_pause");
+        });
+        // The press reads the room as it is now, so the room panel may update this row in place when its value changes.
+        policy.element.setAttribute("data-live-action", "");
+        rows.push(policy);
         if (room.phase === "playing" && capabilities?.stopPlayback === true) {
             rows.push(optionRow("stop", translate("watchParty.options.returnToLobby"), undefined, false, () => { void hub.stopPlayback(); hub.show({ kind: "lobby" }); }));
         }

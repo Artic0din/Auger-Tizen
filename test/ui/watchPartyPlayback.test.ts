@@ -977,7 +977,7 @@ test("WatchPartyRoomPanel keeps unchanged controls and rows when something else 
         party.snapshot();
         const policy = button(tv, "policy");
         await tv.eventually(async () => (await policy.locator(".watch-party-option-value").textContent()) === "Guests can play and pause", "the new policy shows on the open sheet");
-        assert.deepEqual(await replaced(), ["policy"], "only the changed row is rebuilt");
+        assert.deepEqual(await replaced(), [], "the policy row updates in place and the other rows stay (#1058)");
         assert.equal(await focusedIsKept("leave"), true, "the focused row keeps focus without being rebuilt");
         await policy.click();
         await tv.eventually(async () => party.roomChanges.some(change => change.call === "PATCH /policy"), "policy change sent");
@@ -1030,6 +1030,40 @@ test("WatchPartyRoomPanel keeps unchanged controls and rows when something else 
         await panel.locator('[data-focus="series:s1"]').first().click();
         await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:choice"]').waitFor();
         assert.match(await panel.locator(".watch-party-choice-facts").textContent() ?? "", /^S1 · E3 · /, "a kept card opens the group's next episode as it is now");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("Party options keeps the focused Playback controls row steady when its own value changes, and it sends the value it shows (#1058)", async () => {
+    const { tv, party } = await setupAppWithParty({ role: "host" });
+    try {
+        await openWatchPartyLobby(tv, party, "create");
+        await button(tv, "choose").click();
+        await button(tv, "movie:m0004").click();
+        await button(tv, "confirm").click();
+        await tv.page.locator('[data-view="watchParty:lobby"]').waitFor();
+        party.autoCommandOnAttach = { action: "play", playbackState: "playing", positionSeconds: 0 };
+        await button(tv, "start").click();
+        await playRoom(tv, party, 1);
+        await tv.remote(BACK);
+        await tv.remote(BACK);
+        const panel = tv.page.locator('[data-screen="watch-party-panel"]');
+        await panel.waitFor();
+        await button(tv, "options").click();
+        await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:options"]').waitFor();
+        for (let step = 0; step < 4; step++) await tv.remote(UP);
+        assert.equal(await tv.focused(), "policy");
+        await tv.page.evaluate(() => { window.keptControls = { policy: document.activeElement }; });
+        const steady = (): Promise<boolean> => tv.page.evaluate(() => window.keptControls.policy?.isConnected === true && document.activeElement === window.keptControls.policy);
+        const value = panel.locator('[data-focus="policy"] .watch-party-option-value');
+        for (const shown of ["Guests can play and pause", "Host only"]) {
+            await tv.page.keyboard.press("Enter");
+            await tv.eventually(async () => (await value.textContent()) === shown, `the row shows ${shown}`);
+            assert.equal(await steady(), true, `the focused row stays the same element as it shows ${shown}`);
+        }
+        assert.deepEqual(party.roomChanges.filter(change => change.call === "PATCH /policy").map(change => change.body?.guest_control_policy), ["guest_play_pause", "host_only"], "each press sends the opposite of the policy the row shows");
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();
