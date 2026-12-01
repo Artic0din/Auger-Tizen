@@ -30,6 +30,9 @@ import { EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ExperimentalFeatu
 import { applyLayoutDirection } from "../i18n/direction.ts";
 import { translate, translateTv, type MessageKey } from "../i18n/translate.ts";
 import { heldSelect } from "./selectRelease.ts";
+import { mountRowsEditor, type RowsEditorPage } from "./rowsEditor.ts";
+import type { HomeSection, UserLibrary } from "../contracts/v2/catalog.ts";
+import type { ProfileSectionsScope } from "../contracts/v2/profileSections.ts";
 import { buildDiagnosticsReportUrl, DIAGNOSTICS_CATEGORIES, type DiagnosticsCategory, DiagnosticsCollector, type DiagnosticsSendResult, formatDeviceDetails, sendDiagnosticsReportFor } from "../diagnostics.ts";
 
 type Category = "general" | "playback" | "subtitles" | "diagnostics" | "server";
@@ -56,7 +59,7 @@ const SKIP_PICKER_TITLES = { "seek-back": "settings.skipIntervals.picker.videoBa
 const pickerTitle = (picker: Picker): string => translate(picker in SKIP_PICKER_TITLES ? SKIP_PICKER_TITLES[picker as keyof typeof SKIP_PICKER_TITLES] : PICKER_LABELS[picker]);
 const onOffText = (on: boolean): string => translate(on ? "settings.on" : "settings.off");
 const BITRATE_CHOICES = [200000, 100000, 60000, 40000, 20000, 15000, 10000, 6000, 4000, 2000, 1500];
-export interface SettingsActions { readonly showAudiobooks?: ShowAudiobooks; readonly stillWatching?: StillWatchingPreference; readonly playerSettings?: PlayerSettingsFlusher; readonly profileName: string; readonly profileAvatarUrl?: string | undefined; readonly profileAvatarText?: string | undefined; readonly accountName?: string | undefined; readonly switchProfile: () => void; readonly signOut?: () => void; readonly serverName?: string | undefined; readonly switchServer?: (back: () => void) => void; /** True when this sign-out removes the saved server. Unreadable account lists return false. */ readonly removesServer?: () => boolean }
+export interface SettingsActions { readonly showAudiobooks?: ShowAudiobooks; readonly stillWatching?: StillWatchingPreference; readonly playerSettings?: PlayerSettingsFlusher; readonly profileName: string; readonly profileAvatarUrl?: string | undefined; readonly profileAvatarText?: string | undefined; readonly accountName?: string | undefined; readonly switchProfile: () => void; readonly signOut?: () => void; readonly serverName?: string | undefined; readonly switchServer?: (back: () => void) => void; /** True when this sign-out removes the saved server. Unreadable account lists return false. */ readonly removesServer?: () => boolean; /** Home and library pages whose rows General customizes, and each page's rows as last loaded for artwork. */ readonly homeRows?: { readonly libraries: () => readonly UserLibrary[]; readonly sections: (scope: ProfileSectionsScope) => readonly HomeSection[] } }
 export interface SettingsScreen { destroy(): void }
 
 function settingsChevron(): SVGSVGElement {
@@ -69,7 +72,7 @@ function settingsChevron(): SVGSVGElement {
     return icon;
 }
 
-export function mountSettings(root: HTMLElement, session: NativeSession, close: (hiddenChanged: boolean, titleArt?: boolean) => void, launch?: ProfileLaunch, actions?: SettingsActions, accounts?: (back: () => void) => void, spoilers?: EpisodeSpoilerPreferences, experimental?: ExperimentalFeatures, themeMusic?: ThemeMusicPreferences, appLanguage?: AppLanguagePreferences, diagnostics?: DiagnosticsCollector, sendDiagnostics?: (collector: DiagnosticsCollector, signal: AbortSignal, category?: DiagnosticsCategory) => Promise<DiagnosticsSendResult>): SettingsScreen {
+export function mountSettings(root: HTMLElement, session: NativeSession, close: (hiddenChanged: boolean, titleArt?: boolean, rowsChanged?: boolean) => void, launch?: ProfileLaunch, actions?: SettingsActions, accounts?: (back: () => void) => void, spoilers?: EpisodeSpoilerPreferences, experimental?: ExperimentalFeatures, themeMusic?: ThemeMusicPreferences, appLanguage?: AppLanguagePreferences, diagnostics?: DiagnosticsCollector, sendDiagnostics?: (collector: DiagnosticsCollector, signal: AbortSignal, category?: DiagnosticsCategory) => Promise<DiagnosticsSendResult>): SettingsScreen {
     const container = el("section", "browse settings");
     container.setAttribute("aria-label", translate("settings.title"));
     root.appendChild(container);
@@ -99,6 +102,8 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
     let choosingStillWatching = false;
     let languageRead = false;
     let torn = false;
+    let rowsEditor: { destroy(): void } | undefined;
+    let rowsChanged = false;
     let heldBusy = false;
     let heldDiscardFailed = false;
     let launchPending = false;
@@ -159,6 +164,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
     const destroy = (): void => {
         if (torn) return;
         torn = true;
+        rowsEditor?.destroy();
         connection.stop();
         stopSpoilers();
         stopPlayerSettings();
@@ -180,7 +186,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         const changed = state.hiddenChanged;
         const titleArt = state.effective.get(TITLE_ART_KEY)?.value;
         destroy();
-        close(changed, typeof titleArt === "boolean" ? titleArt : undefined);
+        close(changed, typeof titleArt === "boolean" ? titleArt : undefined, rowsChanged);
     };
     const rowFocus = (): FocusTarget => ({ zone: "settings-rows", key: returnRow });
     const back = (): void => {
@@ -225,6 +231,22 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         picker = next;
         returnRow = next;
         render();
+    };
+    // TVGeneralSettingsView's Customize Rows: a full-screen editor over Settings, which returns to its row when it leaves.
+    const customizeRows = (page: RowsEditorPage, key: string): void => {
+        const homeRows = actions?.homeRows;
+        if (homeRows === undefined) return;
+        host.stop(); container.hidden = true;
+        rowsEditor = mountRowsEditor(root, session, {
+            page, sections: homeRows.sections(page.scope), baseUrl: session.http.base.baseUrl, spoilers: spoilers?.settings ?? { hidesImages: false, hidesOverviews: false },
+            close: changed => {
+                rowsEditor = undefined;
+                rowsChanged ||= changed;
+                if (torn) return;
+                container.hidden = false; host.listen();
+                render({ zone: "settings-rows", key });
+            },
+        });
     };
     const commit = async (key: SettingsKey, value: SettingValue | undefined): Promise<void> => {
         const startedPicker = picker;
@@ -1260,6 +1282,20 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
                     toggle.element.appendChild(el("span", "settings-row-value", onOffText(device)));
                     rows.push(toggle); body.appendChild(toggle.element);
                 }
+            }
+        }
+        if (category === "general" && actions?.homeRows !== undefined) {
+            // TVGeneralSettingsView.swift:125-141: Home, then each library the profile sees. Apple's footer promises Add Row, which this editor lacks, so it is left out.
+            const pages: readonly (readonly [string, string, RowsEditorPage])[] = [
+                ["customize-rows:home", translate("tab.home"), { scope: { kind: "home" } }],
+                ...actions.homeRows.libraries().map(library => [`customize-rows:${library.id}`, library.name, { scope: { kind: "library", libraryId: library.id }, name: library.name }] as const),
+            ];
+            body.appendChild(el("h3", "settings-section-header", translate("home.customize.tvSettingsHeader")));
+            for (const [key, title, page] of pages) {
+                const item = actionButton(key, title, () => customizeRows(page, key));
+                item.element.replaceChildren(el("span", "settings-row-title", title), el("span", "settings-row-value", translate("home.customize.rowsButton")), settingsChevron());
+                rows.push(item);
+                body.appendChild(item.element);
             }
         }
         if (category === "general" && actions?.showAudiobooks !== undefined) {

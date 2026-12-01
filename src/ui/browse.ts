@@ -2556,10 +2556,15 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             shell.hide();
             host.stop();
             container.hidden = true;
-            settingsScreen = mountSettings(root, session, (hiddenChanged, titleArt) => {
+            settingsScreen = mountSettings(root, session, (hiddenChanged, titleArt, rowsChanged) => {
                 settingsScreen = undefined;
                 if (torn) return;
                 if (titleArt !== undefined) presentation.acceptTitleArt(titleArt);
+                // HomeSectionsEditorModel.refreshScope: Home and library pages read their rows again.
+                if (rowsChanged === true) {
+                    cache.invalidate();
+                    browseStack.publish({ kind: "catalog.changed" });
+                }
                 container.hidden = false;
                 shell.setShowAudiobooks(showAudiobooks.value);
                 presentation.reload();
@@ -2599,6 +2604,12 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 switchProfile: chooseProfile,
                 serverName: cachedBranding(options.publicStorage, context.baseUrl)?.serverName,
                 removesServer: () => signOutRemovesServer(() => server.accounts.directory.list(), context.baseUrl),
+                homeRows: {
+                    libraries: () => (home.kind === "home" ? home.data?.libraries : undefined) ?? visibleLibraries(cache.peek(operations.listUserLibraries()) ?? [], cache.peek(operations.hiddenLibraries()) ?? []),
+                    sections: scope => scope.kind === "home"
+                        ? (home.kind === "home" ? home.data?.sections : undefined) ?? cache.peek(operations.listHomeSections()) ?? []
+                        : browseStack.entries().flatMap(entry => entry.kind === "library" && entry.library.id === scope.libraryId ? entry.discovery?.data?.sections ?? [] : []),
+                },
                 ...(options.onSignOut === undefined ? {} : { signOut: options.onSignOut }),
                 ...(options.onSwitchServer === undefined ? {} : { switchServer: options.onSwitchServer }),
             }, options.onAccounts, episodeSpoilers, experimental, themePrefs, languagePrefs, diagnostics, options.sendDiagnostics);
