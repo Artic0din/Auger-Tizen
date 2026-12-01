@@ -9,7 +9,6 @@ let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser.close(); });
 
-/** The profile's Home rows: the fake catalog's three Home sections, a hidden admin row and a row the profile built. */
 function settingsBody(): unknown {
     const row = (id: string, title: string, position: number, extra: Record<string, unknown> = {}) => ({
         id, section_type: id, title, default_title: title, featured: false, item_limit: 20, hidden: false, is_custom: false, customized: false, position, ...extra,
@@ -96,13 +95,11 @@ test("General offers Customize Rows for Home and each visible library, and the e
         assert.deepEqual(await tv.page.locator(".rows-editor-row .rows-editor-badge").allTextContents(), ["Server", "Server", "Server", "Yours"]);
         assert.deepEqual(await tv.page.locator(".rows-editor-pill").allTextContents(), ["Hidden Rows (1)", "Done"]);
         assert.equal(await tv.page.locator(".browse.settings").isHidden(), true, "the editor is an opaque page over Settings");
-        // Hidden Rows lists the hidden row under the visible ones.
         for (let step = 0; step < 4; step++) await tv.page.keyboard.press("ArrowDown");
         assert.equal(await focusedKey(tv), "hidden-rows");
         await tv.page.keyboard.press("Enter");
         assert.equal(await focusedKey(tv), "trending");
         assert.equal(await tv.page.locator(".rows-editor-hidden-header").textContent(), "Hidden Rows (1)");
-        // Back with nothing changed returns to the Settings row without a write.
         await tv.remote(10009);
         await tv.page.locator('[data-focus="customize-rows:home"]').waitFor();
         assert.equal(await focusedKey(tv), "customize-rows:home");
@@ -130,7 +127,6 @@ test("a grabbed row moves with Up and Down and saves on drop; Done waits for the
         assert.deepEqual(positions(sections.puts[0]), [["books", 0, false], ["continue_watching", 1, false], ["recently_added", 2, false], ["trending", 3, true], ["mine", 4, false]]);
         assert.equal(await focusedKey(tv), "continue_watching");
         await tv.page.locator(".rows-editor-saving").waitFor();
-        // Done waits for the save.
         for (let step = 0; step < 4; step++) await tv.page.keyboard.press("ArrowDown");
         await tv.page.keyboard.press("ArrowRight");
         assert.equal(await focusedKey(tv), "done");
@@ -140,7 +136,6 @@ test("a grabbed row moves with Up and Down and saves on drop; Done waits for the
         hold.release();
         await tv.page.locator('[data-focus="customize-rows:home"]').waitFor();
         assert.equal(await focusedKey(tv), "customize-rows:home");
-        // Leaving Settings, Home reads its rows again.
         const reads = () => tv.fake.requests.filter(request => request.path.startsWith("/home/sections")).length;
         const before = reads();
         await tv.remote(10009);
@@ -177,7 +172,6 @@ test("Play/Pause opens Row Options with focus; a refused hide restores the rows 
         await tv.page.locator(".rows-editor-error").waitFor();
         assert.equal(await tv.page.locator(".rows-editor-error").textContent(), "This profile cannot change its rows");
         assert.deepEqual(await rowTitles(tv), ["Continue Watching", "Books for you", "Recently Added", "My Picks"], "the refused hide is undone");
-        // Done stays open once to show the failure, then leaves.
         for (let step = 0; step < 4; step++) await tv.page.keyboard.press("ArrowDown");
         await tv.page.keyboard.press("ArrowRight");
         await tv.page.keyboard.press("Enter");

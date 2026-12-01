@@ -63,7 +63,7 @@ export function mountRowsEditor(root: HTMLElement, session: NativeSession, optio
         torn = true;
         controller.abort();
         stopAuthority();
-        container.removeEventListener("keydown", onKey, true);
+        container.removeEventListener("keydown", compositeKeys, true);
         host.destroy();
         container.remove();
     };
@@ -77,7 +77,6 @@ export function mountRowsEditor(root: HTMLElement, session: NativeSession, optio
         );
     };
     const send = (pending: PendingSave): void => {
-        // A PUT is never replayed: a lost answer reads the layout again instead.
         session.call({ ...profileSectionOperations.replaceProfileSectionOverrides(pending.overrides, scope), profileScoped: true, replayAfterRefresh: false, signal: controller.signal }).then(
             () => dispatch({ type: "saveSucceeded" }),
             (error: unknown) => dispatch({ type: "saveFailed", message: errorMessage(errorState(error)), uncertain: writeMayHaveApplied(error) }),
@@ -102,8 +101,7 @@ export function mountRowsEditor(root: HTMLElement, session: NativeSession, optio
         render(before);
     }
 
-    // The list and the footer are one composite control: this handler alone moves through them. Row Options take their own keys.
-    const onKey = (event: KeyboardEvent): void => {
+    const compositeKeys = (event: KeyboardEvent): void => {
         if (state.options !== undefined) return;
         const key = remoteKey(event);
         if (key === "up" || key === "down" || key === "left" || key === "right") {
@@ -114,7 +112,7 @@ export function mountRowsEditor(root: HTMLElement, session: NativeSession, optio
             dispatch({ type: "playPause" });
         }
     };
-    container.addEventListener("keydown", onKey, true);
+    container.addEventListener("keydown", compositeKeys, true);
 
     const titleOf = (row: ProfileSectionSetting): string => {
         const section = resolved.get(row.id);

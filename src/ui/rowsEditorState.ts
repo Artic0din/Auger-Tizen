@@ -174,7 +174,6 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
 function move(state: RowsEditorState, direction: Direction): RowsEditorState {
     const grab = state.grab;
     if (grab !== undefined) {
-        // Up and Down slide the grabbed row through the visible rows without saving each step.
         const count = state.rows.filter(row => !row.hidden).length;
         const index = direction === "up" ? grab.index - 1 : direction === "down" ? grab.index + 1 : grab.index;
         return index < 0 || index >= count || index === grab.index ? state : { ...state, grab: { ...grab, index } };
@@ -198,14 +197,12 @@ function move(state: RowsEditorState, direction: Direction): RowsEditorState {
         const following = targets[index + 1];
         return following !== undefined ? { ...state, focus: { zone: "rows", key: following } } : { ...state, focus: { zone: "footer", key: actions[0] ?? "done" } };
     }
-    // Right on a row opens its options, as Play/Pause does.
     return direction === "right" && state.phase.kind === "ready" ? { ...state, options: focus.key } : state;
 }
 
 function select(state: RowsEditorState, target: EditorFocus | undefined): RowsEditorState {
     const grab = state.grab;
     if (grab !== undefined) {
-        // Drop: the slid order becomes the rows, which saves.
         return edit({ ...state, grab: undefined, focus: { zone: "rows", key: grab.id } }, displayedRows(state));
     }
     const focused = target !== undefined && isTarget(state, target) ? { ...state, focus: target } : state;

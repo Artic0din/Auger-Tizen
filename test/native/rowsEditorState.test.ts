@@ -27,15 +27,13 @@ function loaded(rows: readonly ProfileSectionSetting[] = [A, B, C, H, MINE], sav
 const ids = (rows: readonly ProfileSectionSetting[]): string[] => rows.map(entry => entry.hidden ? `(${entry.id})` : entry.id);
 const counter = (): (() => string) => { let count = 0; return () => `new-${++count}`; };
 
-/** Sends the next save and lands it, as the controller does. */
 function save(state: RowsEditorState, outcome: EditorAction = { type: "saveSucceeded" }): RowsEditorState {
     const pending = nextSave(state, counter());
     assert.ok(pending !== undefined, "a save is due");
     return run(state, { type: "saveStarted", save: pending }, outcome);
 }
 
-/** The PUT body the next save sends. */
-function body(state: RowsEditorState): unknown {
+function nextPutBody(state: RowsEditorState): unknown {
     const pending = nextSave(state, counter());
     assert.ok(pending !== undefined, "a save is due");
     return profileSectionOperations.replaceProfileSectionOverrides(pending.overrides).body;
@@ -163,27 +161,27 @@ test("Row Options hide, show, move to top, move to bottom and delete, each focus
 test("each change writes the override set Apple writes", () => {
     const base = loaded();
     const hide = run(base, { type: "move", direction: "down" }, { type: "playPause" }, { type: "chooseOption", option: "toggle-visibility" });
-    assert.deepEqual(body(hide), { overrides: [
+    assert.deepEqual(nextPutBody(hide), { overrides: [
         { id: "new-1", section_id: "b", position: null, hidden: true, removed: false, section_type: "", title: "", featured: null, item_limit: null, is_user_added: false, user_section_type: "", user_title: "", config: undefined, user_config: undefined },
         { id: "ovr-h", section_id: "h", position: null, hidden: true, removed: false, section_type: "", title: "", featured: null, item_limit: null, is_user_added: false, user_section_type: "", user_title: "", config: undefined, user_config: undefined },
         { id: "mine", section_id: undefined, position: 4, hidden: false, removed: false, section_type: "", title: "", featured: null, item_limit: 20, is_user_added: true, user_section_type: "collection", user_title: "Mine", config: undefined, user_config: { user_collection_id: "col-1" } },
     ] });
 
     const show = run(base, { type: "select", target: { zone: "footer", key: "hidden-rows" } }, { type: "select" });
-    assert.deepEqual(body(show), { overrides: [
+    assert.deepEqual(nextPutBody(show), { overrides: [
         { id: "ovr-h", section_id: "h", position: null, hidden: false, removed: false, section_type: "", title: "", featured: null, item_limit: null, is_user_added: false, user_section_type: "", user_title: "", config: undefined, user_config: undefined },
         { id: "mine", section_id: undefined, position: 4, hidden: false, removed: false, section_type: "", title: "", featured: null, item_limit: 20, is_user_added: true, user_section_type: "collection", user_title: "Mine", config: undefined, user_config: { user_collection_id: "col-1" } },
     ] });
 
     const positioned = (overrides: unknown): [string, unknown, boolean][] => (overrides as { overrides: { section_id?: string; id: string; position: unknown; hidden: boolean }[] }).overrides.map(entry => [entry.section_id ?? entry.id, entry.position, entry.hidden]);
     const reorder = run(base, { type: "select" }, { type: "move", direction: "down" }, { type: "select" });
-    assert.deepEqual(positioned(body(reorder)), [["b", 0, false], ["a", 1, false], ["c", 2, false], ["h", 3, true], ["mine", 4, false]]);
+    assert.deepEqual(positioned(nextPutBody(reorder)), [["b", 0, false], ["a", 1, false], ["c", 2, false], ["h", 3, true], ["mine", 4, false]]);
     const top = run(base, { type: "select", target: { zone: "rows", key: "mine" } }, { type: "back" }, { type: "playPause" }, { type: "chooseOption", option: "move-top" });
-    assert.deepEqual(positioned(body(top)), [["mine", 0, false], ["a", 1, false], ["b", 2, false], ["h", 3, true], ["c", 4, false]]);
+    assert.deepEqual(positioned(nextPutBody(top)), [["mine", 0, false], ["a", 1, false], ["b", 2, false], ["h", 3, true], ["c", 4, false]]);
     const bottom = run(base, { type: "playPause" }, { type: "chooseOption", option: "move-bottom" });
-    assert.deepEqual(positioned(body(bottom)), [["b", 0, false], ["c", 1, false], ["mine", 2, false], ["h", 3, true], ["a", 4, false]]);
+    assert.deepEqual(positioned(nextPutBody(bottom)), [["b", 0, false], ["c", 1, false], ["mine", 2, false], ["h", 3, true], ["a", 4, false]]);
     const removed = run(base, { type: "select", target: { zone: "rows", key: "mine" } }, { type: "back" }, { type: "playPause" }, { type: "chooseOption", option: "delete" });
-    assert.deepEqual(positioned(body(removed)), [["h", null, true]], "the deleted row's override leaves the set");
+    assert.deepEqual(positioned(nextPutBody(removed)), [["h", null, true]], "the deleted row's override leaves the set");
 });
 
 test("saves run one at a time, each sending the latest rows, and a success becomes the new baseline", () => {
