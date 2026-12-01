@@ -604,6 +604,20 @@ test("a Show Up Next card opened with Up Next timing at the end starts the next 
     r.controller.destroy();
 });
 
+test("a Show Up Next card on a plan with a zero duration starts nothing on its own (#1051)", async () => {
+    const r = await autoplayRig(true);
+    r.server.next.push({ durationSeconds: 0 });
+    await playMovie(r, EPISODE);
+    r.avplay.tick(100000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    r.controller.showUpNext();
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    r.avplay.tick(101000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 1);
+    r.controller.destroy();
+});
+
 test("a Shuffle pick's pre-end countdown reaching the plan's end advances the Shuffle once (#1051)", async () => {
     const r = await shufflePreEnd(true);
     r.avplay.tick((r.durationSeconds - 0.3) * 1000);
