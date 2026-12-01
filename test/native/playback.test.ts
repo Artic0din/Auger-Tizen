@@ -673,6 +673,19 @@ test("no pre-end card offers the next Shuffle pick while the pick has a later pa
     r.controller.destroy();
 });
 
+// PlayerNextUpCompletionPolicy.isInPromptWindow (silo-apple b4da090b) has no window without a positive duration.
+test("a plan with a zero duration opens no pre-end card (#1026)", async () => {
+    const r = await autoplayRig(true);
+    r.server.next.push({ durationSeconds: 0 });
+    await playMovie(r, EPISODE);
+    r.avplay.tick(100000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.durationSeconds === 0);
+    assert.equal(view.upNext, undefined);
+    r.controller.destroy();
+});
+
 test("with Up Next timing at the end no timed pre-end Shuffle card appears (#1026)", async () => {
     const r = await shufflePreEnd(true, { promptSeconds: 0 });
     const view = last(r.views);
