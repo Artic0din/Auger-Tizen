@@ -228,6 +228,28 @@ test("a refused save keeps an edit made while it was out, replayed on the last s
     assert.deepEqual(nextSave(state)?.rows, state.rows, "the kept edit saves next");
 });
 
+const FIVE = ["a", "b", "c", "d", "e"].map((id, position) => row(id, position));
+
+function dropWhileSaving(first: EditorAction[], drag: EditorAction[]): RowsEditorState {
+    let state = run(loaded(FIVE, []), ...first);
+    const sent = nextSave(state, counter());
+    assert.ok(sent !== undefined);
+    return run(state, { type: "saveStarted", save: sent }, ...drag);
+}
+
+test("a drop replayed after a refused save lands beside the rows it was dropped between, as Apple's applyingDragPlacement", () => {
+    const down: EditorAction = { type: "move", direction: "down" };
+    const up: EditorAction = { type: "move", direction: "up" };
+    const select: EditorAction = { type: "select" };
+    const refused: EditorAction = { type: "saveFailed", message: "Not allowed", uncertain: false };
+    const below = dropWhileSaving([down, down, down, down, { type: "playPause" }, { type: "chooseOption", option: "move-top" }], [down, select, down, down, select]);
+    assert.deepEqual(ids(below.rows), ["e", "b", "c", "a", "d"]);
+    assert.deepEqual(ids(run(below, refused).rows), ["b", "c", "a", "d", "e"], "a stays between c and d");
+    const last = dropWhileSaving([{ type: "playPause" }, { type: "chooseOption", option: "move-bottom" }], [up, up, select, down, select]);
+    assert.deepEqual(ids(last.rows), ["b", "c", "e", "d", "a"]);
+    assert.deepEqual(ids(run(last, refused).rows), ["a", "b", "c", "e", "d"], "d stays below e");
+});
+
 test("dropping a row where it was is no edit, so a refused save replays nothing", () => {
     let state = run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" });
     const sent = nextSave(state, counter());

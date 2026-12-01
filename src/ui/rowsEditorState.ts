@@ -201,7 +201,7 @@ function move(state: RowsEditorState, direction: Direction): RowsEditorState {
 function select(state: RowsEditorState, target: EditorFocus | undefined): RowsEditorState {
     const grab = state.grab;
     if (grab !== undefined) {
-        return edit({ ...state, grab: undefined, focus: { zone: "rows", key: grab.id } }, slide(grab.id, grab.index));
+        return edit({ ...state, grab: undefined, focus: { zone: "rows", key: grab.id } }, drop(state, grab));
     }
     const focused = target !== undefined && isTarget(state, target) ? { ...state, focus: target } : state;
     const focus = focused.focus;
@@ -295,6 +295,25 @@ function moveTo(id: string, end: "top" | "bottom"): RowsEdit {
         if (row === undefined) return visible;
         const others = visible.filter(candidate => candidate.id !== id);
         return end === "top" ? [row, ...others] : [...others, row];
+    });
+}
+
+/**
+ * A drop, kept as Apple's `DragPlacement` without its crossings: replayed on other rows, the row lands beside the
+ * rows it was dropped between (after the one above when it moved down, before the one below when it moved up), else at its index.
+ */
+function drop(state: RowsEditorState, grab: Grab): RowsEdit {
+    const shown = visibleRows(state);
+    const above = shown[grab.index - 1]?.id;
+    const below = shown[grab.index + 1]?.id;
+    const anchors = grab.index > grab.origin ? [{ id: above, offset: 1 }, { id: below, offset: 0 }] : [{ id: below, offset: 0 }, { id: above, offset: 1 }];
+    return rows => reorderVisible(rows, visible => {
+        const row = visible.find(candidate => candidate.id === grab.id);
+        if (row === undefined) return visible;
+        const others = visible.filter(candidate => candidate.id !== grab.id);
+        const anchor = anchors.map(({ id, offset }) => ({ at: others.findIndex(candidate => candidate.id === id), offset })).find(({ at }) => at >= 0);
+        const at = anchor === undefined ? Math.min(grab.index, others.length) : anchor.at + anchor.offset;
+        return [...others.slice(0, at), row, ...others.slice(at)];
     });
 }
 
