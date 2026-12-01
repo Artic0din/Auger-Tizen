@@ -633,8 +633,9 @@ export function mountPlayerScreen(
     const back = el("button", "player-button");
     back.type = "button";
     back.setAttribute("data-focus", "back");
+    // PlayerNextUpScreen(onClose: dismissPlayer) (silo-apple fc86b201): Up Next's Exit Playback always leaves the player.
     back.addEventListener("click", () => {
-        if (view.phase === "completion" || ((view.phase === "playing" || view.phase === "paused") && view.upNext !== undefined)) controls.keepWatching();
+        if (view.phase === "completion" || ((view.phase === "playing" || view.phase === "paused") && view.upNext !== undefined)) dismissPlayer();
         else if (watchParty?.hub.state.room?.phase === "playing") dismissPlayer();
         else controls.dismissError();
     });

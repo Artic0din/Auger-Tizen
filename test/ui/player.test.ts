@@ -1651,6 +1651,25 @@ test("Up Next shows Stop shuffling beside Auto-play during a shuffle only, and w
     } finally { await page.close(); }
 });
 
+// PlayerView's PlayerNextUpScreen(onClose: dismissPlayer) (silo-apple fc86b201, b4da090b PlayerView.swift:136-139): Exit Playback always leaves
+// the player; Keep Watching is its own button, and the remote's Back (tvOS Menu, onExitCommand) still keeps watching.
+test("Up Next's Exit Playback leaves the player, while the remote's Back keeps watching", async () => {
+    const { page } = await open();
+    try {
+        const next = { contentId: "next", fileId: "43", title: "Next", startSeconds: 0, episode: true as const };
+        await show(page, { ...playing(TRACKS), upNext: { next, deck: [next], countdown: 20, status: "Up Next" } });
+        await page.locator('[data-focus="back"]').focus();
+        await remote(page, ENTER);
+        assert.deepEqual(await commands(page), ["back"]);
+        await show(page, { phase: "completion", status: "upNext.headingEnded", state: "ready", retryable: false, next, countdown: 9, autoNext: true });
+        await page.locator('[data-focus="back"]').focus();
+        await remote(page, ENTER);
+        assert.deepEqual(await commands(page), ["back", "back"]);
+        await remote(page, BACK);
+        assert.deepEqual(await commands(page), ["back", "back", "keepWatching"]);
+    } finally { await page.close(); }
+});
+
 test("finished-card countdown has no Cancel autoplay button, walks Close and Auto-play toggle, and keeps Play Now", async () => {
     const { page } = await open();
     const next = { contentId: "next", fileId: "43", title: "Next episode", startSeconds: 0, episode: true as const };
