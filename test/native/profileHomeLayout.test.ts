@@ -132,3 +132,29 @@ test("collection rows tell a personal collection from a server one, and pinned s
     assert.equal(matchingCollectionRow("col-1", false, rows)?.id, "row-l");
     assert.equal(matchingCollectionRow("col-2", true, rows), undefined);
 });
+
+test("a saved profile row without a position keeps its place on an unordered page", () => {
+    const custom = row("c", { isCustom: true, position: 7 });
+    const saved = [override("c", "", null, false, { isUserAdded: true, userSectionType: "recently_added" })];
+    const result = layoutOverrides([{ ...custom, hidden: true }], [custom], saved, unused);
+    assert.deepEqual(result.map(entry => [entry.id, entry.position, entry.hidden]), [["c", 7, true]]);
+});
+
+test("a saved override with an empty id is given a new one", () => {
+    const a = row("sec-a", { position: 0 });
+    const result = layoutOverrides([a], [{ ...a, hidden: true }], [override("", "sec-a", null, true)], () => "N");
+    assert.deepEqual(result, [override("N", "sec-a", null, false)]);
+});
+
+test("new rows in falling position order count as the profile ordering the page", () => {
+    const a = row("sec-a", { position: 0 });
+    const falling = layoutOverrides([a, row("n1", { isCustom: true, position: 5 }), row("n2", { isCustom: true, position: 3 })], [a], [], () => "N");
+    assert.deepEqual(falling.map(entry => [entry.id, entry.position]), [["N", 0], ["n1", 1], ["n2", 2]]);
+    const rising = layoutOverrides([a, row("n1", { isCustom: true, position: 5 }), row("n2", { isCustom: true, position: 6 })], [a], [], unused);
+    assert.deepEqual(rising.map(entry => [entry.id, entry.position]), [["n1", 5], ["n2", 6]]);
+});
+
+test("an empty collection id matches no row", () => {
+    const blank = makeCollectionRow({ id: "row-b", title: "Blank", collectionId: "", isUserCollection: true, position: 0 });
+    assert.equal(matchingCollectionRow("", true, [blank]), undefined);
+});
