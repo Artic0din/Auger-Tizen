@@ -225,6 +225,23 @@ export function decodeLibraryCollections(value: unknown): LibraryCollections {
     };
 }
 
+/** `listCollections`: the profile's own collections and those shared with it. Only what Add Row shows is decoded. */
+export interface PersonalCollection {
+    readonly id: string;
+    readonly name: string;
+    readonly itemCount: number;
+    readonly posterUrl: string;
+    readonly posterThumbhash: string | undefined;
+}
+export function decodePersonalCollections(value: unknown): PersonalCollection[] {
+    const path = "personal_collections";
+    return array(object(value, path), "items", path).map((v, i) => {
+        const p = `${path}.items[${i}]`;
+        const entry = object(v, p);
+        return { id: string(entry, "id", p), name: string(entry, "name", p), itemCount: count(entry, "item_count", p), posterUrl: string(entry, "poster_url", p), posterThumbhash: optionalString(entry, "poster_thumbhash", p) };
+    });
+}
+
 export interface CatalogSearchCapabilities {
     readonly peopleMediaScope?: boolean | undefined;
     /** `searchCatalogBoxSets` and `getCatalogBoxSet`. Absent on older servers. */

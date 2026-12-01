@@ -276,6 +276,7 @@ Defined in `src/api/operations.ts` unless noted.
 | section items | `GET /library/{id}/sections/{sectionId}/items?image_size=small` (`src/api/discoveryOperations.ts`) | safe |
 | mixed-library shelf refill | `POST /catalog/query` with `source: section`, `scope: library`, `library_id`, `section_id`, `limit: 100` and cursor, at the library sections read's artwork sizes (`src/ui/libraryDiscovery.ts`). Only on a Movies or Series tab showing a mixed library; up to eight pages per row and three rows at a time. A failed read keeps the row's own titles | safe |
 | library collections | `GET /library/{id}/collections` (`src/api/discoveryOperations.ts`); a failed read shows no collections, as Apple TV does | safe |
+| personal collections | `GET /collections` (`listCollections`, `src/api/discoveryOperations.ts`); the rows editor's Add Row lists them under Your Collections | safe |
 | collection items | `POST /catalog/query` with `source: library_collection` or `user_collection`, `collection_id`, `limit: 60`, `match: all` and cursor; library/media scope only when narrowing a mixed library, no sort override (`src/api/discoveryOperations.ts`); includes profile viewer state | safe |
 | catalog filters | `GET /catalog/filters?...` (`src/api/discoveryOperations.ts`) | safe |
 | search capabilities | `GET /catalog/search/capabilities` (`src/api/discoveryOperations.ts`) | safe |
@@ -628,7 +629,7 @@ Gating and error handling:
 Defined in `src/api/profileSectionOperations.ts`, decoded in `src/contracts/v2/profileSections.ts`.
 All are Bearer plus Profile.
 These read and save the profile's own Home or Library row layout.
-The Settings rows editor reads with the first two and saves with replace ([settings.md](settings.md#home-and-library-rows)); reset and recipes have no caller until #1014.
+The Settings rows editor reads with the first two, saves with replace, resets with reset and lists Add Row's recipes with recipes ([settings.md](settings.md#home-and-library-rows)).
 `scope` is `home`, or `library` with that page's `library_id`.
 
 | Operation | Method and path | Retry |
