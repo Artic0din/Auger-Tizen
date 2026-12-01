@@ -78,6 +78,7 @@ export class FakeWatchParty extends FakeRequests {
     readonly ticketTokens: (string | undefined)[] = [];
     /** Sam is in the room; false for a host waiting for someone to join. */
     guestJoined = true;
+    guestUserId = "2";
     generation = 1;
     /** The vote room's ballot, oldest first. */
     readonly suggestions: FakeSuggestion[] = [];
@@ -141,7 +142,7 @@ export class FakeWatchParty extends FakeRequests {
 
     private suggestionRow(row: FakeSuggestion, viewer: string | undefined): Record<string, unknown> {
         return {
-            id: row.id, room_id: ROOM_ID, suggester_user_id: 2, suggester_profile_id: row.suggesterProfileId, content_id: row.contentId, content_type: row.contentType,
+            id: row.id, room_id: ROOM_ID, suggester_user_id: Number(this.guestUserId), suggester_profile_id: row.suggesterProfileId, content_id: row.contentId, content_type: row.contentType,
             title: row.title, subtitle: row.subtitle, poster_url: row.posterUrl, note: row.note ?? "", vote_count: row.voters.size, voted_by_me: viewer !== undefined && row.voters.has(viewer), created_at: row.createdAt,
         };
     }
@@ -214,7 +215,7 @@ export class FakeWatchParty extends FakeRequests {
             ...(this.invitePath === undefined ? {} : { invite_path: this.invitePath }),
             members: [
                 { user_id: "1", profile_id: "p-owner", display_name: "Owner", is_host: true, is_self: host, connected: this.hostConnected },
-                ...(this.guestJoined ? [{ user_id: "2", profile_id: "p-guest", display_name: "Sam", is_host: false, is_self: !host, connected: true, lobby_ready: this.guestReady }] : []),
+                ...(this.guestJoined ? [{ user_id: this.guestUserId, profile_id: "p-guest", display_name: "Sam", is_host: false, is_self: !host, connected: true, lobby_ready: this.guestReady }] : []),
             ],
         };
     }
@@ -297,7 +298,7 @@ export class FakeWatchParty extends FakeRequests {
                 content_id: contentId,
                 members: (this.memberStateByContent[contentId] ?? [
                     { userId: "1", profileId: "p-owner", state: "watched", onWatchlist: false },
-                    { userId: "2", profileId: "p-guest", state: "not_watched", onWatchlist: true },
+                    { userId: this.guestUserId, profileId: "p-guest", state: "not_watched", onWatchlist: true },
                 ]).map(entry => ({ user_id: entry.userId, profile_id: entry.profileId, state: entry.state, on_watchlist: entry.onWatchlist === true })),
             }));
             return { status: 200, body: { members: this.room().members, items } };

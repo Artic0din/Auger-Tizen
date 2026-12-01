@@ -59,7 +59,7 @@ export function rectangleInsetFilledIcon(): string {
     return svg(`<rect x="2.5" y="5" width="19" height="14" rx="2.2" fill="none" stroke="currentColor" stroke-width="2.2"/><rect x="5.5" y="8" width="13" height="8" rx="1" fill="currentColor"/>`);
 }
 
-/** `rectangle.stack.fill`: the tvOS Show Up Next episodes icon. */
+/** `rectangle.stack.fill`. */
 export function episodesIcon(): string {
     return svg(`<g fill="currentColor"><path opacity="0.55" d="M7 3.2h11.2A1.6 1.6 0 0 1 19.8 4.8V6H6.2V4.8A1.6 1.6 0 0 1 7 3.2z"/><path opacity="0.8" d="M5 6.2h13.2A1.6 1.6 0 0 1 19.8 7.8V9H4.2V7.8A1.6 1.6 0 0 1 5 6.2z"/><rect x="3" y="9" width="18" height="11" rx="1.8"/></g>`);
 }

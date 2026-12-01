@@ -29,7 +29,7 @@ How the catalog is vendored and refreshed is in [`src/i18n/catalog/README.md`](.
 
 | Screen | Text |
 |---|---|
-| Details (movie, series, season, episode) | action row, readout, Version, Audio and Subtitles lists, More menu, facts (the Aired, Released, First Aired and Last Aired dates in the shown language's long date, as silo-apple `DetailDateFormatting.longDate`), rails, empty, error and alert text, trailer status |
+| Details (movie, series, season, episode) | action row (with the rating button, its pill, hint line and spoken value, `detail.rating.*`, the stars in the language's digits and decimal separator), readout, Version, Audio and Subtitles lists, More menu, facts (the Aired, Released, First Aired and Last Aired dates in the shown language's long date, as silo-apple `DetailDateFormatting.longDate`), rails, empty, error and alert text, trailer status |
 | Top bar and menus | the roots, Search and Profile buttons, the For You, library and profile menus, the sign-out confirmation |
 | Home | `Loading home`, the empty state, `Explore all`, row titles the server keys |
 | Watch Party | the hub, lobby, Ready, ballot, options and End sheets, invitation and its QR text, picker shelves, confirmation page, episode list and the room's notices (silo-apple `Screens/WatchParty`, `WatchParty/WatchPartyLobbyState.swift` at 6eea7cf7) |

@@ -8,7 +8,7 @@ function format(locale: string): Intl.NumberFormat {
     return found;
 }
 
-const shownLocale = (): string => formattingLocale(shownLanguage(), deviceLanguages()[0]);
+export const shownLocale = (): string => formattingLocale(shownLanguage(), deviceLanguages()[0]);
 
 /** `LocaleFormat.integer`: a count or number in the shown language's digits, never grouped. */
 export function integerText(value: number, locale: string = shownLocale()): string {

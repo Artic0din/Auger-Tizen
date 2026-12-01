@@ -6,6 +6,7 @@ import { remoteKey } from "./keys.ts";
 import { icon as libraryIcon } from "./libraryBrowseViews.ts";
 import { shownLanguage } from "../i18n/language.ts";
 import { translate } from "../i18n/translate.ts";
+import { RATING_MAX, RATING_STARS, starFill, starsText } from "./ratingEditor.ts";
 
 const ICONS: Readonly<Record<string, string>> = {
     play: "M8 4 21 12 8 20Z",
@@ -218,4 +219,105 @@ function checkmark(): SVGSVGElement {
     path.setAttribute("stroke-linejoin", "round");
     icon.append(path);
     return icon;
+}
+
+/** RatingStarShape: the design's ten-point star in a 24-unit box. */
+const STAR = "M12 2.5 14.9 8.6 21.5 9.5 16.7 14.1 17.9 20.7 12 17.5 6.1 20.7 7.3 14.1 2.5 9.5 9.1 8.6Z";
+
+export function ratingStar(className: string): SVGSVGElement {
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    icon.classList.add(className);
+    const shape = document.createElementNS(icon.namespaceURI, "path");
+    shape.setAttribute("d", STAR);
+    icon.append(shape);
+    return icon;
+}
+
+function ratingChevron(forward: boolean, enabled: boolean): SVGSVGElement {
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    icon.classList.add("details-rating-chevron");
+    icon.dataset.symbol = forward ? "chevron.forward" : "chevron.backward";
+    icon.dataset.enabled = String(enabled);
+    const shape = document.createElementNS(icon.namespaceURI, "path");
+    shape.setAttribute("d", forward ? "M9 5 16 12 9 19" : "M15 5 8 12 15 19");
+    icon.append(shape);
+    return icon;
+}
+
+/**
+ * TVRatingActionButton: a 76 px circle with a star that, on Select, widens into the editing pill on the same focus
+ * target. While it edits, the button owns the remote: Left and Right step the draft (toward five stars on the
+ * layout's trailing side, so mirrored in Arabic), Select saves, Back cancels without leaving the page, and Up, Down
+ * and Play/Pause go nowhere, so no other control can take focus.
+ */
+export function ratingAction(state: DetailsState, isSeries: boolean): FocusItem {
+    const button = el("button", "browse-button details-action details-circle details-rating");
+    button.type = "button";
+    button.dataset.focus = "rating";
+    const rating = state.userRating ?? 0;
+    const draft = state.ratingEditor.draft;
+    if (rating > 0) button.classList.add("is-rated");
+    // TVRatingPillSurface.showsNudge: a watched, unrated title gets the accent ring while unfocused.
+    if (rating === 0 && state.values.get("watched") === true) button.classList.add("is-nudged");
+    if (draft === undefined) {
+        button.setAttribute("aria-label", rating > 0
+            ? translate(isSeries ? "detail.rating.a11y.yoursSeries" : "detail.rating.a11y.yours", { value: starsText(rating) })
+            : translate(isSeries ? "detail.rating.hint.rateSeries" : "detail.rating.rate"));
+        button.append(ratingStar("details-rating-star"), el("span", "details-action-label", translate(isSeries ? "detail.rating.rateSeries" : "detail.rating.rate")));
+    } else {
+        // accessibilityAdjustableAction: while editing the button is an adjustable control.
+        button.classList.add("is-editing");
+        button.setAttribute("role", "slider");
+        button.setAttribute("aria-label", translate(isSeries ? "detail.rating.yourSeriesRating" : "detail.rating.a11y.label"));
+        button.setAttribute("aria-valuemin", "0");
+        button.setAttribute("aria-valuemax", String(RATING_STARS));
+        button.setAttribute("aria-valuenow", String(draft / 2));
+        button.setAttribute("aria-valuetext", draft > 0 ? translate("detail.rating.a11y.value", { value: starsText(draft) }) : translate("detail.rating.a11y.none"));
+        if (isSeries) button.append(el("span", "details-rating-caption", translate("detail.rating.seriesCaption")));
+        const stars = el("span", "details-rating-stars");
+        for (let index = 0; index < RATING_STARS; index++) {
+            const cell = el("span", "details-rating-cell");
+            cell.dataset.fill = starFill(draft, index);
+            const fill = el("span", "details-rating-fill");
+            fill.append(ratingStar("details-rating-filled"));
+            cell.append(ratingStar("details-rating-outline"), fill);
+            stars.append(cell);
+        }
+        button.append(ratingChevron(false, draft > 0), stars, ratingChevron(true, draft < RATING_MAX), el("span", "details-rating-value", draft > 0 ? starsText(draft) : "–"));
+    }
+    button.addEventListener("keydown", event => {
+        if (!state.ratingEditor.editing) return;
+        const key = remoteKey(event);
+        if (key === "left" || key === "right") state.stepRating(key === "right" ? "up" : "down");
+        else if (key === "back") state.cancelRating();
+        else if (key !== "up" && key !== "down" && key !== "play" && key !== "play_pause" && key !== "pause") return;
+        event.preventDefault();
+        event.stopPropagation();
+    });
+    button.addEventListener("click", () => state.selectRating());
+    const cancelUnlessRepaintRefocusedStar = () => {
+        if (document.activeElement?.getAttribute("data-focus") !== "rating") state.cancelRating();
+    };
+    button.addEventListener("focusout", () => queueMicrotask(cancelUnlessRepaintRefocusedStar));
+    button.addEventListener("mousedown", event => event.preventDefault());
+    return { key: "rating", element: button };
+}
+
+/** TVRatingHintLine: one line under the action row that takes no layout space, so nothing on the page moves. */
+export function ratingHint(state: DetailsState, isSeries: boolean): HTMLElement | undefined {
+    const hint = state.ratingEditor.hint(isSeries);
+    if (hint === undefined) return undefined;
+    const text = hint.kind === "editing" ? translate(hint.isSeries ? "detail.rating.hint.editingSeries" : "detail.rating.hint.editing")
+        : hint.kind === "editingNone" ? translate("detail.rating.hint.editingNone")
+        : hint.kind === "saved" ? translate(hint.isSeries ? "detail.rating.savedSeries" : "detail.rating.saved")
+        : translate("detail.rating.removed");
+    const line = el("p", "details-rating-hint", text);
+    // Apple announces a save or removal and keeps the editing hints from VoiceOver, which reads the slider instead.
+    if (hint.kind === "saved" || hint.kind === "removed") line.setAttribute("role", "status");
+    else line.setAttribute("aria-hidden", "true");
+    return line;
 }

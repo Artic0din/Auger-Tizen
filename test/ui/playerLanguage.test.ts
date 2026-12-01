@@ -149,8 +149,14 @@ for (const language of ["de", "ar"]) {
             assert.equal(await label(page, "pause"), text("player.audio.pause", language));
             assert.equal(await label(page, "backward"), text("player.skip.back", language, { seconds: 10 }));
             assert.equal(await label(page, "forward"), text("player.skip.forward", language, { seconds: 10 }));
-            assert.equal(await label(page, "up-next"), text("player.controls.showUpNext", language));
-            assert.equal(await label(page, "tracks"), text("player.audio.options", language));
+            // TVPlayerTransportCluster.swift:73,80 (silo-apple b4da090b).
+            for (const [key, name] of [["up-next", "player.controls.nextUp"], ["tracks", "player.controls.playbackMenu"]] as const) {
+                assert.equal(await page.locator(`[data-focus="${key}"]`).innerText(), text(name, language));
+                assert.equal(await page.getByRole("button", { name: text(name, language), exact: true }).count(), 1);
+            }
+            const row = await page.locator(".player-transport .player-button").evaluateAll(nodes => nodes.map(node => ({ left: node.getBoundingClientRect().left, right: node.getBoundingClientRect().right, clipped: node.scrollWidth > node.clientWidth })));
+            assert.deepEqual(row.filter(button => button.clipped), [], "no name is cut off");
+            assert.ok(row.every((button, index) => index === 0 || (row[index - 1]?.right ?? 0) <= button.left), "left to right, with no button over another");
             assert.equal(await label(page, "close"), text("player.audio.close", language));
             assert.equal(await page.getByRole("slider").getAttribute("aria-label"), text("player.controls.scrubber", language));
             await show(page, { phase: "loading", title: "The Movie" });

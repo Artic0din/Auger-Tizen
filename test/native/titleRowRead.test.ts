@@ -12,7 +12,7 @@ import { fixture } from "./support/fakeSilo.ts";
 
 const settle = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 const capabilities = (boxSets: boolean, itemCollections = boxSets): CatalogSearchCapabilities => decodeCatalogSearchCapabilities({ revision: "1", state: "available", allowed: true, box_sets: boxSets, item_collections: itemCollections });
-type Supported = ConstructorParameters<typeof BoxSetRowState>[2];
+type Supported = ConstructorParameters<typeof BoxSetRowState>[3];
 const notFound = (): ApiError => new ApiError({ kind: "http", status: 404, retryAfterSeconds: undefined });
 
 function heldCapabilities(): { readonly cache: ReturnType<typeof titlePageCapabilities>; readonly reads: Array<{ readonly answer: (on: boolean) => void; readonly fail: () => void }> } {
@@ -157,5 +157,5 @@ const boxSet = decodeCatalogBoxSetDetail({
     id: "1241", library_id: "1", title: "Harry Potter Collection", movie_count: 1, played_count: 0, first_year: 2001, last_year: 2001,
     items: [{ content_id: "movie:m0001", type: "movie", title: "Philosopher's Stone", year: 2001 }],
 });
-rowRules("box set", (session, supported, changed) => new BoxSetRowState(session, "movie:m0001", supported, changed), boxSet);
+rowRules("box set", (session, supported, changed) => new BoxSetRowState(session, "movie:m0001", undefined, supported, changed), boxSet);
 rowRules("collections", (session, supported, changed) => new ItemCollectionsRowState(session, "movie:m0001", undefined, supported, changed), decodeCatalogItemCollections(fixture("list_catalog_item_collections_ok")));

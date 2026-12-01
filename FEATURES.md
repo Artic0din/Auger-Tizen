@@ -111,7 +111,7 @@ File pointers are repository-relative.
 |---|:---:|:---:|:---:|---|
 | Watchlist, Favorites, History pages | ✅ | ✅ | ✅ | Tizen and Apple: Watchlist and Favorites under For You, History in the profile menu (`src/ui/skyline.ts`). Grid parity open (#105). Android: `TvPersonalScreens` |
 | Watched / favourite / watchlist actions on details | ✅ | ✅ | ✅ | Server-confirmed readback, never auto-replayed. Rating write reconcile open (#84). Android: `TvHeroToggleIconButton`. Apple: hero Watchlist button (`TVDetailActions`), Favorite/Watched in the More menu |
-| Personal star rating (1–5) | ➖ | ✅ | ✅ | Previously removed from Tizen when tvOS showed external scores only (`docs/features/details-actions.md`). Apple TV has since added half-star ratings on Details (`TVRatingActionButton`, `TVRatingEditor`); Tizen parity falls under #106 |
+| Personal star rating (half stars, movies and series) | ✅ | ✅ | ✅ | Star button between Watchlist and More on movie and series Details; Left and Right change it by half a star, Select saves (`PUT /ratings/{id}`, stars × 2) or removes (`DELETE`), Back cancels. A refused write reverts with `Couldn't Update Item`; an unanswered one is held, never re-sent (`docs/features/details-actions.md#rating`). Apple: `TVRatingActionButton`, `TVRatingEditor` |
 | External scores (IMDb, TMDB) | ✅ | ✅ | ✅ | TMDB logo and notice in Acknowledgements. Android: `TvDetailMetadata` and `TvFocusMarqueeModel` |
 | Title art switch (this TV or all devices) | ✅ | ✅ | ✅ | Android: `TitleArtStore`, Settings → General |
 

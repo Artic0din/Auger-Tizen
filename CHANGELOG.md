@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.23.4] - 2026-12-01
+
+### Fixes
+
+- **Playback**: Offer Keep Watching on Up Next after an early stream end ([#1030](https://github.com/Artic0din/Auger-Tizen/pull/1030), [`a06af1f8`](https://github.com/Artic0din/Auger-Tizen/commit/a06af1f8))
+
+## [0.23.3] - 2026-12-01
+
+### Fixes
+
+- **Search**: Put the filter pill 80 px under the field ([#1022](https://github.com/Artic0din/Auger-Tizen/pull/1022), [`a3915444`](https://github.com/Artic0din/Auger-Tizen/commit/a3915444))
+
 ## [0.23.2] - 2026-12-01
 
 ### Fixes

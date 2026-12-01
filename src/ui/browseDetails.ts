@@ -15,7 +15,8 @@ import { itemCollectionsRow, type ItemCollectionsRowState } from "./itemCollecti
 import { blurEpisodeStill, episodeDetailPresentation, hidesEpisodeListStill } from "./episodeSpoilers.ts";
 import { personMetadataBadges, personPortrait } from "./personHero.ts";
 import { el, onDecoded } from "./screen.ts";
-import { detailAction, detailPanel } from "./detailsActions.ts";
+import { detailAction, detailPanel, ratingAction, ratingHint, ratingStar } from "./detailsActions.ts";
+import { starsText } from "./ratingEditor.ts";
 import { defaultSubtitle, initialSubtitle, matchesSubtitle } from "../player/preplaySubtitles.ts";
 import { audioTitle as trackAudioTitle, languageName, orderSubtitles, subtitlePillSummary, titleIndicatesHearingImpaired } from "../player/trackLabels.ts";
 import type { SubtitleSignature } from "../contracts/v2/preplaySubtitles.ts";
@@ -165,7 +166,9 @@ function metadataRow(detail: ItemDetail, state: DetailsState | undefined, episod
     const facts = factTokens(detail, state, episode);
     const ratings = (episode === undefined ? detail.extra?.ratings : state?.nextEpisodeState?.detail.extra?.ratings) ?? [];
     const sources = sourceTokens(detail, episode);
-    if (chips.length === 0 && facts.length === 0 && ratings.length === 0 && sources.length === 0) return undefined;
+    // TVDetailHero.personalRating: on a series, the series' rating also while the line shows an episode's facts.
+    const personal = detail.type === "movie" || detail.type === "series" ? state?.userRating : undefined;
+    if (chips.length === 0 && facts.length === 0 && ratings.length === 0 && personal === undefined && sources.length === 0) return undefined;
     const row = el("p", "browse-meta");
     for (const chip of chips) {
         const badge = el("span", "details-rating-badge", chip.text);
@@ -186,6 +189,15 @@ function metadataRow(detail: ItemDetail, state: DetailsState | undefined, episod
         } else badge.append(el("span", "", rating.name));
         badge.append(el("span", "details-rating-score", rating.display));
         row.append(badge);
+    }
+    if (personal !== undefined) {
+        // TVHeroPersonalRatingEntry: "You ★ 4.5" after the external scores and before the genres.
+        const series = detail.type === "series";
+        const value = starsText(personal);
+        const entry = el("span", "details-personal-rating");
+        entry.setAttribute("aria-label", translate(series ? "detail.rating.a11y.yoursSeries" : "detail.rating.a11y.yours", { value }));
+        entry.append(el("span", "details-personal-rating-label", translate(series ? "detail.rating.yourSeriesRating" : "detail.rating.you")), ratingStar("details-personal-rating-star"), el("span", "details-rating-score", value));
+        row.append(entry);
     }
     const namedGenres = episode === undefined && detail.type !== "episode";
     for (const source of sources) row.append(el("span", namedGenres ? "details-genres" : "details-source", source));
@@ -351,7 +363,7 @@ function retainedHero(detail: ItemDetail, context: ViewContext, hideBackdrop: bo
     return { wash, layout, prepare: () => undefined };
 }
 
-function detailHeader(detail: ItemDetail, context: ViewContext, actions: readonly FocusItem[], state?: DetailsState, summary?: PlaybackReadout, showsSummary = true, cache?: DetailsDomCache): { readonly content: readonly HTMLElement[]; readonly prepare: () => void } {
+function detailHeader(detail: ItemDetail, context: ViewContext, actions: readonly FocusItem[], state?: DetailsState, summary?: PlaybackReadout, showsSummary = true, cache?: DetailsDomCache, hint?: HTMLElement): { readonly content: readonly HTMLElement[]; readonly prepare: () => void } {
     const nodes: HTMLElement[] = [];
     const label = episodeLabel(detail.seasonNumber, detail.episodeNumber);
     if (detail.type === "episode" && (detail.seriesTitle !== undefined || label !== undefined)) {
@@ -399,7 +411,9 @@ function detailHeader(detail: ItemDetail, context: ViewContext, actions: readonl
         editorial.append(primary, disclosure);
         info.appendChild(editorial);
     } else info.append(...nodes);
-    info.appendChild(zoneNode("browse-actions", actions));
+    const actionRow = zoneNode("browse-actions", actions);
+    if (hint !== undefined) actionRow.append(hint);
+    info.appendChild(actionRow);
     // TVMovieDetailView.actionColumn: a movie's pill sits under the action row. A series draws it in the episode block.
     const status = detail.type === "series" ? undefined : trailerStatus(state);
     if (status !== undefined) info.append(status);
@@ -578,6 +592,8 @@ export function itemView(detail: ItemDetail, seasons: readonly Season[], context
     if (state !== undefined) {
         // Watchlist shows while membership loads or fails; only a server or item that has no lists drops it.
         if (state.personalSupported !== false) actions.push(watchlistButton(state));
+        // TVMovieDetailView / TVSeriesDetailView.ratingInput: the star button sits between Watchlist and More.
+        if (detail.type === "movie" || detail.type === "series") actions.push(ratingAction(state, detail.type === "series"));
         const more = actionButton("more", translate("detail.more"), () => state.showPanel("more"));
         more.element.setAttribute("aria-haspopup", "dialog");
         actions.push(more);
@@ -589,7 +605,8 @@ export function itemView(detail: ItemDetail, seasons: readonly Season[], context
     // TVSeriesDetailView shows the readout while episodes load or while it has a target episode. Tizen reads a target's
     // playback detail only for the next-up episode, so the readout also hides once nothing is loading and no values came.
     const showsSummary = (detail.type !== "series" && detail.type !== "season") || state?.series === undefined || state.series.loading || state.nextEpisodeLoading || summary !== undefined;
-    const header = detailHeader(detail, context, actions.map(detailAction), state, summary, showsSummary, cache);
+    const hint = state !== undefined && (detail.type === "movie" || detail.type === "series") ? ratingHint(state, detail.type === "series") : undefined;
+    const header = detailHeader(detail, context, actions.map(detailAction), state, summary, showsSummary, cache, hint);
     const content = [...header.content, ...lines(notes), ...personal?.notes ?? []];
     const prepareSteps: (() => void)[] = [header.prepare];
     // A save in flight holds Play; a failed one leaves Play live so pressing it re-sends the save.

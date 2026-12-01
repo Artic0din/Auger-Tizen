@@ -106,12 +106,21 @@ test("a movie page reads its box set, and the row keeps the film on screen", () 
     assert.deepEqual(boxSetRowFilms(films, "hp7", 6, true).map(film => film.id), ["hp3", "hp4", "hp5", "hp6", "hp7"]);
 });
 
+test("the box-set row reads in the library that opened the page, and unscoped without one", async () => {
+    const paths: string[] = [];
+    const session = { call: async (spec: { path: string }) => { paths.push(spec.path); return undefined; } } as unknown as NativeSession;
+    new BoxSetRowState(session, "movie:m0001", "12", async () => "on", () => undefined).start();
+    new BoxSetRowState(session, "movie:m0001", undefined, async () => "on", () => undefined).start();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(paths, ["/catalog/items/movie%3Am0001/box-set?image_size=medium&library_id=12", "/catalog/items/movie%3Am0001/box-set?image_size=medium"]);
+});
+
 test("a finished box-set row refreshes when the movie is marked watched, and Back restarts a cancelled read once", async () => {
     const pending: Array<(detail: ReturnType<typeof decodeCatalogBoxSetDetail>) => void> = [];
     const session = {
         call: () => new Promise(resolve => pending.push(resolve)),
     } as unknown as NativeSession;
-    const row = new BoxSetRowState(session, "movie:m0001", async () => "on", () => undefined);
+    const row = new BoxSetRowState(session, "movie:m0001", undefined, async () => "on", () => undefined);
     const answer = (played: boolean) => decodeCatalogBoxSetDetail({
         ...harryPotter,
         played_count: played ? 1 : 0,

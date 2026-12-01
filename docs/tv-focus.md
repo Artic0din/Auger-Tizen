@@ -365,7 +365,7 @@ Playback has these differences from browse:
 - Enter on the scrubber opens a paused timeline selection; another Enter commits it and resumes when playback was running.
   Left and Right preview a seek, Enter commits it and Back cancels it.
   A held direction keeps active playback running.
-  With controls visible, Down focuses Play/Pause, and Info and options opens the track menu.
+  With controls visible, Down focuses Play/Pause, and Playback Menu opens the track menu.
   With controls hidden, Down opens Video when that tab is shown and Info when it is not. Up leaves them hidden, and Left/Right reveals the scrubber and skips.
   Playing controls hide after five seconds from the last interaction, including while a transport button has focus.
 - Playback resuming outside the scrubber cancels its timeline preview without seeking and restores auto-hide.

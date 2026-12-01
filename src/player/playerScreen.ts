@@ -515,14 +515,12 @@ export function mountPlayerScreen(
     const elapsed = el("span", "player-time-elapsed");
     const remaining = el("span", "player-time-remaining");
     time.append(elapsed, remaining);
-    const episodesButton = el("button", "player-button");
+    const episodesButton = el("button", "player-button player-transport-label");
     episodesButton.hidden = true;
-    const tracksButton = el("button", "player-button player-tracks-button");
+    const tracksButton = el("button", "player-button player-tracks-button player-transport-label");
     tracksButton.type = "button";
     tracksButton.tabIndex = -1;
     tracksButton.setAttribute("data-focus", "tracks");
-    tracksButton.appendChild(el("span", "player-glyph"));
-    tracksButton.firstElementChild?.setAttribute("aria-hidden", "true");
     tracksButton.addEventListener("click", () => openMenu("remembered"));
     const closeButton = el("button", "player-button player-close-button");
     closeButton.type = "button";
@@ -543,7 +541,7 @@ export function mountPlayerScreen(
         button.type = "button";
         button.tabIndex = -1;
         button.setAttribute("data-focus", ["backward", "pause", "forward", "up-next", "tracks", "close"][index] ?? "");
-        if (button !== tracksButton && button !== closeButton) button.appendChild(el("span", "player-glyph"));
+        if (button !== episodesButton && button !== tracksButton && button !== closeButton) button.appendChild(el("span", "player-glyph"));
         button.firstElementChild?.setAttribute("aria-hidden", "true");
     }
     episodesButton.addEventListener("click", () => controls.showUpNext());
@@ -703,7 +701,9 @@ export function mountPlayerScreen(
     const labelStatics = (): void => {
         spinner.setAttribute("aria-label", translate("common.loading"));
         bar.setAttribute("aria-label", translate("player.controls.scrubber"));
-        tracksButton.setAttribute("aria-label", translate("player.audio.options"));
+        // TVPlayerTransportCluster.labeledButton (silo-apple b4da090b, :138-179).
+        labelWithSymbol(episodesButton, episodesIcon(), translate("player.controls.nextUp"));
+        labelWithSymbol(tracksButton, optionsIcon(), translate("player.controls.playbackMenu"));
         closeButton.setAttribute("aria-label", translate("player.audio.close"));
         for (const [index, tab] of tabs.entries()) tab.textContent = translate(TAB_KEYS[tabNames[index] ?? "Info"]);
         labelWithSymbol(keep, rectangleInsetFilledIcon(), translate("upNext.keepWatching"), { size: 25, gap: 16 });
@@ -1508,8 +1508,6 @@ export function mountPlayerScreen(
             // The draw's fallback below makes the same choice: a usable skip pill before the scrubber.
             if (episodesButton.hidden && upNextHeldFocus) (skipUsable() ? skip : bar).focus();
             tracksButton.hidden = false;
-            if (!episodesButton.hidden) setIcon(episodesButton, translate("player.controls.showUpNext"), episodesIcon());
-            setIcon(tracksButton, translate("player.audio.options"), optionsIcon());
             setIcon(closeButton, translate("player.audio.close"), closeIcon());
             setIcon(pause, view.phase === "paused" ? translate("player.audio.play") : translate("player.audio.pause"), view.phase === "paused" ? playIcon() : pauseIcon());
             pause.setAttribute("aria-disabled", String(!canPlayPause()));

@@ -282,7 +282,7 @@ Defined in `src/api/operations.ts` unless noted.
 | Search people | `GET /catalog/people?q&media_scope&limit=20` (`src/api/detailOperations.ts`), gated by allowed/available `people_media_scope` | safe |
 | searchCatalogBoxSets | `GET /catalog/box-sets?q&limit=5` (`src/api/boxSetOperations.ts`), All and Movies only, gated by `box_sets: true` | safe |
 | getCatalogBoxSet | `GET /catalog/box-sets/{id}?library_id&image_size=medium` (`src/api/boxSetOperations.ts`) | safe |
-| getCatalogItemBoxSet | `GET /catalog/items/{id}/box-set?image_size=medium` (`src/api/boxSetOperations.ts`), movie pages only, gated by `box_sets: true`. `box_set` absent means no row. Library browse does not group box sets | safe |
+| getCatalogItemBoxSet | `GET /catalog/items/{id}/box-set?image_size=medium` (`src/api/boxSetOperations.ts`), movie pages only, gated by `box_sets: true`. `box_set` absent means no row. Library browse does not group box sets. `library_id` is sent as on listCatalogItemCollections | safe |
 | listCatalogItemCollections | `GET /catalog/items/{id}/collections?image_size=medium` (`src/api/operations.ts`), movie and series pages, gated by `item_collections: true`. 404 or empty `items` means no row. `library_id` is the library whose Browse grid opened the page (Apple `TVLibraryGridView`), and is left out everywhere else, where the server uses the title's first library | safe |
 | queryCatalogItems | `POST /catalog/query?image_size=small[&slot widths]` (`src/api/discoveryOperations.ts`) | safe |
 | listPersonalItems | `GET /watchlist?limit&cursor&image_size=small`, `GET /favorites?limit&cursor&image_size=small` (`src/api/discoveryOperations.ts`) | safe |
@@ -315,6 +315,8 @@ All are Bearer plus Profile.
 | remove from watchlist or favorites | `DELETE /watchlist/{id}`, `DELETE /favorites/{id}` | never |
 | mark watched | `POST /watched/{id}` | never |
 | mark unwatched | `DELETE /watched/{id}` | never |
+| set the profile's rating (`setRating`, `src/api/ratingOperations.ts`) | `PUT /ratings/{id}` with `{"rating": 1..10}` (stars × 2), 204; `non_retryable` | never |
+| remove the profile's rating (`deleteRating`, `src/api/ratingOperations.ts`) | `DELETE /ratings/{id}`, 204 also when unrated; `non_retryable` | never |
 | remove from Continue Watching or Next Up | `PUT /home/dismissals/continue_watching/{id}` with the card's `progress_updated_at`, or `PUT /home/dismissals/next_up/{id}` with its `series_id` (`dismissHomeItem`) | never |
 
 Gating: `decodePersonalCapability` is true only when `state === "available"`, `allowed` and `membership_supported` are all true (`src/contracts/v2/details.ts`).

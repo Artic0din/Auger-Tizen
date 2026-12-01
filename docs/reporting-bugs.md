@@ -72,7 +72,7 @@ For Direct Play, Remux, Transcode, audio, subtitle, HDR, or stuttering issues, t
   2. Move one tab toward **Info** (**Left** in left-to-right layouts) to highlight **Stats**.
 - **From the playback controls:**
   1. Press **Up** to show the timeline and transport bar.
-  2. Press **Down** to move onto the transport buttons, then move **Right** to the **Options** button (beside Close) and press **Select**.
+  2. Press **Down** to move onto the transport buttons, then move **Right** to the **Playback Menu** button (beside Close) and press **Select**.
   3. Move along the top tab bar (`Info`, `Stats`, `Video`, `Audio`, `Subtitles`, `Chapters`) to **Stats**.
 
 Press **Down** to focus and scroll the **Stats** pane.

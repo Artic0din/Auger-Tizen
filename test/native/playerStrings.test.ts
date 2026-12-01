@@ -23,8 +23,8 @@ function inLanguage<T>(tag: string | null, body: () => T): T {
 
 /** Each key's English is the text the player drew before it read from the catalog. */
 const ENGLISH: readonly (readonly [MessageKey, string])[] = [
-    ["common.loading", "Loading"], ["player.controls.scrubber", "Scrubber"], ["player.audio.options", "Info and options"], ["player.audio.close", "Close player"],
-    ["player.controls.showUpNext", "Show Up Next"], ["player.audio.play", "Play"], ["player.audio.pause", "Pause"],
+    ["common.loading", "Loading"], ["player.controls.scrubber", "Scrubber"], ["player.controls.playbackMenu", "Playback Menu"], ["player.audio.close", "Close player"],
+    ["player.controls.nextUp", "Next Up"], ["player.audio.play", "Play"], ["player.audio.pause", "Pause"],
     ["options.tabInfo", "Info"], ["options.tabStats", "Stats"], ["options.tabVideo", "Video"], ["options.tabAudio", "Audio"], ["options.tabSubtitles", "Subtitles"], ["options.tabChapters", "Chapters"],
     ["player.hud.audio", "Audio"], ["player.hud.subtitles", "Subtitles"], ["player.hud.chapter", "Chapter"], ["player.tracks.subtitlesOff", "Off"],
     ["upNext.keepWatching", "Keep Watching"], ["common.back", "Back"], ["player.goBack", "Go Back"], ["common.retry", "Retry"], ["common.cancel", "Cancel"],

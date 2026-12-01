@@ -1692,7 +1692,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     titleRowWork = [];
                     const changed = (): void => { if (top() === current && !playing) render(host.focused()); };
                     if (type === "movie") {
-                        const row = new BoxSetRowState(session, current.id, () => titlePage.supports("boxSets"), changed);
+                        const row = new BoxSetRowState(session, current.id, current.libraryId, () => titlePage.supports("boxSets"), changed);
                         row.restore(previousRow);
                         row.open = found => { if (top() === current && !playing) push(newRoute({ kind: "boxSet", id: found.boxSet.id, libraryId: found.boxSet.libraryId, title: found.boxSet.title, data: undefined })); };
                         current.data.boxSet = row;
@@ -1707,6 +1707,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 };
                 if (current.data?.details === undefined) stopDetails();
                 const watchedRevision = current.data?.details?.watchedRevision;
+                const ratingRevision = current.data?.details?.ratingRevision;
                 load(current, async (signal) => {
                     // Slots follow response fields: backdrop_width also sizes a still returned in backdrop_url.
                     const artwork = detailArtworkQuery(imageCapability, window.devicePixelRatio);
@@ -1726,6 +1727,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                         const seasons = previous.series?.seasons ?? [];
                         data = { ...data, detail: { ...data.detail, played: previous.detail.played, watch: previous.detail.watch }, seasons: seasons.length > 0 ? [...seasons] : data.seasons };
                     }
+                    // ItemDetailViewModel.loadDetail: a rating change made while this read was in flight wins too.
+                    if (previous !== undefined && previous.ratingRevision !== ratingRevision) data = { ...data, detail: { ...data.detail, userRating: previous.userRating } };
                     if (previous !== undefined && ((quiet && detailWork === previous && previous.changes.size > 0) || cachedDetailOwners.has(previous))) {
                         const offline = cache.isOffline(operations.getCatalogItem(current.id));
                         const detail = offline ? previous.detail : data.detail;
