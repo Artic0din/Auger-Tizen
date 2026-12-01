@@ -71,6 +71,8 @@ export class FakeWatchParty extends FakeRequests {
     guestReady = false;
     /** Puts the series that Continue Together offers with a next-up episode on the watchlist shelf too, without one. */
     duplicateSeries = false;
+    /** The episode Continue Together offers next for series s1. */
+    togetherNextUp: Record<string, unknown> = { content_id: "episode:s1e12", season_number: 1, episode_number: 2, title: "Harbor Lights chapter 1.2", member_count: 2 };
     /** Every room read, by the room token it carried; the room socket reads the room before each ticket. */
     readonly roomReads: (string | undefined)[] = [];
     /** Answers the room read in place of the room, for a party that ended or a refused member. */
@@ -227,7 +229,7 @@ export class FakeWatchParty extends FakeRequests {
             ({ item: this.card(id), members: [{ user_id: "1", profile_id: "p-owner", display_name: "Owner", position_seconds: 600, duration_seconds: 5400 }], ...extra });
         return {
             members: (this.room().members as unknown[]),
-            continue_together: [entry("movie:m0004"), entry("series:s1", { next_up: { content_id: "episode:s1e12", season_number: 1, episode_number: 2, title: "Harbor Lights chapter 1.2", member_count: 2 } })],
+            continue_together: [entry("movie:m0004"), entry("series:s1", { next_up: this.togetherNextUp })],
             watchlist_union: [entry("movie:m0005"), entry("series:s2"), ...(this.duplicateSeries ? [entry("series:s1")] : [])],
         };
     }
