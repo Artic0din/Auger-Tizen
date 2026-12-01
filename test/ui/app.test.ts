@@ -1635,7 +1635,6 @@ for (const reduced of [false, true]) {
     }, true);
 }
 
-// Apple tvOS replaced the old "Play next" label with "Play Now", then renamed it "Play Next Up" (silo-apple c24cb682).
 appTest("natural episode EOF offers manual Play Now and Stop returns to origin", async (tv, playback, catalog) => {
     for (const id of ["episode:s1e12", "episode:s1e13"]) {
         catalog.fileIds.set(id, "42");

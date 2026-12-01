@@ -31,7 +31,6 @@ const ENGLISH: readonly (readonly [MessageKey, string])[] = [
     ["introSkip.pill.skip", "Skip Intro"], ["introSkip.pill.undo", "Watch Intro"], ["introSkip.pill.undoCaption", "Intro skipped"], ["player.introSkip.undoAccessibility", "Intro skipped. Watch Intro"],
     ["marker.skipRecap", "Skip Recap"], ["marker.skipCredits", "Skip Credits"],
     ["upNext.heading", "Up Next"], ["upNext.headingShuffle", "Up Next at Random"], ["upNext.headingEnded", "Playing Next"], ["upNext.headingFinished", "Finished"], ["upNext.headingNothing", "More To Watch"],
-    // silo-apple c24cb682 renamed Up Next's buttons: Play Now became Play Next Up and Close became Exit Playback.
     ["upNext.onDeck", "On Deck"], ["upNext.playNow", "Play Next Up"], ["upNext.close", "Exit Playback"], ["upNext.finding", "Finding the next episode"], ["upNext.almostFinished", "Almost finished"], ["upNext.endOfPlayback", "End of playback"],
     ["upNext.lookupFailed", "Couldn't load the next episode. Pick something from On Deck, or go back."], ["upNext.noNext", "No next episode is available."],
     ["options.quality", "Quality"], ["player.hud.pickerPlaybackSpeed", "Playback Speed"], ["player.hud.aspect", "Aspect"], ["player.settings.speed", "Speed"], ["player.settings.subtitleDelay", "Subtitle delay"],
