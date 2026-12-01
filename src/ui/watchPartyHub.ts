@@ -131,10 +131,7 @@ export interface WatchPartyHubOptions {
     /** The answer the entry point was offered on. */
     readonly supported?: boolean;
     readonly onSupport?: (supported: boolean) => void;
-    /**
-     * Leaving or losing the room: the entry opens afresh on its first control, not where focus moved while a request ran.
-     * Runs before the room resets, because the reset can close the player, which redraws the entry at once.
-     */
+    /** Leaving or losing the room, before it resets: the entry opens afresh on its first control, not where focus moved while a request ran. */
     readonly onLeave?: () => void;
     /** The host started the party, or Return to playback: open the player on the room's file. */
     readonly onPlay?: (request: PlayRequest) => void;

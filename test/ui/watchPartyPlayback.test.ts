@@ -876,8 +876,7 @@ test("defers Watch Party playback takeover while Add Profile is open and starts 
     }
 });
 
-// Closing the player redraws the hub at once, so it must already have forgotten the code field that the create or join
-// request left focused: the hub opens on its default (WatchPartyHubView.swift:398) and the TV keyboard stays shut.
+// Hub default focus: WatchPartyHubView.swift:398.
 for (const { name, role, end, focus, label, reason } of [
     { name: "a host who started the party and leaves from the room panel", role: "host", end: "leave", focus: "rejoin", label: "Rejoin Movie 0004", reason: undefined },
     { name: "a guest who joined by code and leaves from the room panel", role: "guest", end: "leave", focus: "rejoin", label: "Rejoin Movie 0004", reason: undefined },
