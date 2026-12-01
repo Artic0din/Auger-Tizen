@@ -821,7 +821,12 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         }, {
             supported: watchPartyOffered,
             onSupport: setWatchPartyOffered,
-            onLeave: () => host.forgetVisit("watchParty:hub"),
+            onLeave: () => {
+                host.forgetVisit("watchParty:hub");
+                // Rejoining a playing room opens the player from the hub itself, so the route's stored focus is as stale as the visit.
+                const current = top();
+                if (current?.kind === "watchParty") current.focus = undefined;
+            },
             onPlay: request => { handoff(request); },
             ...(onWatchPartyContext === undefined ? {} : {
                 onPlaybackContextChange: context => {

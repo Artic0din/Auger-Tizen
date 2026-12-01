@@ -876,6 +876,34 @@ test("defers Watch Party playback takeover while Add Profile is open and starts 
     }
 });
 
+/** Waits until the room's file plays, so Back can open the room panel over it. */
+async function playRoom(tv: Tv, party: SyncFakeWatchParty, attaches: number): Promise<void> {
+    await preparePartyPlayback(tv);
+    await tv.eventually(async () => party.sentOf("attach_session").length >= attaches, "session attached");
+    Object.assign(party, { playbackState: "playing", isPaused: false });
+    party.snapshot();
+    await tv.eventually(() => tv.page.evaluate(() => window.appHarness.avplay.state === "PLAYING"), "playing");
+}
+
+async function leaveFromRoomPanel(tv: Tv): Promise<void> {
+    await tv.remote(BACK);
+    await tv.remote(BACK);
+    await tv.page.locator('[data-screen="watch-party-panel"]').waitFor();
+    await button(tv, "options").click();
+    await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:options"]').waitFor();
+    await button(tv, "leave").click();
+}
+
+async function assertHubFocus(tv: Tv, focus: string, label: string): Promise<void> {
+    await tv.page.locator('[data-screen="player"]').waitFor({ state: "detached" });
+    await tv.page.locator('[data-view="watchParty:hub"]').waitFor();
+    await tv.eventually(async () => tv.pendingReplies === 0, "hub settled");
+    await afterPaint(tv);
+    assert.equal(await tv.focused(), focus);
+    assert.equal(await button(tv, focus).textContent(), label);
+    assert.equal(await tv.page.evaluate(() => document.activeElement instanceof HTMLInputElement), false, "the code field stays unfocused, so the TV keyboard stays shut");
+}
+
 // Hub default focus: WatchPartyHubView.swift:398.
 for (const { name, role, end, focus, label, reason } of [
     { name: "a host who started the party and leaves from the room panel", role: "host", end: "leave", focus: "rejoin", label: "Rejoin Movie 0004", reason: undefined },
@@ -899,30 +927,12 @@ for (const { name, role, end, focus, label, reason } of [
                 Object.assign(party, { phase: "playing", playbackState: "waiting", selectedContentId: "movie:m0004", selectedFileId: ROOM_FILE_ID, selectionRevision: 1 });
                 party.snapshot();
             }
-            await preparePartyPlayback(tv);
-            await tv.eventually(async () => party.sentOf("attach_session").length >= 1, "session attached");
-            Object.assign(party, { playbackState: "playing", isPaused: false });
-            party.snapshot();
-            await tv.eventually(() => tv.page.evaluate(() => window.appHarness.avplay.state === "PLAYING"), "playing");
+            await playRoom(tv, party, 1);
 
-            if (end === "leave") {
-                await tv.remote(BACK);
-                await tv.remote(BACK);
-                await tv.page.locator('[data-screen="watch-party-panel"]').waitFor();
-                await button(tv, "options").click();
-                await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:options"]').waitFor();
-                await button(tv, "leave").click();
-            } else {
-                party.push({ type: end, reason: end === "room_closed" ? "host_closed" : "replaced" });
-            }
+            if (end === "leave") await leaveFromRoomPanel(tv);
+            else party.push({ type: end, reason: end === "room_closed" ? "host_closed" : "replaced" });
 
-            await tv.page.locator('[data-screen="player"]').waitFor({ state: "detached" });
-            await tv.page.locator('[data-view="watchParty:hub"]').waitFor();
-            await tv.eventually(async () => tv.pendingReplies === 0, "hub settled");
-            await afterPaint(tv);
-            assert.equal(await tv.focused(), focus);
-            assert.equal(await button(tv, focus).textContent(), label);
-            assert.equal(await tv.page.evaluate(() => document.activeElement instanceof HTMLInputElement), false, "the code field stays unfocused, so the TV keyboard stays shut");
+            await assertHubFocus(tv, focus, label);
             assert.deepEqual(await tv.page.locator(".watch-party-banner-text").allTextContents(), reason === undefined ? [] : [reason]);
             assert.deepEqual(tv.console, []);
         } finally {
@@ -930,3 +940,28 @@ for (const { name, role, end, focus, label, reason } of [
         }
     });
 }
+
+// Rejoining a playing room hands over to the player straight from the hub, while the code field holds focus.
+test("a host who rejoins during playback and leaves again returns to the hub on Rejoin, not the code field (#1001)", async () => {
+    const { tv, party } = await setupAppWithParty({ role: "host" });
+    try {
+        party.autoCommandOnAttach = { action: "play", playbackState: "playing", positionSeconds: 0 };
+        await openWatchPartyLobby(tv, party, "create");
+        await button(tv, "choose").click();
+        await button(tv, "movie:m0004").click();
+        await button(tv, "confirm").click();
+        await tv.page.locator('[data-view="watchParty:lobby"]').waitFor();
+        await button(tv, "start").click();
+        await playRoom(tv, party, 1);
+        await leaveFromRoomPanel(tv);
+        await assertHubFocus(tv, "rejoin", "Rejoin Movie 0004");
+
+        await button(tv, "rejoin").click();
+        await playRoom(tv, party, 2);
+        await leaveFromRoomPanel(tv);
+        await assertHubFocus(tv, "rejoin", "Rejoin Movie 0004");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
