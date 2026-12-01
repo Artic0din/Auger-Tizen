@@ -11,7 +11,7 @@ import { titlePageCapabilities, type TitleRowRead } from "../../src/ui/titleRowR
 import { fixture } from "./support/fakeSilo.ts";
 
 const settle = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
-const capabilities = (on: boolean): CatalogSearchCapabilities => decodeCatalogSearchCapabilities({ revision: "1", state: "available", allowed: true, box_sets: on, item_collections: on });
+const capabilities = (boxSets: boolean, itemCollections = boxSets): CatalogSearchCapabilities => decodeCatalogSearchCapabilities({ revision: "1", state: "available", allowed: true, box_sets: boxSets, item_collections: itemCollections });
 type Supported = ConstructorParameters<typeof BoxSetRowState>[2];
 const notFound = (): ApiError => new ApiError({ kind: "http", status: 404, retryAfterSeconds: undefined });
 
@@ -45,7 +45,15 @@ test("an older Details capability read that fails hands its callers Search's new
     assert.equal(reads.length, 1);
 });
 
+test("each row reads its own capability flag", async () => {
+    const cache = titlePageCapabilities(async () => capabilities(true, false));
+    assert.deepEqual([await cache.supports("boxSets"), await cache.supports("itemCollections")], ["on", "off"]);
+    cache.seed(capabilities(false, true));
+    assert.deepEqual([await cache.supports("boxSets"), await cache.supports("itemCollections")], ["off", "on"]);
+});
+
 function rowRules<T>(name: string, make: (session: NativeSession, supported: Supported, changed: () => void) => TitleRowRead<T>, shown: T): void {
+    const feature = name === "box set" ? "boxSets" : "itemCollections";
     const setup = (supported: Supported, restored: boolean) => {
         let reply: () => Promise<unknown> = () => new Promise(() => undefined);
         let calls = 0;
@@ -75,7 +83,7 @@ function rowRules<T>(name: string, make: (session: NativeSession, supported: Sup
 
     test(`a restored ${name} row is kept when the capability read fails, and the next start reads it again`, async () => {
         const { cache, reads } = heldCapabilities();
-        const page = setup(() => cache.supports(name === "box set" ? "boxSets" : "itemCollections"), true);
+        const page = setup(() => cache.supports(feature), true);
         page.row.start();
         await settle();
         reads[0]?.fail();
@@ -91,7 +99,7 @@ function rowRules<T>(name: string, make: (session: NativeSession, supported: Sup
     for (const [details, search] of [[true, false], [false, true]] as const) {
         test(`a ${name} row waiting on an older capability read follows Search's newer ${search ? "on" : "off"} answer`, async () => {
             const { cache, reads } = heldCapabilities();
-            const page = setup(() => cache.supports(name === "box set" ? "boxSets" : "itemCollections"), true);
+            const page = setup(() => cache.supports(feature), true);
             page.row.start();
             await settle();
             cache.seed(capabilities(search));
@@ -101,6 +109,33 @@ function rowRules<T>(name: string, make: (session: NativeSession, supported: Sup
             assert.equal(page.row.value, search ? shown : undefined);
         });
     }
+
+    test(`a ${name} row shown before Search opens follows Search's newer off answer on Back`, async () => {
+        const { cache, reads } = heldCapabilities();
+        const page = setup(() => cache.supports(feature), false);
+        const answers: Array<(value: T) => void> = [];
+        page.reply(() => new Promise<unknown>(resolve => { answers.push(resolve); }));
+        page.row.start();
+        await settle();
+        reads[0]?.answer(true);
+        await settle();
+        answers[0]?.(shown);
+        await settle();
+        assert.equal(page.row.value, shown);
+        page.row.start();
+        await settle();
+        // Opening Search stops the rows before Search can seed an answer.
+        page.row.stop();
+        cache.seed(capabilities(false));
+        answers[1]?.(shown);
+        await settle();
+        assert.equal(page.changes(), 1, "the read that opening Search cancelled changes nothing");
+        page.row.start();
+        await settle();
+        assert.equal(page.row.value, undefined);
+        assert.equal(page.changes(), 2);
+        assert.equal(page.calls(), 2, "no row read is sent once the capability is off");
+    });
 
     test(`with the capability on, a failed ${name} reread keeps the row and a 404 removes it`, async () => {
         const page = setup(async () => "on", true);
