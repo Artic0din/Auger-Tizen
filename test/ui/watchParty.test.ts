@@ -614,3 +614,22 @@ test("Check again keeps focus while it checks, then hands it to Start a party on
         assert.ok(!(await focusTrail()).includes("code"), "the code field never took focus, so the TV keyboard stayed shut");
     } finally { await tv.page.context().close(); }
 });
+
+test("a rejoin refused because the party is gone moves focus to Start a party, not the code field (#1027)", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    try {
+        const fake = await start(tv);
+        await tv.eventually(async () => (await menuTitles(tv)).includes("Watch Party"), "entry offered");
+        await openHub(tv);
+        await leaveForRejoin(tv, fake);
+        assert.equal(await tv.focused(), "rejoin");
+        fake.joinFailure = problem(404, "room_not_found", "That party code was not found.");
+        const focusTrail = await recordFocus(tv);
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => await button(tv, "rejoin").count() === 0, "Rejoin removed");
+        await tv.eventually(async () => tv.pendingReplies === 0, "the refusal landed");
+        await afterPaint(tv);
+        assert.equal(await tv.focused(), "create");
+        assert.ok(!(await focusTrail()).includes("code"), "the code field never took focus, so the TV keyboard stayed shut");
+    } finally { await tv.page.context().close(); }
+});
