@@ -4283,9 +4283,9 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
 
     /** A countdown that reaches the plan's end plays the next item without waiting for the stream to complete. */
     private advanceAtPlanEnd(attempt: Attempt): void {
-        const plan = attempt.plan;
-        if (plan === undefined || attempt.prompt === undefined || attempt.offer.credits || attempt.hidden || attempt.busy || this.promptCountdown(attempt, plan) === undefined) return;
-        if ((plan.durationSeconds ?? Infinity) - attempt.sourceSeconds <= NEXT_UP_END_SECONDS) this.advanceNext(undefined, true);
+        const duration = attempt.plan?.durationSeconds;
+        if (attempt.plan === undefined || duration === undefined || duration <= 0 || attempt.prompt === undefined || attempt.offer.credits || attempt.hidden || attempt.busy || this.promptCountdown(attempt, attempt.plan) === undefined) return;
+        if (duration - attempt.sourceSeconds <= NEXT_UP_END_SECONDS) this.advanceNext(undefined, true);
     }
 
     private beginDiscovery(attempt: Attempt): void {
