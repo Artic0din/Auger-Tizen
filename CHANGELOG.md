@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.22.3] - 2026-12-01
+
+### Fixes
+
+- **Watch Party**: Keep focus off the code field after leaving a party ([#1011](https://github.com/Artic0din/Auger-Tizen/pull/1011), [`c2375b5d`](https://github.com/Artic0din/Auger-Tizen/commit/c2375b5d))
+
+### Refactors & Maintenance
+
+- **API**: Add profile sections and section recipe operations ([#1024](https://github.com/Artic0din/Auger-Tizen/pull/1024), [`29563f98`](https://github.com/Artic0din/Auger-Tizen/commit/29563f98))
+
+### Documentation
+
+- **Diagnostics**: Record the navSampling decision and S95C results ([#1033](https://github.com/Artic0din/Auger-Tizen/pull/1033), [`713bf4c2`](https://github.com/Artic0din/Auger-Tizen/commit/713bf4c2))
+
 ## [0.22.2] - 2026-12-01
 
 ### Fixes
