@@ -10,6 +10,7 @@ import { el } from "./screen.ts";
 import { backdrop, banner, enabled, eyebrow, pill, plusIcon, reloadIcon } from "./watchPartyParts.ts";
 import { type LobbyPanelOptions, endView, inviteView, lobbyView, optionsView, suggestionMenuView } from "./watchPartyLobby.ts";
 import { choiceView, episodesView, pickerView, searchView } from "./watchPartyPicker.ts";
+import { keepUnchangedNodes } from "./watchPartyKeep.ts";
 import { noticeText, type RecentRoom, type WatchPartyHub } from "./watchPartyHub.ts";
 import type { LobbyItem } from "./watchPartyChoice.ts";
 
@@ -27,6 +28,8 @@ export interface WatchPartyScreen {
     readonly hub: WatchPartyHub;
     readonly input: HTMLInputElement;
     readonly search: WatchPartySearchNodes;
+    /** The page nodes last shown, which the next draw keeps where they are unchanged. */
+    shown: readonly HTMLElement[];
 }
 
 export function watchPartyScreen(hub: WatchPartyHub): WatchPartyScreen {
@@ -52,7 +55,7 @@ export function watchPartyScreen(hub: WatchPartyHub): WatchPartyScreen {
         body: el("div", "watch-party-search-body watch-party-ui"),
         count: el("p", "watch-party-search-count"),
     };
-    return { hub, input, search };
+    return { hub, input, search, shown: [] };
 }
 
 /** The IME Done key on the Tizen keyboard. */
@@ -65,6 +68,14 @@ export function watchPartyView(
     spoilers?: EpisodeSpoilerSettings,
     panel?: LobbyPanelOptions,
 ): View {
+    const view = drawView(screen, back, baseUrl, spoilers, panel);
+    if (view.name !== "watchParty:hub") return keepUnchangedNodes(screen, view);
+    // The code field's handlers edit this draw's Join button and focus list as it is typed in, so a kept page would leave them editing a discarded draw.
+    screen.shown = [];
+    return view;
+}
+
+function drawView(screen: WatchPartyScreen, back: () => void, baseUrl: string, spoilers?: EpisodeSpoilerSettings, panel?: LobbyPanelOptions): View {
     const { hub } = screen;
     if (hub.state.startingPreview !== undefined) return startingView(hub.state.startingPreview, back, baseUrl);
     const room = hub.state.room;
