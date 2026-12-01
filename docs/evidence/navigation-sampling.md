@@ -174,7 +174,9 @@ The cooldown is held in memory, so a reload also resets it, along with any captu
 Each automatic incident is also sent once per app version, and that record survives reloads in `localStorage["auger.diagnostics.autoSent"]`.
 The record keeps only the newest 24 incidents (`MAX_AUTO_SENT_ENTRIES`), and lasts only until a reload when storage fails.
 The app reads that key only at startup, so remove it and reload before repeating an identical incident, and again when the checks end.
-Manual sends have no cooldown, but resending an unchanged report shows the earlier report ID instead of sending again.
+Manual sends have no cooldown.
+Within one app session, resending an unchanged report shows the earlier report ID instead of sending again.
+That record is held in memory, so after a reload the same report is sent again, and the relay may answer `duplicate`.
 
 | Check | Steps on the TV | Expected |
 | --- | --- | --- |
@@ -218,7 +220,7 @@ Full logs are in the [30 Nov](https://github.com/Artic0din/Auger-Tizen/issues/87
 ### Part 1: overhead gate
 
 Build `4ddb8b09`, signed and installed in place (`js/main.js` SHA-256 `32a05415630ba9a43224b693a54fb46ac78010dee5780af30a5fad85ea94e826`).
-The driver ran unchanged, except that it returned its JSON line instead of logging it.
+The driver ran unchanged, except that it returned its JSON line instead of logging it, and `REPEATS` was 20 for the rerun below.
 `N` and `C` came from the A runs only.
 
 | Run | Sampling | Row p95 / worst (ms) | Top bar p95 / worst (ms) | Long tasks n / worst |
