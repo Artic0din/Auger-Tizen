@@ -1,4 +1,5 @@
 import { mountApp, type SiloApp } from "../../src/app.ts";
+import { AUDIOBOOKS_ENABLED } from "../../src/ui/audiobookPreference.ts";
 import { mountAccounts, type AccountsScreen } from "../../src/ui/accounts.ts";
 import type { SavedAccount } from "../../src/session/accounts.ts";
 import { SHIPPED_LANGUAGES, setAppLanguage } from "../../src/i18n/language.ts";
@@ -29,6 +30,7 @@ const mount = (withPlayer = true): void => {
     app?.destroy();
     const randomBytes = (bytes: Uint8Array): void => { bytes.set(crypto.getRandomValues(new Uint8Array(bytes.length))); };
     app = mountApp(root, {
+        audiobooksEnabled: harness.audiobooksEnabled,
         core: {
             fetch: (url, init) => window.fetch(url, init),
             publicStorage: storage,
@@ -49,6 +51,7 @@ const mount = (withPlayer = true): void => {
 };
 
 const harness = {
+    audiobooksEnabled: AUDIOBOOKS_ENABLED as boolean,
     avplay,
     storage,
     keyManager,

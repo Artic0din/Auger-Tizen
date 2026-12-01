@@ -99,8 +99,7 @@ test("General offers Customize Rows for Home and each visible library, and the e
             ["customize-rows:home", "Home", "Customize Rows"],
             ["customize-rows:12", "Movies", "Customize Rows"],
             ["customize-rows:13", "Shows", "Customize Rows"],
-            ["customize-rows:14", "Audiobooks", "Customize Rows"],
-        ], "the hidden Archive library is not offered");
+        ], "the hidden Archive and disabled Audiobooks libraries are not offered");
         assert.equal(await tv.page.locator(".settings-section-header", { hasText: "HOME AND LIBRARY ROWS" }).count(), 1);
         assert.equal(await tv.page.locator(".settings-value", { hasText: "Reorder, hide, and add rows on Home and library pages." }).count(), 1, "the group's footer line, as TVGeneralSettingsView.swift:143");
         const before = tv.fake.requests.length;
@@ -303,6 +302,7 @@ test("Add Row adds a row from each source, each saved at once, and Back returns 
         assert.equal(await focusedKey(tv), "server");
         await modal.locator('[data-focus="lib:highlights"]').waitFor();
         assert.match(await modal.locator('[data-focus="lib:highlights"] .rows-editor-add-card-subtitle').textContent() ?? "", /^Movies · \d+ items$/);
+        assert.equal(tv.fake.requests.some(request => /^\/librar(?:y|ies)\/14\/collections/.test(request.path)), false);
         await tv.page.keyboard.press("ArrowDown");
         await tv.page.keyboard.press("Enter");
         await tv.eventually(async () => sections.puts.length === 3, "the server collection saves");

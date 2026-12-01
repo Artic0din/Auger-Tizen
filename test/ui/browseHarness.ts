@@ -9,6 +9,7 @@ import type { AudiobookPlayRequest } from "../../src/player/audiobookController.
 import { type Browse, mountBrowse, type PlayRequest } from "../../src/ui/browse.ts";
 import { browseCache, clearBrowseCache } from "../../src/session/browseCache.ts";
 import { operations } from "../../src/api/operations.ts";
+import { AUDIOBOOKS_ENABLED } from "../../src/ui/audiobookPreference.ts";
 import type { ThemeAudioOutput } from "../../src/ui/themeMusic.ts";
 import type { SettingValue, SettingsKey } from "../../src/contracts/v2/settings.ts";
 import { ExperimentalFeatures, type ExperimentalFeature } from "../../src/session/experimentalFeatures.ts";
@@ -32,6 +33,8 @@ export interface BrowseHarness {
     offerSwitchServer: boolean;
     /** Offers audiobook playback on the next mount (defaults to true). */
     offerAudiobookPlayback: boolean;
+    /** App-level audiobook UI gate on the next mount (defaults to AUDIOBOOKS_ENABLED). */
+    audiobooksEnabled: boolean;
     lastKeyPrevented: boolean | undefined;
     connect(): Promise<void>;
     selectProfile(id: string, pin?: string): Promise<string>;
@@ -40,6 +43,8 @@ export interface BrowseHarness {
     resume(): void;
     destroy(): void;
     clearResponseCache(): void;
+    /** Pre-seeds `silo.nav.showAudiobooks:*` for the active server/account/profile before mount. */
+    seedShowAudiobooks(value: boolean): void;
     /** Keeps a language choice for the selected profile, as an earlier launch's answer left it ("" is Match Device). */
     seedAppLanguage(choice: string): void;
     /** Keeps a branding answer naming this server, as an earlier launch's branding read left it. */
@@ -121,6 +126,7 @@ const harness: BrowseHarness = {
     coverBack: undefined,
     offerSwitchServer: false,
     offerAudiobookPlayback: true,
+    audiobooksEnabled: AUDIOBOOKS_ENABLED,
     lastKeyPrevented: undefined,
     async connect() {
         const result = await connect("https://silo.example.test", {
@@ -169,6 +175,7 @@ const harness: BrowseHarness = {
         document.getElementById("successor")?.remove();
         diagnostics ??= new DiagnosticsCollector({ appVersion: APP_VERSION, tvModel: "Samsung TV", serverVersion: connected().server.serverVersion });
         browse = mountBrowse(root, {
+            audiobooksEnabled: harness.audiobooksEnabled,
             server: connected(),
             diagnostics,
             ...(profileName === undefined ? {} : { profileName }),
@@ -206,6 +213,15 @@ const harness: BrowseHarness = {
         browse?.destroy();
     },
     clearResponseCache() { clearBrowseCache(publicStorage); },
+    seedShowAudiobooks(value) {
+        const s = connected();
+        const profileId = s.session.activeProfile?.id;
+        if (profileId === undefined) throw new Error("missing active profile");
+        publicStorage.setItem(
+            `silo.nav.showAudiobooks:${JSON.stringify([s.server.serverId, s.session.account?.id ?? "", profileId])}`,
+            String(value),
+        );
+    },
     seedAppLanguage(choice) {
         const profileId = connected().session.activeProfile?.id;
         if (profileId === undefined) throw new Error("missing active profile");

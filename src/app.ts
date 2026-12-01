@@ -18,12 +18,14 @@ import { cachedBranding } from "./ui/brandingCache.ts";
 import { AccountDirectory, AccountVault, type SavedAccount } from "./session/accounts.ts";
 import { openSecretStore } from "./session/secretStore.ts";
 import { onCatalogLoaded, translate } from "./i18n/translate.ts";
+import { AUDIOBOOKS_ENABLED } from "./ui/audiobookPreference.ts";
 import { lateRedraw } from "./ui/selectRelease.ts";
 
 export interface AppOptions {
     readonly core: SessionCoreDeps;
     readonly diagnostics?: DiagnosticsDeviceInfo;
     readonly player: PlayerPlatform | undefined;
+    readonly audiobooksEnabled?: boolean;
     readonly exit: () => void;
 }
 
@@ -324,9 +326,11 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
         active.signal.addEventListener("abort", stopContent, { once: true });
         // Another profile, a refused PIN or an ended sign-in ends this profile session's evidence; it is never sent later.
         active.signal.addEventListener("abort", () => diagnostics.clear(), { once: true });
+        const audiobooksEnabled = options.audiobooksEnabled ?? AUDIOBOOKS_ENABLED;
         const avatar = avatarReference(active.profile);
         const text = avatarText(active.profile);
         const content = mountBrowse(root, {
+            audiobooksEnabled,
             server,
             diagnostics,
             sendDiagnostics: (collector, signal, category) => sendDiagnosticsReportFor(collector.reportFor(category), activeCore.fetch, { signal }),
@@ -378,11 +382,11 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
                 profiles.addProfile(done);
             },
             onPlay: (request) => { void play(server, active, content, request); },
-            onPlayAudiobook: (request) => playAudiobook(active, content, request),
+            ...(audiobooksEnabled ? { onPlayAudiobook: (request: AudiobookPlayRequest) => playAudiobook(active, content, request) } : {}),
             onWatchPartyContext: (context, hub) => { handleWatchPartyContext(server, active, content, context, hub); },
             ...(options.core.clock === undefined ? {} : { clock: options.core.clock }),
         });
-        const host = options.player === undefined
+        const host = !audiobooksEnabled || options.player === undefined
             ? undefined
             : new AudiobookHost(root, {
                 server,

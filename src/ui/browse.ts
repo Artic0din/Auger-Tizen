@@ -19,7 +19,7 @@ import { RequestRecordMenu } from "./requestRecordMenu.ts";
 import type { RequestSpec } from "../api/http.ts";
 import { operations } from "../api/operations.ts";
 import type { Audiobook } from "../contracts/v2/audiobooks.ts";
-import { ShowAudiobooks } from "./audiobookPreference.ts";
+import { AUDIOBOOKS_ENABLED, ShowAudiobooks } from "./audiobookPreference.ts";
 import { boxSetOperations } from "../api/boxSetOperations.ts";
 import { BoxSetRowState } from "./boxSetRow.ts";
 import { ItemCollectionsRowState } from "./itemCollectionsRow.ts";
@@ -37,7 +37,7 @@ import type { TizenKeyManager } from "../session/secretStore.ts";
 import { Skyline, type SkylineNowPlaying } from "./skyline.ts";
 import { decodeImageCapabilities, detailArtworkQuery, episodeArtworkQuery, type ImageCapabilities, homeArtworkQuery } from "../contracts/v2/images.ts";
 import { FocusHost, type FocusTarget, type Zone } from "./browseFocus.ts";
-import { type Destination, type PlayRequest, applySeriesLine, artworkUrl, destinationOf, seriesLineFor, playChoices, visibleLibraries, withStartAudioLanguage } from "./browseModel.ts";
+import { type Destination, type PlayRequest, applySeriesLine, artworkUrl, destinationOf, filterCatalogPage, seriesLineFor, playChoices, visibleLibraries, withStartAudioLanguage } from "./browseModel.ts";
 import { errorState, failureBody, failureState, failureText, hasData, newPages, newRoute, PAGE_SIZE, type Pages, type Route, routeView } from "./browseRoutes.ts";
 import { browsableRows, shownRows } from "./recommendationsView.ts";
 import { collectionRowPreview } from "./collectionCards.ts";
@@ -123,6 +123,8 @@ export interface BrowseOptions {
     readonly keyManager?: TizenKeyManager;
     /** Replaces the `<audio>` element behind theme music. For tests. */
     readonly themeOutput?: (grant: ThemePlayback) => ThemeAudioOutput;
+    /** Opt-in override for audiobook UI gating (defaults to AUDIOBOOKS_ENABLED). */
+    readonly audiobooksEnabled?: boolean;
 }
 
 export interface Browse {
@@ -238,7 +240,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     let activeBrowse: Pages | undefined;
     let activePersonal: object | undefined;
     const personalSnapshots = new WeakMap<Extract<Route, { kind: "personal" }>, SectionSnapshot>();
-    const showAudiobooks = new ShowAudiobooks(options.publicStorage, `silo.nav.showAudiobooks:${JSON.stringify([server.server.serverId, session.account?.id ?? "", session.activeProfile.id])}`);
+    const audiobooksEnabled = options.audiobooksEnabled ?? AUDIOBOOKS_ENABLED;
+    const showAudiobooks = new ShowAudiobooks(options.publicStorage, `silo.nav.showAudiobooks:${JSON.stringify([server.server.serverId, session.account?.id ?? "", session.activeProfile.id])}`, audiobooksEnabled);
     const stillWatching = new StillWatchingPreference(options.publicStorage, `silo.player.stillWatchingThreshold:${JSON.stringify([server.server.serverId, session.account?.id ?? "", session.activeProfile.id])}`);
     const playerSettings = new PlayerSettingsFlusher(sessionPlayerSettingsTransport(session), clock, {
         scopeId: () => JSON.stringify([server.server.serverId, session.account?.id ?? "", session.activeProfile?.id ?? ""]),
@@ -282,7 +285,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     let shownOverlays: CardOverlayPrefs | undefined = presentation.cardOverlays;
     let episodeSpoilers: EpisodeSpoilerPreferences | undefined;
     const previews = new WeakMap<Route, () => void>();
-    const context: ViewContext = { baseUrl: server.server.http.base.baseUrl, ownerName: creator => creator === undefined || creator === session.activeProfile?.id ? undefined : ownerNames?.get(creator), titleArt: () => presentation.showsTitleArt, cardOverlays: () => presentation.cardOverlays, posterScale: () => presentation.posterScale, spoilers: () => episodeSpoilers?.settings ?? { hidesImages: false, hidesOverviews: false }, savedFileOverlay: card => homeDetails.savedFile(card)?.overlay, open: (destination) => open(destination), preview: (card, row, continuing, featured, title) => {
+    const context: ViewContext = { audiobooksEnabled, baseUrl: server.server.http.base.baseUrl, ownerName: creator => creator === undefined || creator === session.activeProfile?.id ? undefined : ownerNames?.get(creator), titleArt: () => presentation.showsTitleArt, cardOverlays: () => presentation.cardOverlays, posterScale: () => presentation.posterScale, spoilers: () => episodeSpoilers?.settings ?? { hidesImages: false, hidesOverviews: false }, savedFileOverlay: card => homeDetails.savedFile(card)?.overlay, open: (destination) => open(destination), preview: (card, row, continuing, featured, title) => {
         const current = top();
         const preview = (): void => {
             // The read is armed first, so a row change the marquee reports during preview starts this card's read.
@@ -691,7 +694,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         },
     });
     /** Apple SearchView.audiobooksAvailable on tvOS: the opt-in is on and the profile can see an audiobook library. */
-    const audiobooksInSearch = (): boolean => showAudiobooks.value && (pendingHomeLibraries ?? []).some(library => library.type === "audiobooks");
+    const audiobooksInSearch = (): boolean => audiobooksEnabled && showAudiobooks.value && (pendingHomeLibraries ?? []).some(library => library.type === "audiobooks");
     const makeSearchRoute = (): Extract<Route, { kind: "search" }> => {
         let searchRoute!: Extract<Route, { kind: "search" }>;
         searchRoute = newRoute({
@@ -1182,7 +1185,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     };
     // Library tabs are not part of the Home rows. Apple paints sections without waiting
     // for them (HomeViewModel.fetchAndApplySections, HomeViewModel.swift:237).
-    const libraryTabsKey = JSON.stringify([server.server.serverId, session.account?.id, session.activeProfile.id]);
+    const libraryTabsKey = JSON.stringify([server.server.serverId, session.account?.id, session.activeProfile.id, audiobooksEnabled]);
     const rememberLibraryTabs = (visible: readonly UserLibrary[]): void => {
         rememberedLibraryTabs.set(libraryTabsKey, visible.map(library => ({ ...library })));
     };
@@ -1202,7 +1205,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             if (signal.aborted || torn || current.kind !== "home") return;
             homeLibrariesFailed = false;
             const hadAudiobooks = audiobooksInSearch();
-            const visible = visibleLibraries(libraries, hidden);
+            const visible = visibleLibraries(libraries, hidden, audiobooksEnabled);
             rememberLibraryTabs(visible);
             pendingHomeLibraries = visible;
             const audiobooksChanged = audiobooksInSearch() !== hadAudiobooks;
@@ -1279,7 +1282,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     };
     const presentEnrichment = (sections: Parameters<typeof homeRows>[0], prewarmRatings: boolean): void => {
         readOwnerNames(sections);
-        homeDetails.present(homeRows(sections).map(row => ({ cards: row.cards, continuing: row.continuing })), prewarmRatings);
+        homeDetails.present(homeRows(sections, audiobooksEnabled).map(row => ({ cards: row.cards, continuing: row.continuing })), prewarmRatings);
     };
 
     const detailsChanged = (current: Route, returnKey?: string): void => {
@@ -1399,7 +1402,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             : librarySectionQuery(current.library.id, current.source.id);
         load(current, signal => readSectionCatalog(catalog.snapshot, append, async (cursor, limit) => {
             const page = await read(operations.queryCatalogItems({ ...query, limit, ...(cursor === undefined ? {} : { cursor }) }), signal);
-            const items = page.items.filter(card => destinationOf(card) !== undefined && (mediaType === undefined || mediaType === "video" || mediaType === card.type || (mediaType === "series" && card.type === "episode")));
+            const items = page.items.filter(card => destinationOf(card, audiobooksEnabled) !== undefined && (mediaType === undefined || mediaType === "video" || mediaType === card.type || (mediaType === "series" && card.type === "episode")));
             return { ...page, items, totalExact: page.totalExact && items.length === page.items.length };
         }, signal), snapshot => {
             catalog.snapshot = snapshot;
@@ -1428,12 +1431,12 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         const query = browseQuery(state.filter, current.library, 100);
         if (append) browseAppends.add(current); else browseAppends.delete(current);
         load(current, async signal => {
-            const snapshot = await readSectionCatalog(state.snapshot, append, async cursor => read(operations.queryCatalogItems({ ...query, ...(cursor === undefined ? {} : { cursor }) }), signal), signal);
+            const snapshot = await readSectionCatalog(state.snapshot, append, async cursor => filterCatalogPage(await read(operations.queryCatalogItems({ ...query, ...(cursor === undefined ? {} : { cursor }) }), signal), audiobooksEnabled), signal);
             if (snapshot.unavailable) throw new ApiError({ kind: "http", status: 404, retryAfterSeconds: undefined });
             let emptyReason: DiscoveryState["emptyReason"] = "libraryEmpty";
             if (snapshot.page.items.length === 0 && (query.groups !== undefined || query.name_prefix !== undefined)) {
                 // BrowseEmptyReason.classify (BrowseEmptyReason.swift:20-24): a failed check keeps the filter message.
-                emptyReason = await read(operations.queryCatalogItems({ ...libraryScope(current.library), limit: 1 }), signal).then(probe => probe.items.length > 0 ? "noFilterMatches" : "libraryEmpty", (error: unknown) => {
+                emptyReason = await read(operations.queryCatalogItems({ ...libraryScope(current.library), limit: 1 }), signal).then(probe => filterCatalogPage(probe, audiobooksEnabled).items.length > 0 ? "noFilterMatches" : "libraryEmpty", (error: unknown) => {
                     if (error instanceof ApiError && error.aborted) throw error;
                     return "noFilterMatches";
                 });
@@ -1450,15 +1453,15 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     const loadPersonal = (current: Extract<Route, { kind: "personal" }>, quiet: boolean, append: boolean): void => {
         const previous = personalSnapshots.get(current);
         load(current, async signal => {
-            const audiobooksEnabled = audiobooksInSearch();
-            const activeFilter = resolvePersonalFilter(current.filter, audiobooksEnabled);
+            const showAudiobookTab = audiobooksInSearch();
+            const activeFilter = resolvePersonalFilter(current.filter, showAudiobookTab);
             const filterChanged = activeFilter !== current.filter;
             current.filter = activeFilter;
             if (filterChanged) personalSnapshots.delete(current);
             const effectiveAppend = append && !filterChanged;
             const effectivePrevious = filterChanged ? undefined : previous;
             const otherFilters = current.source === "favorites"
-                ? availablePersonalFilters("favorites", audiobooksEnabled).filter(candidate => candidate !== activeFilter)
+                ? availablePersonalFilters("favorites", showAudiobookTab).filter(candidate => candidate !== activeFilter)
                 : [];
             let elsewhere = effectiveAppend ? current.elsewhere === true : false;
             // The personal query stays at its fenced page size. readSectionCatalog still appends that page when the end is on screen.
@@ -1469,7 +1472,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     if (!elsewhere && otherFilters.length > 0 && rawItems.some(card => otherFilters.some(other => matchesPersonalFilter(card, other)))) {
                         elsewhere = true;
                     }
-                }), signal),
+                }, audiobooksEnabled), signal),
                 signal,
             );
             if (snapshot.unavailable) throw new ApiError({ kind: "http", status: 404, retryAfterSeconds: undefined });
@@ -1557,7 +1560,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     const active = host.focused();
                     state.data = { query: data.query, days: data.days };
                     if (data.libraries !== undefined) {
-                        const libraries = visibleLibraries(data.libraries[0], data.libraries[1]);
+                        const libraries = visibleLibraries(data.libraries[0], data.libraries[1], audiobooksEnabled);
                         rememberLibraryTabs(libraries);
                         pendingHomeLibraries = libraries;
                         shell.update(libraries);
@@ -1878,7 +1881,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     const loadPage = (current: Route, pages: Pages, index: number, quiet = false): void => {
         if (current.kind === "homeSection") {
             current.pendingIndex = index;
-            load(current, signal => read(operations.queryCatalogItems({ source: "section", scope: "home", section_id: current.id, limit: PAGE_SIZE, ...(pages.cursors[index] === undefined ? {} : { cursor: pages.cursors[index] }) }), signal), page => {
+            load(current, async signal => filterCatalogPage(await read(operations.queryCatalogItems({ source: "section", scope: "home", section_id: current.id, limit: PAGE_SIZE, ...(pages.cursors[index] === undefined ? {} : { cursor: pages.cursors[index] }) }), signal), audiobooksEnabled), page => {
                 pages.page = page;
                 pages.index = index;
                 pages.cursors = [...pages.cursors.slice(0, index + 1), page.nextCursor];
@@ -1891,17 +1894,17 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 const cursor = pages.cursors[index];
                 const source = current.source;
                 if (source.kind === "section") {
-                    return read(operations.queryCatalogItems({ ...librarySectionQuery(current.library.id, source.id), limit: PAGE_SIZE, ...(cursor === undefined ? {} : { cursor }) }), signal);
+                    return filterCatalogPage(await read(operations.queryCatalogItems({ ...librarySectionQuery(current.library.id, source.id), limit: PAGE_SIZE, ...(cursor === undefined ? {} : { cursor }) }), signal), audiobooksEnabled);
                 }
                 void probeShuffles();
                 const original = serverLibrary(current.library.id);
                 const narrowed = original?.type === "mixed" && current.library.type !== "mixed";
-                return read(operations.queryCatalogItems({
+                return filterCatalogPage(await read(operations.queryCatalogItems({
                     source: source.groupKind === "user_collections" ? "user_collection" : "library_collection",
                     collection_id: source.id, limit: 60, match: "all",
                     ...(narrowed ? libraryScope(current.library) : {}),
                     ...(cursor === undefined ? {} : { cursor }),
-                }), signal);
+                }), signal), audiobooksEnabled);
             }, page => {
                 pages.page = page;
                 pages.index = index;
@@ -1955,14 +1958,14 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             const sections = cache.peek(operations.listHomeSections());
             if (sections !== undefined) {
                 const libraries = cache.peek(operations.listUserLibraries()) ?? [];
-                current.data = { sections, libraries: visibleLibraries(libraries, cache.peek(operations.hiddenLibraries()) ?? []) };
+                current.data = { sections, libraries: visibleLibraries(libraries, cache.peek(operations.hiddenLibraries()) ?? [], audiobooksEnabled) };
                 shell.update(current.data.libraries);
                 current.stale = true;
             }
         } else if (current.kind === "for_you" && current.data === undefined) {
             // RecommendationsViewModel.init shows cached rows at once; with none, the page loads.
             const cached = cache.peek(operations.recommendations());
-            if ((browsableRows(cached)?.length ?? 0) > 0) {
+            if ((browsableRows(cached, audiobooksEnabled)?.length ?? 0) > 0) {
                 current.data = cached;
                 current.stale = true;
             }
@@ -2086,7 +2089,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             push(personRoute);
             return;
         }
-        if (destination.kind === "audiobook") { push(newRoute({ kind: "audiobook", id: destination.id, title: destination.title, ...(destination.seed === undefined ? {} : { seed: destination.seed }), data: undefined })); return; }
+        if (destination.kind === "audiobook") { if (!audiobooksEnabled) return; push(newRoute({ kind: "audiobook", id: destination.id, title: destination.title, ...(destination.seed === undefined ? {} : { seed: destination.seed }), data: undefined })); return; }
         push(destination.kind === "item"
             ? newRoute({ kind: "item", id: destination.id, title: destination.title, ...(destination.seriesContext === undefined ? {} : { seriesContext: destination.seriesContext }), ...(destination.seed === undefined ? {} : { seed: destination.seed }), ...(destination.fromRelated === true ? { fromRelated: true } : {}), ...(destination.libraryId === undefined ? {} : { libraryId: destination.libraryId }), data: undefined })
             : newRoute({ kind: "season", ...(destination.id === undefined ? {} : { id: destination.id }), ...(destination.episodeId === undefined ? {} : { episodeId: destination.episodeId }), seriesId: destination.seriesId, seasonNumber: destination.seasonNumber, title: destination.title, data: undefined }));
@@ -2289,7 +2292,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         if (rootRoute) {
             const selected = tabFocus(current).key;
             // Apple's HomeView with no sections shows only EmptyStateView: no marquee, and no remembered card replayed into it.
-            const preview = (current.kind === "home" && current.data !== undefined && !view.zones.some(zone => zone.id === "empty")) || (current.kind === "for_you" && (shownRows(current)?.length ?? 0) > 0) || (current.kind === "library" && current.library.type !== "music" && (current.discovery?.mode ?? "Recommended") === "Recommended");
+            const preview = (current.kind === "home" && current.data !== undefined && !view.zones.some(zone => zone.id === "empty")) || (current.kind === "for_you" && (shownRows(current, audiobooksEnabled)?.length ?? 0) > 0) || (current.kind === "library" && current.library.type !== "music" && (current.discovery?.mode ?? "Recommended") === "Recommended");
             // A marquee rest armed on remembered rows must not read their card once Home is empty.
             if (current.kind === "home" && !preview) homeDetails.suspend();
             const modal = browsing && (current.discovery?.panel !== undefined || shuffleFailure?.route === current);
@@ -2479,7 +2482,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         openCollection,
         pop,
         play,
-        playAudiobook: options.onPlayAudiobook === undefined ? undefined : (request: AudiobookPlayRequest) => { handoffAudiobook(request); },
+        playAudiobook: !audiobooksEnabled || options.onPlayAudiobook === undefined ? undefined : (request: AudiobookPlayRequest) => { handoffAudiobook(request); },
         chooseProfile,
         retry,
         turn,
@@ -2529,7 +2532,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             route.focus = undefined;
             route.failure = undefined;
             route.error = undefined;
-            if ((browsableRows(route.data)?.length ?? 0) === 0) route.data = undefined;
+            if ((browsableRows(route.data, audiobooksEnabled)?.length ?? 0) === 0) route.data = undefined;
             host.forgetVisit("for_you");
         }
         if (route.kind === "library" && destinationMode !== undefined) {
@@ -2597,6 +2600,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 if (spoilersBeforeSettings?.hidesImages !== spoilersAfterSettings?.hidesImages || spoilersBeforeSettings?.hidesOverviews !== spoilersAfterSettings?.hidesOverviews) shell.repaint();
                 probeWatchParty();
             }, server.profileLaunch, {
+                audiobooksEnabled,
                 showAudiobooks,
                 stillWatching,
                 playerSettings,
@@ -2608,10 +2612,13 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 serverName: cachedBranding(options.publicStorage, context.baseUrl)?.serverName,
                 removesServer: () => signOutRemovesServer(() => server.accounts.directory.list(), context.baseUrl),
                 homeRows: {
-                    libraries: () => (home.kind === "home" ? home.data?.libraries : undefined) ?? visibleLibraries(cache.peek(operations.listUserLibraries()) ?? [], cache.peek(operations.hiddenLibraries()) ?? []),
-                    sections: scope => scope.kind === "home"
-                        ? (home.kind === "home" ? home.data?.sections : undefined) ?? cache.peek(operations.listHomeSections()) ?? []
-                        : browseStack.entries().flatMap(entry => entry.kind === "library" && entry.library.id === scope.libraryId ? entry.discovery?.data?.sections ?? [] : []),
+                    libraries: () => (home.kind === "home" ? home.data?.libraries : undefined) ?? visibleLibraries(cache.peek(operations.listUserLibraries()) ?? [], cache.peek(operations.hiddenLibraries()) ?? [], audiobooksEnabled),
+                    sections: scope => {
+                        const raw = scope.kind === "home"
+                            ? (home.kind === "home" ? home.data?.sections : undefined) ?? cache.peek(operations.listHomeSections()) ?? []
+                            : browseStack.entries().flatMap(entry => entry.kind === "library" && entry.library.id === scope.libraryId ? entry.discovery?.data?.sections ?? [] : []);
+                        return audiobooksEnabled ? raw : raw.map(section => ({ ...section, items: section.items.filter(card => card.type !== "audiobook") }));
+                    },
                 },
                 ...(options.onSignOut === undefined ? {} : { signOut: options.onSignOut }),
                 ...(options.onSwitchServer === undefined ? {} : { switchServer: options.onSwitchServer }),
@@ -2646,7 +2653,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         ...(options.onSignOut === undefined ? {} : { signOut: options.onSignOut }),
         ...(session.account ? { accountName: session.account.username } : {}),
         lastAccount: signOutRemovesServer(() => server.accounts.directory.list(), context.baseUrl),
-    }, focus => refreshChrome(focus), options.publicStorage, `silo.skyline.scope:${JSON.stringify([server.server.serverId, session.activeProfile.id])}`, context.baseUrl);
+    }, focus => refreshChrome(focus), options.publicStorage, `silo.skyline.scope:${JSON.stringify([server.server.serverId, session.activeProfile.id])}`, context.baseUrl, audiobooksEnabled);
     languagePrefs.subscribe(() => {
         if (!torn && !playing && settingsScreen === undefined) reconcileLanguage(true);
     });

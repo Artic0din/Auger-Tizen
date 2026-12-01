@@ -13,7 +13,7 @@ import type { NativeSession } from "../session/session.ts";
 import { createForegroundRunner, idleFocusReader, type Arrival, type FocusReader, type ForegroundRunner, type ForegroundSlot, type Paint, type RouteEntry } from "./browseEnv.ts";
 import type { FocusTarget } from "./browseFocus.ts";
 import type { BrowseSignal } from "./browseSignals.ts";
-import { searchScope, type SearchFilter } from "./browseModel.ts";
+import { filterCatalogPage, searchScope, type SearchFilter } from "./browseModel.ts";
 import { errorState, failureBody, failureText, type ErrorState } from "./errorState.ts";
 
 /** Apple's SearchViewModel.pageSize: each read adds this many titles to the one grid. */
@@ -291,16 +291,23 @@ export function createSearch(options: SearchOptions): SearchModule {
         titlesSlot = slot;
 
         void (async (): Promise<{ page: CatalogPage; startsOver: boolean; cursors?: (string | undefined)[]; skipped?: (string | undefined)[] }> => {
+            const allowAudiobooks = audiobooksEnabled();
             if (append && shownPage !== undefined) {
                 const cursor = shownCursors[shownIndex + 1];
                 const scope = scopeFor(searchType ?? "video");
-                const first = (): Promise<CatalogPage> => session.call({ ...operations.listCatalogItems({ q: reqQuery.trim(), type: scope, limit: SEARCH_PAGE_SIZE, cursor: undefined }), profileScoped: true, signal: slot.signal });
+                const first = async (): Promise<CatalogPage> => filterCatalogPage(
+                    await session.call({ ...operations.listCatalogItems({ q: reqQuery.trim(), type: scope, limit: SEARCH_PAGE_SIZE, cursor: undefined }), profileScoped: true, signal: slot.signal }),
+                    allowAudiobooks,
+                );
                 let rejected: unknown;
                 try {
                     const seen = new Set(shownPage.items.map(item => item.id));
                     const skipped: (string | undefined)[] = [];
                     for (let next = cursor; ;) {
-                        const fetched = await session.call({ ...operations.listCatalogItems({ q: reqQuery.trim(), type: scope, limit: SEARCH_PAGE_SIZE, cursor: next }), profileScoped: true, signal: slot.signal });
+                        const fetched = filterCatalogPage(
+                            await session.call({ ...operations.listCatalogItems({ q: reqQuery.trim(), type: scope, limit: SEARCH_PAGE_SIZE, cursor: next }), profileScoped: true, signal: slot.signal }),
+                            allowAudiobooks,
+                        );
                         if (fetched.nextCursor !== undefined && (shownCursors.includes(fetched.nextCursor) || skipped.includes(fetched.nextCursor))) {
                             rejected = new ApiError({ kind: "invalid_response", path: "search.page.next_cursor" });
                             break;
@@ -339,13 +346,19 @@ export function createSearch(options: SearchOptions): SearchModule {
             const scope = scopeFor(baseType);
             startPeople(scope);
             startBoxSets();
-            let fetched = await session.call({ ...operations.listCatalogItems({ q: reqQuery.trim(), type: scope, limit: SEARCH_PAGE_SIZE, cursor: undefined }), profileScoped: true, signal: slot.signal });
+            let fetched = filterCatalogPage(
+                await session.call({ ...operations.listCatalogItems({ q: reqQuery.trim(), type: scope, limit: SEARCH_PAGE_SIZE, cursor: undefined }), profileScoped: true, signal: slot.signal }),
+                allowAudiobooks,
+            );
             const nextCursors: (string | undefined)[] = [undefined, fetched.nextCursor];
             const items = [...fetched.items];
             const seen = new Set(items.map(item => item.id));
             while (nextCursors.length - 1 < depth && fetched.nextCursor !== undefined) {
                 try {
-                    fetched = await session.call({ ...operations.listCatalogItems({ q: reqQuery.trim(), type: scope, limit: SEARCH_PAGE_SIZE, cursor: fetched.nextCursor }), profileScoped: true, signal: slot.signal });
+                    fetched = filterCatalogPage(
+                        await session.call({ ...operations.listCatalogItems({ q: reqQuery.trim(), type: scope, limit: SEARCH_PAGE_SIZE, cursor: fetched.nextCursor }), profileScoped: true, signal: slot.signal }),
+                        allowAudiobooks,
+                    );
                 } catch (err) {
                     // The list changed under the refresh: keep the fresh pages read so far.
                     if (slot.signal.aborted || !(err instanceof ApiError) || err.problemId !== "invalid_cursor") throw err;
@@ -383,7 +396,7 @@ export function createSearch(options: SearchOptions): SearchModule {
                 feedKey = {};
             } else {
                 const seen = new Set(shownPage.items.map(item => item.id));
-                page = { ...result.page, items: [...shownPage.items, ...result.page.items.filter(item => !seen.has(item.id))] };
+                page = { ...result.page, items: [...shownPage.items, ...result.page.items.filter(item => !seen.has(item.id))], totalExact: shownPage.totalExact && result.page.totalExact };
                 committedIndex = shownIndex + 1 + (result.skipped?.length ?? 0);
                 cursors = [...shownCursors, ...(result.skipped ?? []), result.page.nextCursor];
             }
@@ -438,6 +451,7 @@ export function createSearch(options: SearchOptions): SearchModule {
         stopSupplements();
         failure = undefined;
         error = undefined;
+        if (!audiobooksEnabled() && filter === "audiobook") filter = undefined;
         if (query.trim() === "") {
             clearResults();
             notify();
@@ -601,10 +615,11 @@ export function createSearch(options: SearchOptions): SearchModule {
         },
 
         setFilter(nextFilter: SearchFilter | undefined) {
-            if (retired || !active || filter === nextFilter) return;
+            const next = !audiobooksEnabled() && nextFilter === "audiobook" ? undefined : nextFilter;
+            if (retired || !active || filter === next) return;
             foreground.abort();
             titlesSlot = undefined;
-            filter = nextFilter;
+            filter = next;
             execute(false);
         },
 

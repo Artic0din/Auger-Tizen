@@ -24,7 +24,8 @@ function inLanguage<T>(tag: string | null, body: () => T): T {
 
 test("the top bar names its roots in the chosen language, and in English by default", () => {
     const libraries = [library("movies"), library("series"), library("music"), library("audiobooks")];
-    const titles = (): string[] => navigationRoots(null, libraries, false, true).map(root => root.title);
+    const titles = (): string[] => navigationRoots(null, libraries, false, true, true).map(root => root.title);
+    assert.deepEqual(navigationRoots(null, libraries, false, true).map(root => root.title), ["Home", "Movies", "Series", "Music", "For You", "Calendar"]);
     assert.deepEqual(titles(), ["Home", "Movies", "Series", "Music", "Audiobooks", "For You", "Calendar"]);
     const de = file("de");
     assert.deepEqual(inLanguage("de", titles), ["topBar.home", "topBar.movies", "topBar.series", "topBar.music", "topBar.audiobooks", "topBar.forYou", "topBar.calendar"].map(key => de[key]));

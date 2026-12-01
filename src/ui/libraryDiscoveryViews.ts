@@ -43,7 +43,7 @@ export function discoveryView(route: LibraryRoute, state: DiscoveryState, handle
         content.push(page);
         zones.push({ id: "page", layout: "row", up: "nav", items: [pageOwner(page, label)] });
     };
-    const rows = state.mode === "Recommended" && state.data !== undefined ? homeRows(state.data.sections.filter(section => section.featured !== true)).filter(row => row.cards.length > 0 || (holdsCollections(row.section) && (row.section.collections?.length ?? 0) > 0)) : [];
+    const rows = state.mode === "Recommended" && state.data !== undefined ? homeRows(state.data.sections.filter(section => section.featured !== true), handlers.context.audiobooksEnabled).filter(row => row.cards.length > 0 || (holdsCollections(row.section) && (row.section.collections?.length ?? 0) > 0)) : [];
     if (state.mode === "Recommended" && route.failure !== undefined && rows.length === 0) {
         // TVLibraryBrowseView.swift:54-56: with no rows, a failure is Apple's ErrorView. The tab is a root, so it offers no Go Back.
         return { ...errorView(`library:${route.library.id}`, failureError(route.failure, route.error), () => handlers.retry(route), undefined, handlers.signIn), back: handlers.pop };

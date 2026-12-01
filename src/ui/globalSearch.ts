@@ -60,7 +60,7 @@ export function searchRequestCard(title: RequestTitle, baseUrl: string, open: ()
  * Select opens the card's detail route. It does not use the shared episode play shortcut.
  */
 function searchCards(context: ViewContext): ViewContext {
-    return { ...context, cardDestination: browseCardDestination, seriesYears: true };
+    return { ...context, cardDestination: card => browseCardDestination(card, context.audiobooksEnabled), seriesYears: true };
 }
 
 function searchResults(module: SearchModule, nav: SearchViewNav): SearchResults {

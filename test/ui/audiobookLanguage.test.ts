@@ -51,7 +51,10 @@ async function inLanguage(language: string, body: (tv: Tv) => Promise<void>, hol
         await tv.jump(5000);
         await tv.eventually(() => tv.page.evaluate(() => window.browseHarness.loginPhase === "signed_in"), "signed in");
         await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
-        await tv.page.evaluate(() => window.browseHarness.mount());
+        await tv.page.evaluate(() => {
+            window.browseHarness.audiobooksEnabled = true;
+            window.browseHarness.mount();
+        });
         await tv.page.locator('.browse[data-view="home"] .browse-card').first().waitFor();
         await homeDetailsRead(tv);
         if (hold === undefined) await tv.eventually(async () => (await tv.page.locator(".skyline-roots [data-focus]").allInnerTexts()).includes(text("topBar.forYou", language)), `${language} top bar`);

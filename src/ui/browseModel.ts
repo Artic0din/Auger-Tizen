@@ -1,9 +1,10 @@
 // Decisions the browse screens make about server data, kept free of the DOM so Node can test them.
 
+import { AUDIOBOOKS_ENABLED } from "./audiobookPreference.ts";
 import type { Route } from "./browseRoutes.ts";
 import type { BrowseScope, TextSearchScope } from "../api/operations.ts";
 import { isPermittedUrl } from "../api/serverUrl.ts";
-import type { Card, ItemDetail, PlayableFile, UserLibrary } from "../contracts/v2/catalog.ts";
+import type { Card, CatalogPage, ItemDetail, PlayableFile, UserLibrary } from "../contracts/v2/catalog.ts";
 import type { CatalogSubtitleTrack, SubtitleIntent, SubtitlePreferences } from "../contracts/v2/preplaySubtitles.ts";
 import { displayVersion } from "../contracts/v2/versions.ts";
 import type { WatchPartyPlaybackContext } from "../player/watchPartySync.ts";
@@ -93,15 +94,15 @@ export const RESUME_END_MARGIN_SECONDS = 5;
 /** PlaybackResumePoint.position: a position of 30 s or less plays from the start. */
 export const RESUME_MIN_SECONDS = 30;
 
-/** Movies, series, seasons, episodes and audiobooks; other media on Home (podcasts, anything new) is left out. */
-export function destinationOf(card: Card): Destination | undefined {
+/** Movies, series, seasons, episodes and (when enabled) audiobooks; other media on Home (podcasts, anything new) is left out. */
+export function destinationOf(card: Card, audiobooksEnabled = AUDIOBOOKS_ENABLED): Destination | undefined {
     switch (card.type) {
         case "movie":
         case "series":
         case "episode":
             return { kind: "item", id: card.id, title: card.title, seed: detailSeed(card) };
         case "audiobook":
-            return { kind: "audiobook", id: card.id, title: card.title, seed: detailSeed(card) };
+            return audiobooksEnabled ? { kind: "audiobook", id: card.id, title: card.title, seed: detailSeed(card) } : undefined;
         case "season":
             return card.seriesId === undefined || card.seasonNumber === undefined
                 ? undefined
@@ -128,7 +129,7 @@ function seriesCardTitle(card: Card): string {
  * An episode opens its series on that episode. A season opens the series
  * on that season. Movies and series open themselves.
  */
-export function browseCardDestination(card: Card): Destination | undefined {
+export function browseCardDestination(card: Card, audiobooksEnabled = AUDIOBOOKS_ENABLED): Destination | undefined {
     const seriesId = parentSeriesId(card);
     // Unknown media stays omitted. An episode number on a season still names the parent series.
     if (card.type !== "unknown" && card.type !== "audiobook" && seriesId !== undefined && (card.type === "episode" || card.episodeNumber !== undefined)) {
@@ -137,18 +138,31 @@ export function browseCardDestination(card: Card): Destination | undefined {
     if (card.type === "season" && seriesId !== undefined && card.seasonNumber !== undefined) {
         return { kind: "item", id: seriesId, title: seriesCardTitle(card), seriesContext: { seasonNumber: card.seasonNumber, episodeId: undefined }, seed: parentSeriesSeed(card) };
     }
-    return destinationOf(card);
+    return destinationOf(card, audiobooksEnabled);
 }
 
 /**
- * Libraries in the server's order, without those the profile hid itself. Audiobook libraries are kept; the bar
- * lists them only while Show Audiobooks is on. Access limits are
- * the server's: it lists only libraries the profile may see. The hidden list is a preference.
+ * Libraries in the server's order, without those the profile hid itself. Audiobook libraries are omitted unless
+ * audiobooks are enabled on this client; the bar lists them only while Show Audiobooks is on.
  */
-export function visibleLibraries(libraries: readonly UserLibrary[], hiddenIds: readonly string[]): UserLibrary[] {
+export function visibleLibraries(libraries: readonly UserLibrary[], hiddenIds: readonly string[], audiobooksEnabled = AUDIOBOOKS_ENABLED): UserLibrary[] {
     return libraries
-        .filter((library) => library.type !== "unknown" && hiddenIds.indexOf(library.id) === -1)
+        .filter((library) => library.type !== "unknown" && (audiobooksEnabled || library.type !== "audiobooks") && hiddenIds.indexOf(library.id) === -1)
         .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+/** Strip unsupported audiobook cards from a fetched page while keeping remaining order intact. */
+export function filterCatalogPage(page: CatalogPage, audiobooksEnabled = AUDIOBOOKS_ENABLED): CatalogPage {
+    if (audiobooksEnabled) return page;
+    const items = page.items.filter(card => card.type !== "audiobook");
+    const removed = page.items.length - items.length;
+    if (removed === 0) return page;
+    return {
+        ...page,
+        items,
+        total: page.total === undefined ? undefined : Math.max(items.length, page.total - removed),
+        totalExact: false,
+    };
 }
 
 export function scopeOf(library: UserLibrary): BrowseScope {
@@ -162,6 +176,7 @@ export type SearchFilter = "movie" | "series" | "audiobook";
  * video scope so a hidden audiobook library never leaks into unfiltered results.
  */
 export function searchScope(filter: SearchFilter | undefined, audiobooksEnabled: boolean, includesEpisodes: boolean): TextSearchScope | SearchFilter | undefined {
+    if (!audiobooksEnabled && filter === "audiobook") return includesEpisodes ? "video_with_episodes" : "video";
     if (filter !== undefined) return filter;
     if (audiobooksEnabled) return undefined;
     return includesEpisodes ? "video_with_episodes" : "video";

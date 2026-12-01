@@ -25,7 +25,7 @@ const RIGHT = 39;
 const DOWN = 40;
 const text = (key: Parameters<typeof translate>[0], language: string, args?: Parameters<typeof translate>[1]): string => translate(key, args, language);
 
-async function inLanguage(language: string | null, body: (tv: Tv, catalog: PersonalCatalog) => Promise<void>): Promise<void> {
+async function inLanguage(language: string | null, body: (tv: Tv, catalog: PersonalCatalog) => Promise<void>, audiobooksEnabled = false): Promise<void> {
     const tv = await openTv(browser, { app: "browse" });
     const catalog = new PersonalCatalog();
     try {
@@ -40,7 +40,10 @@ async function inLanguage(language: string | null, body: (tv: Tv, catalog: Perso
         await tv.jump(5000);
         await tv.eventually(() => tv.page.evaluate(() => window.browseHarness.loginPhase === "signed_in"), "signed in");
         await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
-        await tv.page.evaluate(() => window.browseHarness.mount(false));
+        await tv.page.evaluate(enabled => {
+            window.browseHarness.audiobooksEnabled = enabled;
+            window.browseHarness.mount(false);
+        }, audiobooksEnabled);
         await tv.page.locator('.browse[data-view="home"] .browse-card').first().waitFor();
         await homeDetailsRead(tv);
         if (language !== null) await tv.eventually(async () => (await tv.page.locator(".skyline-roots [data-focus]").allInnerTexts()).includes(text("topBar.forYou", language)), `${language} top bar`);
@@ -123,7 +126,7 @@ test("the loading state and Audiobooks empty state read in German without an una
         await tv.page.locator('[data-focus="filter:audiobook"]').click();
         await tv.page.locator(".personal-section-empty").waitFor();
         assert.equal(await tv.page.locator(".personal-section-title").innerText(), text("personal.favorites.noAudiobooks", "de"));
-    });
+    }, true);
 });
 
 test("History's count reads in German and in Arabic with that language's plural and digits", async () => {

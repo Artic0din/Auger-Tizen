@@ -55,7 +55,7 @@ class HomeMenuFake extends FakeDetails {
     }
 }
 
-async function start(tv: Tv, catalog = new HomeMenuFake()): Promise<HomeMenuFake> {
+async function start(tv: Tv, catalog = new HomeMenuFake(), audiobooksEnabled = false): Promise<HomeMenuFake> {
     tv.fake.catalog = catalog;
     await tv.page.evaluate(() => window.browseHarness.connect());
     await tv.eventually(async () => tv.fake.devices.size > 0, "device code");
@@ -63,7 +63,10 @@ async function start(tv: Tv, catalog = new HomeMenuFake()): Promise<HomeMenuFake
     await tv.jump(5000);
     await tv.eventually(async () => await tv.page.evaluate(() => window.browseHarness.loginPhase === "signed_in"), "login");
     await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
-    await tv.page.evaluate(() => window.browseHarness.mount());
+    await tv.page.evaluate(enabled => {
+        window.browseHarness.audiobooksEnabled = enabled;
+        window.browseHarness.mount();
+    }, audiobooksEnabled);
     await tv.page.locator('[data-section="continue_watching"] .browse-card').first().waitFor();
     await homeDetailsRead(tv);
     // A late Home answer repaints the rows and swaps the card the test is about to hold; no test holds a reply before this returns.
@@ -87,7 +90,7 @@ async function hold(tv: Tv, section: string, id: string): Promise<void> {
 test("Home card menus list Apple's rows, labels, icons and order for each card type, with no title or loading rows", async () => {
     const tv = await openTv(browser, { app: "browse" });
     try {
-        await start(tv);
+        await start(tv, new HomeMenuFake(), true);
         const reads = tv.fake.requests.length;
         await hold(tv, "continue_watching", "movie:m0001");
         assert.deepEqual(await rows(tv), [

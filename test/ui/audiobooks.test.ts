@@ -34,7 +34,10 @@ function audiobookTest(name: string, body: (tv: Tv, catalog: FakeAudiobooks) => 
             await tv.jump(5000);
             await tv.eventually(async () => (await tv.page.evaluate(() => window.browseHarness.loginPhase)) === "signed_in", "sign-in");
             assert.equal(await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner")), "selected");
-            await tv.page.evaluate(() => window.browseHarness.mount());
+            await tv.page.evaluate(() => {
+                window.browseHarness.audiobooksEnabled = true;
+                window.browseHarness.mount();
+            });
             await showing(tv, "home");
             await body(tv, catalog);
             assert.deepEqual(tv.console, [], "the page logs nothing");

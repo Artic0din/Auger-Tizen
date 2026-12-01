@@ -10,6 +10,7 @@ import { TMDB_LOGO_PATH } from "./acknowledgements.ts";
 import { SCROLL_START_EVENT, SkylineScroll } from "./skylineScroll.ts";
 import { MARQUEE_REST_MILLISECONDS, type EnrichedHeroArtwork, type HeroEnrichmentState } from "./homeEnrichment.ts";
 import { profileMenuAvatar } from "./navigationAvatar.ts";
+import { AUDIOBOOKS_ENABLED } from "./audiobookPreference.ts";
 import { navigationRoots } from "./navigation.ts";
 import type { PrimaryMenu } from "../contracts/v2/navigation.ts";
 import { menuIcon } from "./navigationIcon.ts";
@@ -108,6 +109,7 @@ function renderMetaLine(card: Card, continuing: boolean): HTMLElement {
 export class Skyline {
     private requestsEnabled = false;
     private showAudiobooks = false;
+    private readonly audiobooksEnabled: boolean;
     setRequestsEnabled(enabled: boolean): void {
         if (this.requestsEnabled === enabled) return;
         this.requestsEnabled = enabled;
@@ -223,7 +225,9 @@ export class Skyline {
         storage: PublicStorage | undefined,
         storageKey: string,
         baseUrl: string,
+        audiobooksEnabled = AUDIOBOOKS_ENABLED,
     ) {
+        this.audiobooksEnabled = audiobooksEnabled;
         this.container = container;
         this.clock = clock;
         this.activate = activate;
@@ -330,7 +334,7 @@ export class Skyline {
 
     update(libraries: readonly UserLibrary[]): void {
         this.libraries = libraries;
-        const roots = navigationRoots(this.menu, libraries, this.requestsEnabled, this.showAudiobooks);
+        const roots = navigationRoots(this.menu, libraries, this.requestsEnabled, this.showAudiobooks, this.audiobooksEnabled);
         const identity = JSON.stringify(roots);
         if (identity === this.navigationIdentity || !this.selector.hidden) return;
         const focusedKey = this.items.find((item) => item.element === document.activeElement)?.key;
@@ -375,10 +379,11 @@ export class Skyline {
 
     setMenu(menu: PrimaryMenu | null): void { this.menu = menu; this.update(this.libraries); }
 
-    /** The local Show Audiobooks opt-in: the Audiobooks tab appears or goes with it. */
+    /** The local Show Audiobooks opt-in: the Audiobooks tab appears or goes with it when audiobooks are enabled. */
     setShowAudiobooks(show: boolean): void {
-        if (this.showAudiobooks === show) return;
-        this.showAudiobooks = show;
+        const effective = this.audiobooksEnabled && show;
+        if (this.showAudiobooks === effective) return;
+        this.showAudiobooks = effective;
         this.update(this.libraries);
     }
 

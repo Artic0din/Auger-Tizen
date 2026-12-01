@@ -6,6 +6,7 @@ import { hasCards, holdsCollections, type Card, type CardOverlay, type CatalogPa
 import { markEnglishOnly } from "../i18n/direction.ts";
 import { serverText, translate } from "../i18n/translate.ts";
 import { errorHeadline, errorMessage, type ErrorState } from "./errorState.ts";
+import { AUDIOBOOKS_ENABLED } from "./audiobookPreference.ts";
 import type { FocusItem, View, Zone } from "./browseFocus.ts";
 import { artworkUrl, type Destination, type EpisodeSelection, type SeriesLine, browseCardDestination, destinationOf } from "./browseModel.ts";
 import { type CardOverlayPrefs, overlayLayer, watchStatus } from "./cardOverlays.ts";
@@ -67,6 +68,8 @@ export interface ViewContext {
     readonly spoilers?: () => EpisodeSpoilerSettings;
     /** WatchPartyEntry: offered while the experimental switch is on and the server can host a party; open starts a room with the title. */
     readonly watchParty?: { readonly offered: () => boolean; readonly label: () => string; readonly open: (choice: MediaChoice) => void };
+    /** App-level opt-in for audiobook card navigation and Home row rendering. Defaults to AUDIOBOOKS_ENABLED. */
+    readonly audiobooksEnabled?: boolean;
 }
 
 function spoilerSettings(context: ViewContext): EpisodeSpoilerSettings {
@@ -244,7 +247,8 @@ function episodeLine(card: Card): SeriesLine | undefined {
 
 /** Undefined for media this client does not browse. */
 export function cardItem(card: Card, context: ViewContext): FocusItem | undefined {
-    const chosen = context.cardDestination?.(card) ?? (card.type === "season" ? destinationOf(card) : browseCardDestination(card));
+    const audiobooksEnabled = context.audiobooksEnabled ?? AUDIOBOOKS_ENABLED;
+    const chosen = context.cardDestination?.(card) ?? (card.type === "season" ? destinationOf(card, audiobooksEnabled) : browseCardDestination(card, audiobooksEnabled));
     // TVLibraryGridView.swift:225: a title opened from a library's grid carries that library.
     const found = chosen?.kind === "item" && context.libraryId !== undefined ? { ...chosen, libraryId: context.libraryId } : chosen;
     // Only feed-row cards (Apple SectionItem) seed the loading frame's logo; catalog cards (BrowseItem) carry none.
@@ -470,9 +474,9 @@ export function homeRowLayout(sectionType: string, cards: readonly Pick<Card, "t
 }
 
 /** SectionRowLimit.cards caps each Home shelf without changing the server's order. */
-export function homeRows(sections: readonly HomeSection[]): { section: HomeSection; continuing: boolean; layout: "poster" | "thumbnail" | "square"; cards: Card[] }[] {
+export function homeRows(sections: readonly HomeSection[], audiobooksEnabled = AUDIOBOOKS_ENABLED): { section: HomeSection; continuing: boolean; layout: "poster" | "thumbnail" | "square"; cards: Card[] }[] {
     return sections.map(section => {
-        const cards = section.items.filter(card => destinationOf(card) !== undefined).slice(0, HOME_ROW_CARDS);
+        const cards = section.items.filter(card => destinationOf(card, audiobooksEnabled) !== undefined).slice(0, HOME_ROW_CARDS);
         return { section, continuing: isContinueWatching(section.sectionType), layout: homeRowLayout(section.sectionType, cards), cards };
     });
 }
@@ -501,7 +505,7 @@ export function homeView(libraries: readonly UserLibrary[], sections: readonly H
         content.push(block);
     };
     // Server order is the profile's order; featured rows render as ordinary rows (Apple HomeViewModel).
-    for (const { section, continuing, layout, cards: titles } of homeRows(sections)) {
+    for (const { section, continuing, layout, cards: titles } of homeRows(sections, context.audiobooksEnabled)) {
         const rowTitle = sectionTitle(section);
         // A row of collections has no Explore all card: each collection is its own page.
         if (holdsCollections(section)) {

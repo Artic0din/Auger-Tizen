@@ -2,7 +2,9 @@ import type { RequestSpec } from "../api/http.ts";
 import { operations } from "../api/operations.ts";
 import type { Card, CatalogPage } from "../contracts/v2/catalog.ts";
 import type { CatalogQueryRequest } from "../contracts/v2/discovery.ts";
+import { AUDIOBOOKS_ENABLED } from "./audiobookPreference.ts";
 import type { FocusItem, View, Zone } from "./browseFocus.ts";
+import { filterCatalogPage } from "./browseModel.ts";
 import type { ErrorState } from "./browseRoutes.ts";
 import { PAGE_SIZE, type Route, type RouteHandlers } from "./browseRoutes.ts";
 import { actionButton, FAILURE_ICON, recoveryActions, searchState, zoneNode } from "./browseViews.ts";
@@ -37,11 +39,14 @@ export function personalQuery(source: PersonalSource, filter: PersonalFilter, cu
     // Omit sort/order: each source's native default defines the fenced ordering.
     return { source, ...(source === "history" ? {} : { type: source === "favorites" && filter !== "audiobook" ? filter : "video" }), limit: source === "history" ? 60 : PAGE_SIZE, ...(cursor === undefined ? {} : { cursor }) };
 }
-export function readPersonalPage(source: PersonalSource, filter: PersonalFilter, cursor: string | undefined, onRawItems?: (items: readonly Card[]) => void): RequestSpec<CatalogPage> {
-    if (source === "history") return operations.queryCatalogItems(personalQuery(source, filter, cursor));
+export function readPersonalPage(source: PersonalSource, filter: PersonalFilter, cursor: string | undefined, onRawItems?: (items: readonly Card[]) => void, audiobooksEnabled = AUDIOBOOKS_ENABLED): RequestSpec<CatalogPage> {
+    if (source === "history") {
+        const spec = operations.queryCatalogItems(personalQuery(source, filter, cursor));
+        return audiobooksEnabled ? spec : { ...spec, decode: value => filterCatalogPage(spec.decode(value), false) };
+    }
     const spec = operations.listPersonalItems(source, { limit: PAGE_SIZE, ...(cursor === undefined ? {} : { cursor }) });
     return { ...spec, decode: value => {
-        const page = spec.decode(value);
+        const page = filterCatalogPage(spec.decode(value), audiobooksEnabled);
         onRawItems?.(page.items);
         // Apple's FavoritesView filters the stored list without changing its order.
         const items = source === "favorites"
