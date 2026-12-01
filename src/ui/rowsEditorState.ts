@@ -20,6 +20,9 @@ export interface PendingSave {
 }
 
 /** A grabbed row: its visible index when grabbed and where Up and Down have slid it. Nothing saves until the drop. */
+/** One change to the page's rows, kept so a failed save can replay it on the rows the server holds (Apple's `PendingEdit.applyTo`). */
+export type RowsEdit = (rows: readonly ProfileSectionSetting[]) => readonly ProfileSectionSetting[];
+
 export interface Grab {
     readonly id: string;
     readonly origin: number;
@@ -40,6 +43,8 @@ export interface RowsEditorState {
     readonly options: string | undefined;
     readonly hiddenExpanded: boolean;
     readonly inFlight: PendingSave | undefined;
+    /** Edits not yet in a sent save: a refused or lost save replays them, as Apple's `pendingEdits`. */
+    readonly unsent: readonly RowsEdit[];
     readonly saveError: string | undefined;
     /** A save failed since the last Done that showed it: Done stays open once, as Apple's `waitForPendingSaves`. */
     readonly unacknowledgedFailure: boolean;
@@ -70,7 +75,7 @@ const DONE: EditorFocus = { zone: "footer", key: "done" };
 export function initialEditorState(): RowsEditorState {
     return {
         phase: { kind: "loading" }, rows: [], baseline: [], saved: [], focus: DONE, grab: undefined, options: undefined, hiddenExpanded: false,
-        inFlight: undefined, saveError: undefined, unacknowledgedFailure: false, leaving: false, closed: false, changed: false, seeded: false,
+        inFlight: undefined, unsent: [], saveError: undefined, unacknowledgedFailure: false, leaving: false, closed: false, changed: false, seeded: false,
     };
 }
 
@@ -78,14 +83,7 @@ export function initialEditorState(): RowsEditorState {
 export function displayedRows(state: RowsEditorState): readonly ProfileSectionSetting[] {
     const grab = state.grab;
     if (grab === undefined) return state.rows;
-    return reorderVisible(state.rows, visible => {
-        const from = visible.findIndex(row => row.id === grab.id);
-        if (from < 0) return visible;
-        const next = [...visible];
-        const [row] = next.splice(from, 1);
-        if (row !== undefined) next.splice(grab.index, 0, row);
-        return next;
-    });
+    return slide(grab.id, grab.index)(state.rows);
 }
 
 export const visibleRows = (state: RowsEditorState): readonly ProfileSectionSetting[] => displayedRows(state).filter(row => !row.hidden);
@@ -127,7 +125,7 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
     switch (action.type) {
         case "loaded": {
             const loaded: RowsEditorState = {
-                ...state, phase: { kind: "ready" }, rows: action.rows, baseline: action.rows, saved: action.saved, grab: undefined, options: undefined,
+                ...state, phase: { kind: "ready" }, rows: replay(state.unsent, action.rows), baseline: action.rows, saved: action.saved, grab: undefined, options: undefined,
                 saveError: state.unacknowledgedFailure ? state.saveError : undefined,
             };
             const first = loaded.rows.find(row => !row.hidden);
@@ -151,7 +149,7 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
         case "chooseOption":
             return state.options === undefined ? state : chooseOption(state, state.options, action.option);
         case "saveStarted":
-            return { ...state, inFlight: action.save };
+            return { ...state, inFlight: action.save, unsent: [] };
         case "saveSucceeded": {
             const sent = state.inFlight;
             if (sent === undefined) return state;
@@ -165,7 +163,7 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
             const failed = { ...state, inFlight: undefined, saveError: action.message, unacknowledgedFailure: true, grab: undefined };
             // A PUT whose answer was lost may have landed: read the layout again rather than guess (`APIv2MutationOutcome.mayHaveApplied`).
             if (action.uncertain) return settle({ ...failed, phase: { kind: "loading" }, options: undefined, changed: true });
-            const restored = { ...failed, rows: state.baseline };
+            const restored = { ...failed, rows: replay(state.unsent, state.baseline) };
             return settle(normalize({ ...restored, options: restored.rows.some(row => row.id === state.options) ? state.options : undefined }));
         }
     }
@@ -203,7 +201,7 @@ function move(state: RowsEditorState, direction: Direction): RowsEditorState {
 function select(state: RowsEditorState, target: EditorFocus | undefined): RowsEditorState {
     const grab = state.grab;
     if (grab !== undefined) {
-        return edit({ ...state, grab: undefined, focus: { zone: "rows", key: grab.id } }, displayedRows(state));
+        return edit({ ...state, grab: undefined, focus: { zone: "rows", key: grab.id } }, slide(grab.id, grab.index));
     }
     const focused = target !== undefined && isTarget(state, target) ? { ...state, focus: target } : state;
     const focus = focused.focus;
@@ -211,7 +209,7 @@ function select(state: RowsEditorState, target: EditorFocus | undefined): RowsEd
         if (focused.phase.kind !== "ready") return focused;
         const row = focused.rows.find(candidate => candidate.id === focus.key);
         if (row === undefined) return focused;
-        if (row.hidden) return edit(focused, setHidden(focused.rows, row.id, false));
+        if (row.hidden) return edit(focused, setHidden(row.id, false));
         const origin = visibleRows(focused).findIndex(candidate => candidate.id === row.id);
         return { ...focused, grab: { id: row.id, origin, index: origin } };
     }
@@ -240,24 +238,28 @@ function chooseOption(state: RowsEditorState, id: string, option: RowOption): Ro
     };
     switch (option) {
         case "toggle-visibility": {
-            const rows = setHidden(state.rows, id, !row.hidden);
-            return edit({ ...closed, focus: row.hidden ? onRow : elsewhere(rows) }, rows);
+            const change = setHidden(id, !row.hidden);
+            return edit({ ...closed, focus: row.hidden ? onRow : elsewhere(change(state.rows)) }, change);
         }
         case "move-top":
-            return edit({ ...closed, focus: onRow }, reorderVisible(state.rows, visible => [row, ...visible.filter(candidate => candidate.id !== id)]));
+            return edit({ ...closed, focus: onRow }, moveTo(id, "top"));
         case "move-bottom":
-            return edit({ ...closed, focus: onRow }, reorderVisible(state.rows, visible => [...visible.filter(candidate => candidate.id !== id), row]));
+            return edit({ ...closed, focus: onRow }, moveTo(id, "bottom"));
         case "delete": {
-            const rows = state.rows.filter(candidate => candidate.id !== id);
-            return edit({ ...closed, focus: elsewhere(rows) }, rows);
+            const change: RowsEdit = rows => rows.filter(candidate => candidate.id !== id);
+            return edit({ ...closed, focus: elsewhere(change(state.rows)) }, change);
         }
     }
 }
 
 /** `applyEdit`: the change is shown at once and saved next; with no save out, it starts afresh and clears the last error. */
-function edit(state: RowsEditorState, rows: readonly ProfileSectionSetting[]): RowsEditorState {
+function edit(state: RowsEditorState, change: RowsEdit): RowsEditorState {
     const fresh = state.inFlight === undefined ? { saveError: undefined, unacknowledgedFailure: false } : {};
-    return normalize({ ...state, ...fresh, rows });
+    return normalize({ ...state, ...fresh, rows: change(state.rows), unsent: [...state.unsent, change] });
+}
+
+function replay(edits: readonly RowsEdit[], rows: readonly ProfileSectionSetting[]): readonly ProfileSectionSetting[] {
+    return edits.reduce((current, change) => change(current), rows);
 }
 
 /** `waitForPendingSaves` then close: leave once nothing is out or unsaved, or stay once to show a failure that was not yet seen. */
@@ -280,8 +282,29 @@ function isTarget(state: RowsEditorState, focus: EditorFocus): boolean {
     return focus.zone === "rows" ? verticalTargets(state).includes(focus.key) : footerActions(state).includes(focus.key);
 }
 
-function setHidden(rows: readonly ProfileSectionSetting[], id: string, hidden: boolean): readonly ProfileSectionSetting[] {
-    return rows.map(row => row.id === id ? { ...row, hidden } : row);
+function setHidden(id: string, hidden: boolean): RowsEdit {
+    return rows => rows.map(row => row.id === id ? { ...row, hidden } : row);
+}
+
+function moveTo(id: string, end: "top" | "bottom"): RowsEdit {
+    return rows => reorderVisible(rows, visible => {
+        const row = visible.find(candidate => candidate.id === id);
+        if (row === undefined) return visible;
+        const others = visible.filter(candidate => candidate.id !== id);
+        return end === "top" ? [row, ...others] : [...others, row];
+    });
+}
+
+/** Slides a visible row to a visible index. */
+function slide(id: string, index: number): RowsEdit {
+    return rows => reorderVisible(rows, visible => {
+        const from = visible.findIndex(row => row.id === id);
+        if (from < 0) return visible;
+        const next = [...visible];
+        const [row] = next.splice(from, 1);
+        if (row !== undefined) next.splice(index, 0, row);
+        return next;
+    });
 }
 
 /** `reorderVisibleSlots`: reorder only the visible rows, so every hidden row keeps its place in the page order. */

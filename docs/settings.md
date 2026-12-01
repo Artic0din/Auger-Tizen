@@ -211,13 +211,14 @@ The editor's logic is a pure reducer (`src/ui/rowsEditorState.ts`); the page dra
 - Every change saves at once with `replaceProfileSectionOverrides`, built by `layoutOverrides`; a drop saves once, not per step.
   Saves run one at a time and each sends the latest rows.
   A refused save restores the order the server last confirmed and shows its error above the rows; a save whose answer was lost reads the layout again.
+  Either way, changes made while that save was out are replayed on the server's order and saved next, as Apple's `pendingEdits`.
 - Back or Done leaves once the saves settle, staying open once when a save failed since the last Done so its error is seen.
   Focus returns to the Settings row that opened the editor.
 - When Settings closes after a save, Home and library pages read their rows again (the browse cache is cleared and their routes marked stale).
 
 Add Row, Home Options (Next Up mode, New Releases First, Hide Watched Items) and Reset to Server Default are #1014.
 Apple draws a recipe-specific symbol on an empty filmstrip; Tizen draws one film symbol.
-A refused save also drops changes made while it was out, and ends a grab, where Apple replays them; the server's order still shows.
+A failed save ends a grab, where Apple keeps the drag draft.
 
 ## Show Audiobooks
 

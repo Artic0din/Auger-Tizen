@@ -212,6 +212,30 @@ test("a refused save restores the last saved order and shows the error", () => {
     assert.equal(cleared.saveError, undefined, "the next change starts afresh");
 });
 
+function editWhileSaving(): RowsEditorState {
+    let state = run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" });
+    const sent = nextSave(state, counter());
+    assert.ok(sent !== undefined);
+    state = run(state, { type: "saveStarted", save: sent }, { type: "move", direction: "up" }, { type: "playPause" }, { type: "chooseOption", option: "toggle-visibility" });
+    assert.deepEqual(ids(state.rows), ["b", "c", "(mine)", "(h)", "a"]);
+    return state;
+}
+
+test("a refused save keeps an edit made while it was out, replayed on the last saved order", () => {
+    const state = run(editWhileSaving(), { type: "saveFailed", message: "Not allowed", uncertain: false });
+    assert.deepEqual(ids(state.rows), ["a", "b", "c", "(h)", "(mine)"]);
+    assert.equal(state.saveError, "Not allowed");
+    assert.deepEqual(nextSave(state)?.rows, state.rows, "the kept edit saves next");
+});
+
+test("a lost save keeps an edit made while it was out, replayed on the layout read again", () => {
+    let state = run(editWhileSaving(), { type: "saveFailed", message: "Network lost", uncertain: true });
+    state = run(state, { type: "loaded", rows: [B, C, H, MINE, A], saved: [] });
+    assert.deepEqual(ids(state.rows), ["b", "c", "(h)", "(mine)", "a"]);
+    assert.deepEqual(ids(state.baseline), ["b", "c", "(h)", "mine", "a"]);
+    assert.deepEqual(nextSave(state)?.rows, state.rows, "the kept edit saves next");
+});
+
 test("a save whose answer was lost reads the layout again and keeps the error", () => {
     let state = save(run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" }), { type: "saveFailed", message: "Network lost", uncertain: true });
     assert.equal(state.phase.kind, "loading");
