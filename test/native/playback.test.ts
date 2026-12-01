@@ -609,6 +609,57 @@ test("Play Next Up on the pre-end Shuffle card cancels a pending Pick Another an
     r.controller.destroy();
 });
 
+/** Some view offered the cancelled replacement, or reported the cancelled Pick Another as failed. */
+function offeredCancelledPick(r: Rig): boolean {
+    return r.views.some(view => (view.phase === "completion" && (view.next?.contentId === "movie-9" || view.state === "failed" || view.shuffleActionError !== undefined))
+        || ((view.phase === "playing" || view.phase === "paused") && (view.upNext?.next?.contentId === "movie-9" || view.upNext?.shuffleActionError !== undefined)));
+}
+
+test("a late answer to a cancelled pre-end Pick Another changes nothing while the Shuffle advances (#1046)", async () => {
+    const r = await shufflePreEnd(true);
+    const skip = r.h.fake.hold("/shuffles/sh1/skip", true);
+    r.h.fake.script("/shuffles/sh1/skip", shuffleAnswer(MOVIE.contentId, "movie-9"));
+    r.h.fake.script("/watch/movie-9", pickAnswer("movie-9", "Ninth", "49"));
+    r.controller.pickAnother();
+    await r.h.clock.advance(0);
+    const advance = r.h.fake.hold("/shuffles/sh1/advance");
+    r.controller.playNext();
+    for (let step = 0; step < 10; step++) await r.h.clock.advance(0);
+    assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1, "the advance is out");
+    skip.release();
+    for (let step = 0; step < 10; step++) await r.h.clock.advance(0);
+    assert.equal(offeredCancelledPick(r), false, "the late answer is dropped");
+    advance.release();
+    for (let step = 0; step < 10; step++) await r.h.clock.advance(0);
+    assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1);
+    assert.equal(bodies(r.h, "/start")[1]?.file_id, "43", "the advanced pick starts");
+    r.controller.destroy();
+});
+
+test("a late answer to a cancelled finished-card Pick Another changes nothing while the Shuffle advances (#1046)", async () => {
+    const r = await shufflePreEnd(false);
+    r.avplay.listener?.onstreamcompleted();
+    for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
+    assert.equal(completion(r).next?.contentId, "movie-2");
+    const skip = r.h.fake.hold("/shuffles/sh1/skip", true);
+    r.h.fake.script("/shuffles/sh1/skip", shuffleAnswer(MOVIE.contentId, "movie-9"));
+    r.h.fake.script("/watch/movie-9", pickAnswer("movie-9", "Ninth", "49"));
+    r.controller.pickAnother();
+    await r.h.clock.advance(0);
+    const advance = r.h.fake.hold("/shuffles/sh1/advance");
+    r.controller.playNext();
+    for (let step = 0; step < 10; step++) await r.h.clock.advance(0);
+    assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1, "the advance is out");
+    skip.release();
+    for (let step = 0; step < 10; step++) await r.h.clock.advance(0);
+    assert.equal(offeredCancelledPick(r), false, "the late answer is dropped");
+    advance.release();
+    for (let step = 0; step < 10; step++) await r.h.clock.advance(0);
+    assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1);
+    assert.equal(bodies(r.h, "/start")[1]?.file_id, "43", "the advanced pick starts");
+    r.controller.destroy();
+});
+
 test("Play Next Up on the finished Shuffle card cancels a pending Pick Another and advances once (#1046)", async () => {
     const r = await shufflePreEnd(false);
     r.avplay.listener?.onstreamcompleted();
