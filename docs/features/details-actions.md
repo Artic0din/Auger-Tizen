@@ -11,7 +11,7 @@ For preplay audio/subtitle persistence and fresh resume resolution, see [Skyline
 
 ## Actions and popovers
 
-- **Action row:** Play/Resume, Start Over (when available, 76×76 circle with `backward.end.fill`, label shown on focus), Version, Audio, Subtitles, Watchlist, and More. Unfocused Play shares the circles' 10% white fill.
+- **Action row:** Play/Resume, Start Over (when available, 76×76 circle with `backward.end.fill`, label shown on focus), Version, Audio, Subtitles, Watchlist, Rating (movies and series only; see [Rating](#rating)), and More. Unfocused Play shares the circles' 10% white fill.
 - **Popover surface (`TVActionPopoverMenu`):** Version, Audio, Subtitles, and More share one 560 px popover (black 45% translucent substitute for Liquid Glass, 1 px white 10% inner lip, 22 px radius, monospaced 14 px header, 54 px title-only rows in More, 76 px two-line rows in pickers, scaling from 0.96 over 180 ms). Lists over 7 rows scroll inside 504 px centered on the initial selection. Selection, Back, Left, and Right dismiss the popover and restore its trigger.
 - **Audio and subtitle rows:** Audio leads with language and moves track title before codec/layout/Default/Preferred on the detail line. Embedded subtitles without a codec read `Unsupported format` and sidecars without a stream index read `Available in player` (both dimmed at 40% and unfocusable).
 - **More menu order:**
@@ -20,7 +20,20 @@ For preplay audio/subtitle persistence and fresh resume resolution, see [Skyline
 - **Find Trailers:** profile-scoped non-retryable `POST /api/v2/catalog/items/{id}/trailers/refresh` (never replayed after token refresh), polling item detail every 3 s (at least 60 s before five unchanged polls settle, 120 s max). New local extras publish immediately; new remote-only YouTube results while remote cards are hidden resolve with `detail.trailerFetch.unplayable` (`TrailerFetchCoordinator.outcome`). Leaving pauses observation; returning resumes without another POST; Authority changes discard it.
 - **Not Interested:** writes `PUT`/`DELETE /not-interested/{id}` (idempotent), updates state optimistically, removes the title from Home recommendation rows and every For You row via `notInterestedStore.ts`, and rolls back with `Couldn't Update Item` on failure.
 - **Failure alerts (`MediaActionFeedback`):** definite write refusals show `Couldn't Update Item` (`Couldn't Update Watched Status` for seasons; `Couldn't Shuffle` for shuffle with Apple's 409/404/default copy). Unanswered network/timeout writes hold the change (`Change Not Confirmed` with `Discard Held Change`) and reconcile by reading state rather than auto-replaying.
-- **Removed controls (tvOS parity):** Read synopsis (synopsis is a non-focusable 3-line clamp at 92% white), Season details button (season tabs drive the inline rail), and personal 1–5 star ratings (removed when tvOS showed external scores only; tvOS has since added half-star ratings via `TVRatingActionButton` / `TVRatingEditor`, tracked under #106).
+- **Removed controls (tvOS parity):** Read synopsis (synopsis is a non-focusable 3-line clamp at 92% white) and the Season details button (season tabs drive the inline rail).
+
+## Rating
+
+The active profile's own rating of a movie or series, in half stars (`TVRatingActionButton`, `TVRatingEditor`, `ItemDetailViewModel.setRating`; `src/ui/ratingEditor.ts`, `src/ui/detailsState.ts`, `src/ui/detailsActions.ts`).
+Season and episode pages have none; a series page rates the series, also while an episode owns the hero.
+
+- **Button:** a 76 px circle between Watchlist and More, with an outline star when unrated and an accent-filled star when rated; focus reveals `Rate` or `Rate Series` like the other circles. A watched, unrated title gets a 2 px accent ring while unfocused.
+- **Editing:** Select widens the same focus target into a white pill: `SERIES` on a series page, a back chevron (dim at no stars), five 48 px stars with half fills, a forward chevron (dim at five), and the value (`–` at none). The draft starts at the rating, or three stars when unrated.
+- **Keys while editing:** the button owns the remote. Left and Right change the draft by half a star (mirrored in Arabic, where five stars lie to the left), Select saves, Back cancels without leaving the page, and Up, Down and Play/Pause do nothing, so no other control takes focus. Focus leaving the button cancels.
+- **Hint:** one line 12 px under the action row, positioned so nothing on the page moves: the editing hint, `No rating · Select to remove it` at no stars, then `Saved` (`Saved for the whole series`) or `Rating removed` for 3 s. Hold to remove is off on tvOS (`supportsHold = false`) and is not built.
+- **Writes:** saving sends `PUT /ratings/{id}` with `{"rating": stars × 2}` (3.5 stars is 7); no stars over a saved rating sends `DELETE`; an unchanged draft sends nothing. Both are `non_retryable`, profile-scoped and never replayed after a refresh. The new value shows at once; one write is in flight per page, and only the newest value chosen meanwhile is sent after it, unless it equals what the server just accepted.
+- **Failure:** a refused write puts the last confirmed rating back with `Couldn't Update Item`. An unanswered one also reverts and is held (`Change Not Confirmed`): a later save shows the alert instead of sending, until `Discard Held Change` reads the title again. A Details read sent before a rating change cannot put the older rating back, and a profile change drops an unanswered write without applying its answer.
+- **Hero:** `You ★ 3.5` (`Your series rating ★ 3.5` on a series) follows the external scores and comes before the genres; the external scores drop first when the line is full.
 
 ## Series seasons and episode rail
 
@@ -46,5 +59,5 @@ For preplay audio/subtitle persistence and fresh resume resolution, see [Skyline
 
 ## References
 
-- Apple TV (`silo-apple`, tvOS paths under `iosApp/iosApp/`): `7baff3ef`, `b3d08d44`, `df891d2e`, `5780c84`, `7e478b2`, `08ff656f`, `29c0dd43` (`TVDetailHero.swift`, `TVMovieDetailView.swift`, `TVSeriesDetailView.swift`, `TVDetailActions.swift`, `TVActionPopoverMenu.swift`, `TVEpisodeRail.swift`, `TVDetailFocusScroll.swift`, `TVTrailersRail.swift`).
+- Apple TV (`silo-apple`, tvOS paths under `iosApp/iosApp/`): `7baff3ef`, `b3d08d44`, `df891d2e`, `5780c84`, `7e478b2`, `08ff656f`, `29c0dd43` (`TVDetailHero.swift`, `TVMovieDetailView.swift`, `TVSeriesDetailView.swift`, `TVDetailActions.swift`, `TVActionPopoverMenu.swift`, `TVEpisodeRail.swift`, `TVDetailFocusScroll.swift`, `TVTrailersRail.swift`), and `c4cbdeb4` for the rating (`TVRatingActionButton.swift`, `TVRatingEditor.swift`, `Components/Ratings/RatingScore.swift`, `Screens/Detail/ItemDetailViewModel.swift`).
 - Verification: desktop Chromium tests cover synthetic behavior only; follow [docs/evidence/simulator-evidence.md](../evidence/simulator-evidence.md) for signed `.wgt` verification and same-state Apple TV comparisons.

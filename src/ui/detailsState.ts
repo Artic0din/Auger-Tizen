@@ -21,6 +21,8 @@ import { DescriptionTranslations, type ItemDescriptionTranslation } from "./desc
 import { translate } from "../i18n/translate.ts";
 import { TrailerFetch } from "./trailerFetch.ts";
 import { NotInterestedStore } from "./notInterestedStore.ts";
+import { ratingOperations } from "../api/ratingOperations.ts";
+import { RatingEditor, type RatingStep } from "./ratingEditor.ts";
 
 /** A failure Apple TV presents as a system alert with one OK button. */
 export interface DetailsAlert {
@@ -28,14 +30,14 @@ export interface DetailsAlert {
     readonly title: string;
     readonly message: string;
     /** A write the server never answered; the alert also offers Discard Held Change. */
-    readonly held?: PersonalAction;
+    readonly held?: PersonalAction | "rating";
 }
 
 /** PersonalStateNotice.failed(nil) (silo-apple Components/MediaActionFeedback.swift). */
 const ITEM_UPDATE_FAILED: DetailsAlert = { id: "details-update-failed", title: "Couldn't Update Item", message: "Your change wasn't saved. Please try again." };
 /** PersonalStateNotice.held: the write may have landed without an answer, so it is never re-sent from here. */
 const HELD_MESSAGE = "Auger sent this change but the server didn't answer, so it won't be sent again. Discard the held change to reload this item and try again.";
-function heldAlert(kind: PersonalAction): DetailsAlert {
+function heldAlert(kind: PersonalAction | "rating"): DetailsAlert {
     return { id: "details-change-held", title: "Change Not Confirmed", message: HELD_MESSAGE, held: kind };
 }
 /** TVSeriesDetailView's season watched alert (detail.watchedError). */
@@ -86,6 +88,15 @@ export interface PersonalChange {
     readonly held?: true;
 }
 
+/**
+ * The rating's writes, one at a time (ItemDetailViewModel.setRating). `writing` holds the newest value chosen while a
+ * write is answered. `held`: an unanswered write (PersonalStateSync.setRating) is never sent again; `reloading` keeps
+ * that hold until Discard Held Change has read what the server now holds.
+ */
+type RatingSync = { readonly kind: "idle" | "held" | "reloading" } | { readonly kind: "writing"; queued?: { readonly score: number | undefined } };
+
+/** TVDetailActionRow.ratingMessageDuration. */
+const RATING_MESSAGE_MS = 3000;
 const EPISODE_PREFETCH_CONCURRENCY = 4;
 const EPISODE_OWNER_CACHE_LIMIT = 16;
 // TVItemDetailView.swift:835-841 at df891d2e.
@@ -186,6 +197,14 @@ export class DetailsState {
     get notInterestedPending(): boolean { return this.notInterestedStore.pending(this.detail.id) !== undefined; }
     readonly values = new Map<PersonalAction, boolean>();
     readonly changes = new Map<PersonalAction, PersonalChange>();
+    /** The profile's rating of this movie or series, 1 to 10, shown before the server confirms it; undefined when unrated. */
+    userRating: number | undefined;
+    private confirmedRating: number | undefined;
+    private ratingSync: RatingSync = { kind: "idle" };
+    /** Bumped by every rating change, so a Details read sent before it cannot put the older rating back. */
+    ratingRevision = 0;
+    readonly ratingEditor = new RatingEditor();
+    private ratingMessageTimer: ReturnType<typeof setTimeout> | undefined;
     private controller: AbortController | undefined;
     private stopAuthority: (() => void) | undefined;
     private readonly session: NativeSession;
@@ -254,9 +273,95 @@ export class DetailsState {
             this.subtitleIntent();
         });
         if (detail.played !== undefined && ["movie", "episode", "series", "season", "audiobook"].includes(detail.type)) this.values.set("watched", detail.played);
+        this.userRating = this.confirmedRating = detail.userRating;
     }
 
-    get pending(): boolean { return [...this.changes.values()].some(change => change.pending) || [...this.seasonStates.values()].some(state => state.pending); }
+    get pending(): boolean { return [...this.changes.values()].some(change => change.pending) || [...this.seasonStates.values()].some(state => state.pending) || this.ratingSync.kind === "writing" || this.ratingSync.kind === "reloading"; }
+
+    /** ItemDetailViewModel.canRate: a live movie or series page. On a series it rates the series, never the episode the hero shows. */
+    get canRate(): boolean { return this.controller !== undefined && (this.detail.type === "movie" || this.detail.type === "series"); }
+
+    /** Select on the star button: opens editing, or saves or removes the draft. */
+    selectRating(): void {
+        if (!this.canRate) return;
+        const write = this.ratingEditor.select(this.userRating ?? 0);
+        if (write !== undefined) this.setRating(write.kind === "set" ? write.score : undefined);
+        this.armRatingMessage();
+        this.changed();
+    }
+
+    /** TVDetailActions `.task(id: messageGeneration)`: the message gets its full time again whenever the page shows. */
+    private armRatingMessage(): void {
+        clearTimeout(this.ratingMessageTimer);
+        const generation = this.ratingEditor.messageGeneration;
+        if (this.ratingEditor.message !== undefined) this.ratingMessageTimer = setTimeout(() => { this.ratingEditor.expireMessage(generation); this.changed(); }, RATING_MESSAGE_MS);
+    }
+
+    stepRating(step: RatingStep): void { this.ratingEditor.step(step); this.changed(); }
+
+    /** Back while editing, or focus leaving the star button. */
+    cancelRating(): void { if (this.ratingEditor.cancel()) this.changed(); }
+
+    /**
+     * ItemDetailViewModel.setRating: shown at once; one write at a time, and a value chosen meanwhile replaces any
+     * queued one. A value equal to the confirmed one sends nothing. A failed write puts the confirmed value back.
+     */
+    private setRating(score: number | undefined): void {
+        // PersonalStateSync.dispatch: a held rating is never sent again; the press shows the held alert instead.
+        if (this.ratingSync.kind === "held" || this.ratingSync.kind === "reloading") {
+            this.alert = heldAlert("rating");
+            this.showRating(this.userRating);
+            return;
+        }
+        this.ratingRevision++;
+        this.showRating(score);
+        if (this.ratingSync.kind === "writing") { this.ratingSync.queued = { score }; return; }
+        this.ratingSync = { kind: "writing" };
+        void this.sendRatings(score);
+    }
+
+    /** Not tied to the page's controller: a screen opened over the page must not cut the write off. Only a change of profile drops it. */
+    private async sendRatings(score: number | undefined): Promise<void> {
+        const id = this.detail.id;
+        const authority = this.session.authorityGeneration;
+        let next = score;
+        for (;;) {
+            if (next !== this.confirmedRating) {
+                try {
+                    await this.session.call({ ...(next === undefined ? ratingOperations.deleteRating(id) : ratingOperations.setRating(id, next)), profileScoped: true, replayAfterRefresh: false });
+                } catch (error) {
+                    const dropped = this.session.authorityGeneration !== authority;
+                    // MutationDelivery.unconfirmed: no answer may still mean the write landed, so it is held, not re-sent.
+                    const held = !dropped && this.presentsAlerts && error instanceof ApiError && (error.failure.kind === "timeout" || error.failure.kind === "network");
+                    this.ratingSync = { kind: held ? "held" : "idle" };
+                    this.showRating(this.confirmedRating);
+                    if (!dropped && this.presentsAlerts) this.alert = held ? heldAlert("rating") : ITEM_UPDATE_FAILED;
+                    this.changed();
+                    return;
+                }
+                this.confirmedRating = next;
+                this.detail = { ...this.detail, userRating: next };
+                this.ratingRevision++;
+            }
+            const sync = this.ratingSync;
+            if (sync.kind !== "writing" || sync.queued === undefined) break;
+            next = sync.queued.score;
+            this.ratingSync = { kind: "writing" };
+        }
+        this.ratingSync = { kind: "idle" };
+        this.changed();
+    }
+
+    private seedRating(score: number | undefined): void {
+        if (this.ratingSync.kind === "writing" || this.ratingSync.kind === "reloading") return;
+        this.confirmedRating = score;
+        this.showRating(score);
+    }
+
+    private showRating(score: number | undefined): void {
+        this.userRating = score;
+        this.ratingEditor.ratingChanged(score ?? 0);
+    }
     readonly seasonStates = new Map<number, DetailsState>();
     private aggregateWatched: boolean | undefined;
     /** Counts watched readbacks, so a Details read sent before one lands cannot put the older state back. */
@@ -297,6 +402,7 @@ export class DetailsState {
         this.offline = false;
         const changedTarget = this.detail.playContentId !== detail.playContentId;
         this.detail = detail;
+        this.seedRating(detail.userRating);
         if (!detail.versions.some(file => file.fileId === this.selectedFileId)) this.selectedFileId = undefined;
         this.invalidateEpisodes();
         if (changedTarget) {
@@ -317,6 +423,7 @@ export class DetailsState {
     start(mode: "full" | "personal" | "playback" = "full"): void {
         if (this.controller !== undefined) return;
         this.controller = new AbortController();
+        this.armRatingMessage();
         // The page draws again when a Not interested write for its title is answered, whichever surface sent it, while it is shown.
         this.stopNotInterested = this.notInterestedStore.subscribe(id => { if (id === this.detail.id) this.changed(); });
         for (const state of this.seasonStates.values()) state.start("personal");
@@ -378,6 +485,9 @@ export class DetailsState {
         this.pendingEpisodePanel = undefined;
         this.shuffleStarting = false;
         this.alert = undefined;
+        if (this.ratingSync.kind === "reloading") this.ratingSync = { kind: "held" };
+        this.ratingEditor.cancel();
+        clearTimeout(this.ratingMessageTimer);
         for (const state of this.seasonStates.values()) state.stop();
         this.descriptions?.stop();
         this.extraPending = undefined;
@@ -428,6 +538,7 @@ export class DetailsState {
         // alert inherits the hold as a failure that reconciles with a read before any write.
         if (this.detail.id === previous.detail.id) {
             for (const [kind, change] of previous.changes) if (change.held === true) this.changes.set(kind, { target: change.target, pending: false, failed: true, ...(this.presentsAlerts ? { held: true as const } : {}) });
+            if (this.presentsAlerts && (previous.ratingSync.kind === "held" || previous.ratingSync.kind === "reloading")) this.ratingSync = { kind: "held" };
         }
         if (this.detail.versions.some(file => file.fileId === previous.failedPlay?.fileId)) this.failedPlay = previous.failedPlay;
         this.previousNextEpisodeState = previous.nextEpisodeState;
@@ -604,6 +715,7 @@ export class DetailsState {
     discardHeld(): void {
         const held = this.alert;
         const kind = held?.held;
+        if (kind === "rating") { this.discardHeldRating(held); return; }
         const change = kind === undefined ? undefined : this.changes.get(kind);
         const controller = this.controller;
         this.alert = undefined;
@@ -622,6 +734,28 @@ export class DetailsState {
             if (!this.current(controller) || this.changes.get(kind) !== reloading) return;
             // The server state is still unknown: keep the hold and offer the discard again.
             this.changes.set(kind, change);
+            this.alert = held;
+            this.changed();
+        });
+    }
+
+    private discardHeldRating(held: DetailsAlert | undefined): void {
+        const controller = this.controller;
+        this.alert = undefined;
+        if (controller === undefined || this.ratingSync.kind !== "held") { this.changed(); return; }
+        this.ratingSync = { kind: "reloading" };
+        this.changed();
+        const id = this.detail.id;
+        void this.read(this.item(id), controller, false).then(detail => {
+            if (!this.current(controller) || this.ratingSync.kind !== "reloading" || detail.id !== id) return;
+            this.ratingSync = { kind: "idle" };
+            this.ratingRevision++;
+            this.detail = { ...this.detail, userRating: detail.userRating };
+            this.seedRating(detail.userRating);
+            this.changed();
+        }, () => {
+            if (!this.current(controller) || this.ratingSync.kind !== "reloading") return;
+            this.ratingSync = { kind: "held" };
             this.alert = held;
             this.changed();
         });

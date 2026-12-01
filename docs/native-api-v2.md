@@ -315,6 +315,8 @@ All are Bearer plus Profile.
 | remove from watchlist or favorites | `DELETE /watchlist/{id}`, `DELETE /favorites/{id}` | never |
 | mark watched | `POST /watched/{id}` | never |
 | mark unwatched | `DELETE /watched/{id}` | never |
+| set the profile's rating (`setRating`, `src/api/ratingOperations.ts`) | `PUT /ratings/{id}` with `{"rating": 1..10}` (stars × 2), 204; `non_retryable` | never |
+| remove the profile's rating (`deleteRating`, `src/api/ratingOperations.ts`) | `DELETE /ratings/{id}`, 204 also when unrated; `non_retryable` | never |
 | remove from Continue Watching or Next Up | `PUT /home/dismissals/continue_watching/{id}` with the card's `progress_updated_at`, or `PUT /home/dismissals/next_up/{id}` with its `series_id` (`dismissHomeItem`) | never |
 
 Gating: `decodePersonalCapability` is true only when `state === "available"`, `allowed` and `membership_supported` are all true (`src/contracts/v2/details.ts`).

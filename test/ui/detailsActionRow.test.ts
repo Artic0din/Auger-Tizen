@@ -48,7 +48,7 @@ async function openMovie(setup: (catalog: FakeDetails) => void, body: (tv: Tv) =
     } finally { await tv.page.context().close(); }
 }
 
-test("a movie with no progress shows Apple's six controls, focuses Play and keeps Watchlist's label", () => openMovie(catalog => { catalog.progress.delete("movie:m0001"); }, async tv => {
+test("a movie with no progress shows Apple's seven controls, focuses Play and keeps Watchlist's label", () => openMovie(catalog => { catalog.progress.delete("movie:m0001"); }, async tv => {
     assert.deepEqual((await row(tv)).map(({ key, label, disabled }) => ({ key, label, disabled })), [
         { key: "play", label: "Play", disabled: false },
         // TVPlaybackSelectorRow's detail.version and detail.audio (silo-apple 71a3beb9, :112, :147).
@@ -56,6 +56,8 @@ test("a movie with no progress shows Apple's six controls, focuses Play and keep
         { key: "audio", label: "Audio", disabled: false },
         { key: "subtitles", label: "Subtitles", disabled: false },
         { key: "watchlist", label: "Watchlist", disabled: false },
+        // TVRatingActionButton between Watchlist and More (silo-apple c4cbdeb4).
+        { key: "rating", label: "Rate", disabled: false },
         { key: "more", label: "More", disabled: false },
     ]);
     assert.equal(await tv.focused(), "play");
@@ -71,14 +73,14 @@ test("a movie with no progress shows Apple's six controls, focuses Play and keep
 
 test("a movie past 30 s offers Resume with Apple's clock label, then Start Over", () => openMovie(catalog => { catalog.progress.set("movie:m0001", 3725); }, async tv => {
     const controls = await row(tv);
-    assert.deepEqual(controls.map(control => control.key), ["resume", "play", "version", "audio", "subtitles", "watchlist", "more"]);
+    assert.deepEqual(controls.map(control => control.key), ["resume", "play", "version", "audio", "subtitles", "watchlist", "rating", "more"]);
     assert.equal(controls[0]?.label, "Resume 1:02:05");
     assert.equal(controls[1]?.label, "Start Over");
     assert.equal(await tv.focused(), "resume");
 }));
 
 test("a movie at 30 s or less plays from the start with no Resume or Start Over", () => openMovie(catalog => { catalog.progress.set("movie:m0001", 30); }, async tv => {
-    assert.deepEqual((await row(tv)).map(control => control.key), ["play", "version", "audio", "subtitles", "watchlist", "more"]);
+    assert.deepEqual((await row(tv)).map(control => control.key), ["play", "version", "audio", "subtitles", "watchlist", "rating", "more"]);
     assert.equal(await tv.focused(), "play");
 }));
 
@@ -90,13 +92,14 @@ test("a movie with no playable file keeps Play and the selectors in place, disab
         { key: "audio", disabled: true },
         { key: "subtitles", disabled: true },
         { key: "watchlist", disabled: false },
+        { key: "rating", disabled: false },
         { key: "more", disabled: false },
     ]);
     assert.equal(await tv.focused(), "watchlist", "the row enters on Watchlist when Play cannot take focus");
     await tv.remote(LEFT);
     assert.equal(await tv.focused(), "watchlist", "Left never lands on a disabled control");
     await tv.remote(RIGHT);
-    assert.equal(await tv.focused(), "more");
+    assert.equal(await tv.focused(), "rating");
     await tv.remote(LEFT);
     assert.equal(await tv.focused(), "watchlist");
     await tv.page.getByText("This title has no file this TV can play.").waitFor();

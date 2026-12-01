@@ -36,6 +36,9 @@
     --silo-error: #b00020;
     /* Apple siloErrorInk, the error text colour everywhere else. */
     --silo-error-ink: #ff6961;
+    /* Apple siloRatingStar, the accent of the viewer's own rating, and the rating pill's dark ink (TVRatingActionButton). */
+    --silo-rating-star: #f5c24b;
+    --silo-rating-ink: #0b0d12;
     --silo-font: "Inter", system-ui, sans-serif;
     --silo-mono: "Roboto Mono", ui-monospace, monospace;
     /* Inter's advances run wider than SF Pro. em resolves on each element, so a 24px title and a 28px title both tighten. A later letter-spacing rule still wins. */
