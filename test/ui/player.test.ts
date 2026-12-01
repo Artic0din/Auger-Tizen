@@ -1627,6 +1627,8 @@ test("Up Next shows Stop shuffling beside Auto-play during a shuffle only, and w
         assert.equal(layout.gap, 12, "12 px gap from Auto-play toggle");
         assert.ok(Math.abs(layout.size - 19) < 0.02 && layout.weight === "600", `captionSize semibold: ${JSON.stringify(layout)}`);
         await remote(page, DOWN);
+        assert.equal(await focused(page), "pick-another");
+        await remote(page, DOWN);
         assert.equal(await focused(page), "back");
         await remote(page, DOWN);
         assert.equal(await focused(page), "auto-play");
@@ -1634,6 +1636,7 @@ test("Up Next shows Stop shuffling beside Auto-play during a shuffle only, and w
         assert.equal(await focused(page), "stop-shuffling");
         await remote(page, UP);
         assert.equal(await focused(page), "play-next", "Up from Stop shuffling returns to Play Now");
+        await remote(page, DOWN);
         await remote(page, DOWN);
         await remote(page, DOWN);
         await remote(page, RIGHT);
@@ -5355,7 +5358,7 @@ test("the player takes its layout from the language it shows, not from a page th
     } finally { await page.close(); }
 });
 
-test("Up Next shows a spinner while loading, Shuffling badge above eyebrow, and Pick Another beside Play Now (#778)", async () => {
+test("Up Next shows a spinner while loading, Shuffling badge above eyebrow, and Pick Another on its own row under Play Now (#778)", async () => {
     const { page, logs } = await open();
     try {
         // Loading state: spoke spinner sits beside "Finding the next episode" / "Picking at random".
@@ -5366,17 +5369,21 @@ test("Up Next shows a spinner while loading, Shuffling badge above eyebrow, and 
         assert.equal(await text(page, ".player-shuffle-badge"), "Shuffling Movies");
         assert.equal(await page.locator('[data-focus="pick-another"]').isVisible(), false);
 
-        // Ready state: spinner hides, Pick Another sits beside Play Now and Right moves to it.
+        // Ready state: spinner hides, Pick Another sits on its own row under Play Now (silo-apple 4d661fe1) and Down moves to it.
         const nextPick = { contentId: "movie-2", fileId: "43", title: "Second", startSeconds: 0, shuffleId: "sh1", shuffleScopeLabel: "Breaking Bad · Season 2" };
         await show(page, { phase: "completion", status: "upNext.headingShuffle", state: "ready", next: nextPick, retryable: false, shuffle: true, shuffleScopeLabel: "Breaking Bad · Season 2", countdown: 10, autoNext: true });
         assert.equal(await page.locator(".player-next-spinner").isVisible(), false);
         assert.equal(await text(page, ".player-shuffle-badge"), "Shuffling Breaking Bad · Season 2");
         assert.equal(await page.locator('[data-focus="pick-another"]').isVisible(), true);
         assert.equal(await text(page, '[data-focus="pick-another"]'), "Pick Another");
-        // Focus stayed on Close during resolving; Up moves to Play Now, Right to Pick Another.
+        // Focus stayed on Close during resolving; Up moves to Pick Another, Up again to Play Now, and Down back to Pick Another.
+        await remote(page, UP);
+        assert.equal(await focused(page), "pick-another");
         await remote(page, UP);
         assert.equal(await focused(page), "play-next");
         await remote(page, RIGHT);
+        assert.equal(await focused(page), "play-next", "the ring takes no focus and Pick Another is not beside Play Now");
+        await remote(page, DOWN);
         assert.equal(await focused(page), "pick-another");
         // Countdown redraws must keep focus on Pick Another instead of dropping it back to Play Now.
         await show(page, { phase: "completion", status: "upNext.headingShuffle", state: "ready", next: nextPick, retryable: false, shuffle: true, shuffleScopeLabel: "Breaking Bad · Season 2", countdown: 9, autoNext: true });

@@ -675,20 +675,22 @@ export function mountPlayerScreen(
         stopShuffling.textContent = translate("upNext.stopShuffling");
         autoPlayFooter.hidden = autoPlay.hidden && stopShuffling.hidden;
     };
-    // PlayerView.actionRow: Play Now and the ring, then Keep Watching and Close. The rows are only boxes on the Up Next card; the error page
-    // lays its buttons out as before.
+    // PlayerView.actionRow (silo-apple 4d661fe1): Play Next Up and the ring, a shuffle's Pick Another on a row of its own, then Keep Watching
+    // and Exit Playback. The rows are only boxes on the Up Next card; the error page lays its buttons out as before.
     const primaryRow = el("div", "player-actions-row player-actions-primary");
     primaryRow.append(next, ring.element, retry);
+    const pickRow = el("div", "player-actions-row");
+    pickRow.append(pickAnother);
+    const secondaryRow = el("div", "player-actions-row player-actions-secondary");
+    secondaryRow.append(keep, back);
     const showPickAnother = (visible: boolean): void => {
         pickAnother.hidden = !visible;
         if (visible) {
-            if (pickAnother.parentNode !== primaryRow) primaryRow.insertBefore(pickAnother, ring.element);
-        } else if (pickAnother.parentNode === primaryRow) {
-            pickAnother.remove();
+            if (pickRow.parentNode !== actions) actions.insertBefore(pickRow, secondaryRow);
+        } else {
+            pickRow.remove();
         }
     };
-    const secondaryRow = el("div", "player-actions-row player-actions-secondary");
-    secondaryRow.append(keep, back);
     actions.append(primaryRow, secondaryRow);
     failure.append(nextBackdrop, shuffleBadge, eyebrow, nextSeries, nextHeading, nextMeta, mark, failureText, synopsis, actions, shuffleError, autoPlayFooter, deck);
     const subtitleDialogHost = el("div", "player-subtitle-dialog-host");
@@ -2214,7 +2216,7 @@ export function mountPlayerScreen(
         }
         if (view.phase === "completion" || ((view.phase === "playing" || view.phase === "paused") && view.upNext !== undefined)) {
             // PlayerView.actionRow's rows, then On Deck: Left and Right stay in a row (by the layout), Up and Down move to the next row's first button, if there is one.
-            const rows = [[next, pickAnother, retry], [keep, back], [autoPlay, stopShuffling], Array.from(deck.querySelectorAll<HTMLButtonElement>("button"))]
+            const rows = [[next, retry], [pickAnother], [keep, back], [autoPlay, stopShuffling], Array.from(deck.querySelectorAll<HTMLButtonElement>("button"))]
                 .map(row => row.filter(button => !button.hidden)).filter(row => row.length > 0);
             const row = rows.findIndex(candidates => candidates.some(button => button === document.activeElement));
             const current = rows[row];

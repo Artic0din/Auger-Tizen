@@ -317,6 +317,34 @@ for (const language of ["de", "ar"]) {
         } finally { await page.close(); }
     });
 
+    // PlayerView.actionRow on tvOS (silo-apple 4d661fe1): beside the longer Play Next Up, Pick Another squeezed the row, so it has a row of
+    // its own between Play Next Up and Keep Watching, reached with Down and left with Up.
+    test(`a shuffle's Pick Another has its own row under Play Next Up, which stays one line, in ${language}`, async () => {
+        const page = await open(language);
+        try {
+            const next = { contentId: "movie:2", fileId: "43", title: "Random Pick", startSeconds: 0 };
+            const view: PlaybackView = { phase: "completion", status: "upNext.headingShuffle", state: "ready", retryable: false, next, countdown: 9, autoNext: true };
+            const box = (focus: string) => page.locator(`[data-focus="${focus}"]`).evaluate(node => node.getBoundingClientRect().toJSON() as DOMRect);
+            await show(page, view);
+            const alone = await box("play-next");
+            await show(page, { ...view, shuffle: true });
+            const play = await box("play-next");
+            const pick = await box("pick-another");
+            assert.equal(play.height, alone.height, "Play Next Up keeps its one-line height");
+            assert.ok(pick.top >= play.bottom, `Pick Another sits below Play Next Up: ${JSON.stringify({ play, pick })}`);
+            assert.ok(pick.top < (await box("back")).top, "and above Exit Playback");
+            await page.locator('[data-focus="play-next"]').focus();
+            await remote(page, DOWN);
+            assert.equal(await focusedId(page), "pick-another");
+            await remote(page, DOWN);
+            assert.equal(await focusedId(page), "back");
+            await remote(page, UP);
+            assert.equal(await focusedId(page), "pick-another");
+            await remote(page, UP);
+            assert.equal(await focusedId(page), "play-next");
+        } finally { await page.close(); }
+    });
+
     test(`the error wall reads a lost connection, no response and a server's problem in ${language}, as Apple's player does; a message Apple has no key for stays English`, async () => {
         const page = await open(language);
         try {
@@ -483,8 +511,8 @@ for (const language of [undefined, "ar"]) {
         try {
             await show(page, promptView());
             const next = await center(page, '[data-focus="play-next"]');
-            const keep = await center(page, '[data-focus="keep-watching"]');
-            assert.equal(next < keep, language === undefined, "Play Now leads the row");
+            const exit = await center(page, '[data-focus="back"]');
+            assert.equal(next < exit, language === undefined, "Play Next Up is on the leading side, Exit Playback ends the row below");
             assert.equal(await center(page, ".player-next-up .player-title") > MIDDLE, language === undefined, "the panel is on the right in English, on the left in Arabic");
             const captions = await page.locator(".player-captions").evaluate(node => (node.parentElement as HTMLElement).style.transform);
             assert.ok(captions.startsWith(`translate(${language === undefined ? 180 : 980}px, 112px)`), `the caption box follows the preview: ${captions}`);
