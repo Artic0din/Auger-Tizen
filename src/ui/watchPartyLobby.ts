@@ -285,6 +285,12 @@ function optionRow(key: string, title: string, value: string | undefined, destru
     return row;
 }
 
+/** The row's press reads the room as it is now, so the room panel may update the row in place when its value changes. */
+function liveAction(row: FocusItem): FocusItem {
+    row.element.setAttribute("data-live-action", "");
+    return row;
+}
+
 /** WatchPartyHostControlsOverlay: the only focus owner while it is up; Back closes it. */
 export function optionsView(context: LobbyContext, room: Room, panel?: LobbyPanelOptions): View {
     const { hub } = context;
@@ -292,10 +298,15 @@ export function optionsView(context: LobbyContext, room: Room, panel?: LobbyPane
     const rows: FocusItem[] = [];
     if (room.selfCanManageRoom) {
         if (room.phase === "lobby" && capabilities?.selectionModeSwitch === true) {
-            rows.push(optionRow("mode", translate("watchParty.options.whoChooses"), translate(room.selectionMode === "vote" ? "watchParty.options.everyoneVotes" : "watchParty.options.hostChooses"), false, () => { void hub.setMode(room.selectionMode === "vote" ? "host_pick" : "vote"); }));
+            rows.push(liveAction(optionRow("mode", translate("watchParty.options.whoChooses"), translate(room.selectionMode === "vote" ? "watchParty.options.everyoneVotes" : "watchParty.options.hostChooses"), false, () => {
+                const mode = hub.state.room?.selectionMode;
+                if (mode !== undefined) void hub.setMode(mode === "vote" ? "host_pick" : "vote");
+            })));
         }
-        rows.push(optionRow("policy", translate("watchParty.options.playbackControls"), translate(room.guestControlPolicy === "guest_play_pause" ? "watchParty.options.guestsPlayPause" : "watchParty.options.hostOnly"), false,
-            () => { void hub.setPolicy(room.guestControlPolicy === "guest_play_pause" ? "host_only" : "guest_play_pause"); }));
+        rows.push(liveAction(optionRow("policy", translate("watchParty.options.playbackControls"), translate(room.guestControlPolicy === "guest_play_pause" ? "watchParty.options.guestsPlayPause" : "watchParty.options.hostOnly"), false, () => {
+            const policy = hub.state.room?.guestControlPolicy;
+            if (policy !== undefined) void hub.setPolicy(policy === "guest_play_pause" ? "host_only" : "guest_play_pause");
+        })));
         if (room.phase === "playing" && capabilities?.stopPlayback === true) {
             rows.push(optionRow("stop", translate("watchParty.options.returnToLobby"), undefined, false, () => { void hub.stopPlayback(); hub.show({ kind: "lobby" }); }));
         }

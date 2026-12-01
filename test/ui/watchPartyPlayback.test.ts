@@ -977,7 +977,7 @@ test("WatchPartyRoomPanel keeps unchanged controls and rows when something else 
         party.snapshot();
         const policy = button(tv, "policy");
         await tv.eventually(async () => (await policy.locator(".watch-party-option-value").textContent()) === "Guests can play and pause", "the new policy shows on the open sheet");
-        assert.deepEqual(await replaced(), ["policy"], "only the changed row is rebuilt");
+        assert.deepEqual(await replaced(), [], "the policy row updates in place and the other rows stay (#1058)");
         assert.equal(await focusedIsKept("leave"), true, "the focused row keeps focus without being rebuilt");
         await policy.click();
         await tv.eventually(async () => party.roomChanges.some(change => change.call === "PATCH /policy"), "policy change sent");
