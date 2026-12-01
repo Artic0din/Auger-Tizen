@@ -44,3 +44,10 @@ test("no collection draws no row, and a card or title the app cannot open drops 
     assert.deepEqual(read.preview.map(card => card.id), ["movie:a"]);
     assert.throws(() => decodeCatalogItemCollections({ preview_items: [] }), WireError);
 });
+
+test("absent or null previews are empty, and a malformed one fails the read as Apple's decoder does", () => {
+    const items = [{ id: "c1", source: "user", title: "Favorites", item_count: 2 }];
+    assert.deepEqual(decodeCatalogItemCollections({ items }).preview, []);
+    assert.deepEqual(decodeCatalogItemCollections({ items, preview_items: null }).preview, []);
+    assert.throws(() => decodeCatalogItemCollections({ items, preview_items: "movie:a" }), WireError);
+});

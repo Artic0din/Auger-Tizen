@@ -399,7 +399,7 @@ export interface CatalogItemCollections {
 export function decodeCatalogItemCollections(value: unknown): CatalogItemCollections {
     const path = "catalog_item_collections";
     const obj = object(value, path);
-    const preview = Array.isArray(obj.preview_items) ? obj.preview_items.flatMap((entry, index) => {
+    const preview = obj.preview_items != null ? array(obj, "preview_items", path).flatMap((entry, index) => {
         try {
             return [decodeCard(entry, `${path}.preview_items[${index}]`)];
         } catch (error) {
