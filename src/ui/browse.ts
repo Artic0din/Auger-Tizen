@@ -22,6 +22,8 @@ import type { Audiobook } from "../contracts/v2/audiobooks.ts";
 import { ShowAudiobooks } from "./audiobookPreference.ts";
 import { boxSetOperations } from "../api/boxSetOperations.ts";
 import { BoxSetRowState } from "./boxSetRow.ts";
+import { ItemCollectionsRowState } from "./itemCollectionsRow.ts";
+import type { TitleRowRead } from "./titleRowRead.ts";
 import type { ItemDetail, SectionCollectionCard, UserLibrary } from "../contracts/v2/catalog.ts";
 import { audiobookItemDetail, DetailsState } from "./detailsState.ts";
 import { NotInterestedStore } from "./notInterestedStore.ts";
@@ -44,7 +46,7 @@ import { HomeEnrichment } from "./homeEnrichment.ts";
 import { el } from "./screen.ts";
 import { discoveryState, libraryScope, librarySectionQuery, readDiscovery, readSections, type LibraryMode, type VideoScope } from "./libraryDiscovery.ts";
 import { availablePersonalFilters, matchesPersonalFilter, personalEndCanReenter, readPersonalPage, resolvePersonalFilter, type PersonalFilter } from "./personalLists.ts";
-import type { CatalogQueryRequest } from "../contracts/v2/discovery.ts";
+import type { CatalogQueryRequest, CatalogSearchCapabilities } from "../contracts/v2/discovery.ts";
 import type { Arrival, FocusReader } from "./browseEnv.ts";
 import type { BrowseSignal } from "./browseSignals.ts";
 import { createBrowseStack } from "./browseStack.ts";
@@ -555,23 +557,25 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         if (active?.kind === "person") active.person.cover();
         else if (active?.kind === "search") active.search.cover();
         else if (active?.kind === "requests") active.page.cover();
-        boxSetRowWork?.stop(); boxSetRowWork = undefined;
+        for (const row of titleRowWork) row.stop();
+        titleRowWork = [];
     };
-    let boxSetRowWork: BoxSetRowState | undefined;
-    let boxSetsAnswer: Promise<boolean> | undefined;
-    const boxSetsSupported = (): Promise<boolean> => {
-        if (boxSetsAnswer !== undefined) return boxSetsAnswer;
+    let titleRowWork: TitleRowRead<unknown>[] = [];
+    let titlePageAnswer: Promise<CatalogSearchCapabilities | undefined> | undefined;
+    const titlePageFeatures = (): Promise<CatalogSearchCapabilities | undefined> => {
+        if (titlePageAnswer !== undefined) return titlePageAnswer;
         const pending = session.call({ ...operations.getCatalogSearchCapabilities(), profileScoped: true }).then(capability => {
-            const yes = capability.boxSets === true;
-            boxSetsAnswer = Promise.resolve(yes);
-            return yes;
+            titlePageAnswer = Promise.resolve(capability);
+            return capability;
         }, () => {
-            if (boxSetsAnswer === pending) boxSetsAnswer = undefined;
-            return false;
+            if (titlePageAnswer === pending) titlePageAnswer = undefined;
+            return undefined;
         });
-        boxSetsAnswer = pending;
+        titlePageAnswer = pending;
         return pending;
     };
+    const boxSetsSupported = (): Promise<boolean> => titlePageFeatures().then(capability => capability?.boxSets === true);
+    const itemCollectionsSupported = (): Promise<boolean> => titlePageFeatures().then(capability => capability?.itemCollections === true);
     let inputRevision = 0;
     /** Keys, pointer presses and focus moves; a Details change with none since the last render is an async answer. */
     let interactions = 0;
@@ -714,7 +718,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 audiobooksEnabled: audiobooksInSearch,
                 requestsEnabled: () => requests.capability.enabled,
                 isBlocked: () => playing || cardActions.active || requestMenu.active || settingsScreen !== undefined,
-                onBoxSetsCapability: supported => { boxSetsAnswer = Promise.resolve(supported); },
+                onSearchCapability: capability => { titlePageAnswer = Promise.resolve(capability); },
                 onRequestsRefused: () => { void requests.probe({ refreshSearch: false }); },
                 onChange: paint => {
                     if (!torn && !playing && !cardActions.active && !requestMenu.active && settingsScreen === undefined && top() === searchRoute) {
@@ -1694,15 +1698,26 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 return;
             case "item": {
                 const previousRow = current.data?.boxSet;
-                const startBoxSetRow = (): void => {
-                    if (current.data?.detail.type !== "movie") return;
-                    boxSetRowWork?.stop();
-                    const row = new BoxSetRowState(session, current.id, boxSetsSupported, () => { if (top() === current && !playing) render(host.focused()); });
-                    row.restore(previousRow);
-                    row.open = found => { if (top() === current && !playing) push(newRoute({ kind: "boxSet", id: found.boxSet.id, libraryId: found.boxSet.libraryId, title: found.boxSet.title, data: undefined })); };
-                    current.data.boxSet = row;
-                    boxSetRowWork = row;
-                    row.start();
+                const previousCollections = current.data?.collections;
+                const startTitleRows = (): void => {
+                    const type = current.data?.detail.type;
+                    if (current.data === undefined || (type !== "movie" && type !== "series")) return;
+                    for (const row of titleRowWork) row.stop();
+                    titleRowWork = [];
+                    const changed = (): void => { if (top() === current && !playing) render(host.focused()); };
+                    if (type === "movie") {
+                        const row = new BoxSetRowState(session, current.id, boxSetsSupported, changed);
+                        row.restore(previousRow);
+                        row.open = found => { if (top() === current && !playing) push(newRoute({ kind: "boxSet", id: found.boxSet.id, libraryId: found.boxSet.libraryId, title: found.boxSet.title, data: undefined })); };
+                        current.data.boxSet = row;
+                        titleRowWork.push(row);
+                    }
+                    const collections = new ItemCollectionsRowState(session, current.id, current.libraryId, itemCollectionsSupported, changed);
+                    collections.restore(previousCollections);
+                    collections.open = card => { if (top() === current && !playing) openCollection(card, undefined); };
+                    current.data.collections = collections;
+                    titleRowWork.push(collections);
+                    for (const row of titleRowWork) row.start();
                 };
                 if (current.data?.details === undefined) stopDetails();
                 const watchedRevision = current.data?.details?.watchedRevision;
@@ -1742,7 +1757,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                             previous.series.start();
                         }
                         current.data = { ...data, detail, details: previous };
-                        startBoxSetRow();
+                        startTitleRows();
                         if (!previous.series?.selectionChanged && current.seriesContext?.episodeId === undefined && current.focus === undefined && data.contextSeason !== undefined && data.seasons.some(item => item.seasonNumber === data.contextSeason)) return { zone: "seasons", key: `season:${data.contextSeason}` };
                         return;
                     }
@@ -1760,7 +1775,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     detailWork = details;
                     details.start();
                     if (details.related !== undefined) details.loadRelated();
-                    startBoxSetRow();
+                    startTitleRows();
                     const season = data.contextSeason;
                     if (current.seriesContext?.episodeId === undefined && current.focus === undefined && season !== undefined && data.seasons.some(item => item.seasonNumber === season)) return { zone: "seasons", key: `season:${season}` };
                 }, quiet);
@@ -2017,10 +2032,10 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         if (!hasData(current) || current.stale || current.failure !== undefined) {
             loadRoute(current, hasData(current));
             if (current.kind === "calendar") render(focus);
-        } else if (current.kind === "item" && current.data !== undefined && current.data.detail.type === "movie" && current.data.boxSet !== undefined) {
-            // push() stopped this read. The cached movie is not loaded again, so start it once.
-            boxSetRowWork = current.data.boxSet;
-            boxSetRowWork.start();
+        } else if (current.kind === "item" && current.data !== undefined && (current.data.boxSet !== undefined || current.data.collections !== undefined)) {
+            // push() stopped these reads. The cached title is not loaded again, so start them once.
+            titleRowWork = [current.data.boxSet, current.data.collections].filter(row => row !== undefined);
+            for (const row of titleRowWork) row.start();
         } else if ((current.kind === "home" || current.kind === "for_you") && current.data !== undefined) {
             const sections = current.kind === "home" ? current.data.sections : current.data;
             presentEnrichment(sections, current.kind === "for_you");
@@ -2081,7 +2096,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         }
         if (destination.kind === "audiobook") { push(newRoute({ kind: "audiobook", id: destination.id, title: destination.title, ...(destination.seed === undefined ? {} : { seed: destination.seed }), data: undefined })); return; }
         push(destination.kind === "item"
-            ? newRoute({ kind: "item", id: destination.id, title: destination.title, ...(destination.seriesContext === undefined ? {} : { seriesContext: destination.seriesContext }), ...(destination.seed === undefined ? {} : { seed: destination.seed }), ...(destination.fromRelated === true ? { fromRelated: true } : {}), data: undefined })
+            ? newRoute({ kind: "item", id: destination.id, title: destination.title, ...(destination.seriesContext === undefined ? {} : { seriesContext: destination.seriesContext }), ...(destination.seed === undefined ? {} : { seed: destination.seed }), ...(destination.fromRelated === true ? { fromRelated: true } : {}), ...(destination.libraryId === undefined ? {} : { libraryId: destination.libraryId }), data: undefined })
             : newRoute({ kind: "season", ...(destination.id === undefined ? {} : { id: destination.id }), ...(destination.episodeId === undefined ? {} : { episodeId: destination.episodeId }), seriesId: destination.seriesId, seasonNumber: destination.seasonNumber, title: destination.title, data: undefined }));
     };
 

@@ -127,6 +127,7 @@
  "common.signOut": "Odhlásit se",
  "common.tryAgain": "Zkusit znovu",
  "detail.aired": "Vysíláno",
+ "detail.alsoIn": "Také v kolekcích",
  "detail.audio": "Zvuk",
  "detail.audiobook.about": "O knize",
  "detail.audiobook.bookNumber": "Kniha {number}",

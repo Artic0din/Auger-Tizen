@@ -127,6 +127,7 @@
  "common.signOut": "Cerrar sesión",
  "common.tryAgain": "Reintentar",
  "detail.aired": "Emisión",
+ "detail.alsoIn": "También en",
  "detail.audio": "Audio",
  "detail.audiobook.about": "Acerca de",
  "detail.audiobook.bookNumber": "Libro {number}",

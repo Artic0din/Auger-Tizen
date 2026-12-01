@@ -83,7 +83,7 @@ export interface CollectionRowHandlers {
 }
 
 /** The cards of a row of collections, each focus-keyed by `rowKey` so Back restores the card, not a position (a server and a personal collection can share an id). */
-export function collectionRowCards(section: HomeSection, rowTitle: string, handlers: CollectionRowHandlers, library?: UserLibrary): FocusItem[] {
+export function collectionRowCards(section: Pick<HomeSection, "collections">, rowTitle: string, handlers: CollectionRowHandlers, library?: UserLibrary): FocusItem[] {
     return (section.collections ?? []).map(card => {
         const item = actionButton(`collection:${card.source}:${card.id}`, "", () => handlers.openCollection(card, library));
         item.element.classList.add("browse-card", "collection-poster");

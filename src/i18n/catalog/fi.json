@@ -127,6 +127,7 @@
  "common.signOut": "Kirjaudu ulos",
  "common.tryAgain": "Yritä uudelleen",
  "detail.aired": "Esitetty",
+ "detail.alsoIn": "Myös kokoelmissa",
  "detail.audio": "Ääni",
  "detail.audiobook.about": "Tietoja",
  "detail.audiobook.bookNumber": "Kirja {number}",

@@ -127,6 +127,7 @@
  "common.signOut": "サインアウト",
  "common.tryAgain": "再試行",
  "detail.aired": "放送日",
+ "detail.alsoIn": "収録コレクション",
  "detail.audio": "音声",
  "detail.audiobook.about": "概要",
  "detail.audiobook.bookNumber": "第{number}巻",

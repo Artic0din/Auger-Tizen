@@ -229,6 +229,8 @@ export interface CatalogSearchCapabilities {
     readonly peopleMediaScope?: boolean | undefined;
     /** `searchCatalogBoxSets` and `getCatalogBoxSet`. Absent on older servers. */
     readonly boxSets?: boolean | undefined;
+    /** `listCatalogItemCollections`. Absent on older servers. */
+    readonly itemCollections?: boolean | undefined;
     readonly revision: string;
     readonly state: "available" | "disabled" | "not_configured" | "unsupported" | "unknown";
     readonly allowed: boolean;
@@ -249,6 +251,7 @@ export function decodeCatalogSearchCapabilities(value: unknown): CatalogSearchCa
         videoWithEpisodesScope: optionalBoolean(obj, "video_with_episodes_scope", path),
         peopleMediaScope: optionalBoolean(obj, "people_media_scope", path),
         boxSets: optionalBoolean(obj, "box_sets", path),
+        itemCollections: optionalBoolean(obj, "item_collections", path),
         provider: provider === undefined ? undefined : enumValue<"postgres" | "meilisearch">(provider, ["postgres", "meilisearch"]),
     };
 }

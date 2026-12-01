@@ -1098,7 +1098,7 @@
 .collection-group-title { margin: 0 0 20px; overflow: hidden; font-family: var(--silo-mono); font-size: 22px; font-weight: 400; letter-spacing: 5.72px; color: rgba(237,237,237,.38); text-transform: uppercase; white-space: nowrap; text-overflow: ellipsis; }
 .collection-group-title + .discovery-collection-grid { padding-top: 0; }
 .browse .catalog-grid .collection-poster { width: calc(260px * var(--poster-scale, 1)); height: auto; padding: 0; border: 0; border-radius: 0; background: none; }
-.browse .catalog-grid .collection-poster:focus { transform: none; background: none; box-shadow: none; }
+.browse .catalog-grid .collection-poster:focus, .item-collections-row .collection-poster:focus { transform: none; background: none; box-shadow: none; }
 .discovery-collection .browse-art-fallback, .collection-poster .browse-art-fallback { position: absolute; inset: 0; padding: 0; }
 .collection-stack { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; color: rgba(255,255,255,.85); }
 .collection-stack svg { width: 56px; height: 56px; }
@@ -1324,9 +1324,9 @@ svg.library-empty-icon { width: auto; }
 .home-section .browse-card-subtitle { margin: 4px 0 0; font-size: calc(20px * var(--silo-sf-cap-scale)); letter-spacing: 0; font-weight: 400; color: rgba(237,237,237,.32); }
 .home-section .skyline-continue .browse-card-title { margin-top: 14px; }
 /* TVCollectionPosterCard: Home and library Recommended collection cards use 16px spacing and centred captions. */
-.home-section .browse-card.collection-poster { --card-caption-gap: 16px; }
-.home-section .collection-poster .browse-card-title { width: 100%; margin: 16px 0 0; text-align: center; }
-.home-section .collection-poster .browse-card-subtitle { text-align: center; }
+.home-section .browse-card.collection-poster, .item-collections-row .browse-card.collection-poster { --card-caption-gap: 16px; }
+.home-section .collection-poster .browse-card-title, .item-collections-row .collection-poster .browse-card-title { width: 100%; margin: 16px 0 0; text-align: center; }
+.home-section .collection-poster .browse-card-subtitle, .item-collections-row .collection-poster .browse-card-subtitle { text-align: center; }
 /* SectionExploreAllCard.swift:72 strokes white .08 at 0.5pt, half of it outside the tile. A 1px CSS border on this
    1920-wide surface is twice that line, so it carries half the opacity for the same ink. */
 .home-section .skyline-explore .skyline-explore-tile, .box-set-row .skyline-explore .skyline-explore-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 8px; border: 1px solid rgba(255,255,255,.04); background: #15171c; color: #ededed; }

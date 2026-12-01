@@ -387,6 +387,29 @@ function decodeCollectionCards(value: unknown, path: string): SectionCollectionC
     return value.flatMap((entry, index) => decodeCollectionCard(entry, `${path}[${index}]`) ?? []);
 }
 
+/** listCatalogItemCollections (silo-apple CatalogItemCollections): the collections holding a movie or series. */
+export interface CatalogItemCollections {
+    /** Server collections first, then personal ones. */
+    readonly cards: readonly SectionCollectionCard[];
+    /** Up to six of the collection's other titles, filled only when `cards` holds exactly one. */
+    readonly preview: readonly Card[];
+}
+
+/** One card or title the app cannot open drops out, not the row. */
+export function decodeCatalogItemCollections(value: unknown): CatalogItemCollections {
+    const path = "catalog_item_collections";
+    const obj = object(value, path);
+    const preview = obj.preview_items != null ? array(obj, "preview_items", path).flatMap((entry, index) => {
+        try {
+            return [decodeCard(entry, `${path}.preview_items[${index}]`)];
+        } catch (error) {
+            if (error instanceof WireError) return [];
+            throw error;
+        }
+    }) : [];
+    return { cards: decodeCollectionCards(array(obj, "items", path), `${path}.items`), preview };
+}
+
 /** Optional extras: a malformed key or argument map shows `title` rather than failing the row, as Apple's decoder does. */
 export function titleArguments(value: unknown): Record<string, string> | undefined {
     if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;

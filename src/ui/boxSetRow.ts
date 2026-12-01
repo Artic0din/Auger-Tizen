@@ -2,7 +2,6 @@
 // keep a one-call hook while that screen is changing elsewhere.
 // Apple: TVBoxSetRow, BoxSetRowWindow, TVMediaCard's current-film marker.
 
-import { ApiError } from "../api/errors.ts";
 import { boxSetOperations } from "../api/boxSetOperations.ts";
 import type { Card } from "../contracts/v2/catalog.ts";
 import type { CatalogBoxSetDetail } from "../contracts/v2/boxSets.ts";
@@ -11,6 +10,7 @@ import type { FocusItem, Zone } from "./browseFocus.ts";
 import { cardItem, exploreAllCard, type ViewContext } from "./browseViews.ts";
 import { translate } from "../i18n/translate.ts";
 import { el } from "./screen.ts";
+import { TitleRowRead } from "./titleRowRead.ts";
 
 /** TVBoxSetRow card width and the gap before the next poster. */
 export const BOX_SET_ROW_CARD_WIDTH = 220;
@@ -44,68 +44,17 @@ export function boxSetRowFilms<T extends { readonly id: string }>(items: readonl
 }
 
 /** Loads one movie's box set beside the page. A failed reread keeps the row; "none" removes it. */
-export class BoxSetRowState {
-    detail: CatalogBoxSetDetail | undefined;
+export class BoxSetRowState extends TitleRowRead<CatalogBoxSetDetail> {
     /** Opens the box set page. The browse owner sets this; the row does not push routes itself. */
     open: (detail: CatalogBoxSetDetail) => void = () => undefined;
-    private readonly session: NativeSession;
-    private readonly contentId: string;
-    private readonly supported: () => Promise<boolean>;
-    private readonly changed: () => void;
-    private controller: AbortController | undefined;
-    private generation = 0;
 
     constructor(session: NativeSession, contentId: string, supported: () => Promise<boolean>, changed: () => void) {
-        this.session = session;
-        this.contentId = contentId;
-        this.supported = supported;
-        this.changed = changed;
-    }
-
-    restore(previous: BoxSetRowState | undefined): void {
-        this.detail = previous?.detail;
-    }
-
-    start(): void {
-        // A second start while this read is out would abort it and send another.
-        if (this.controller !== undefined) return;
-        const controller = new AbortController();
-        this.controller = controller;
-        const generation = ++this.generation;
-        void this.load(controller, generation);
-    }
-
-    stop(): void {
-        this.generation += 1;
-        this.controller?.abort();
-        this.controller = undefined;
-    }
-
-    private async load(controller: AbortController, generation: number): Promise<void> {
-        const current = (): boolean => !controller.signal.aborted && generation === this.generation;
-        try {
-            const yes = await this.supported();
-            if (!current()) return;
-            if (!yes) return;
-            const fresh = await this.session.call({ ...boxSetOperations.forItem(this.contentId), profileScoped: true, signal: controller.signal });
-            if (!current()) return;
-            this.detail = fresh;
-            this.changed();
-        } catch (error) {
-            if (!current()) return;
-            if (error instanceof ApiError && error.status === 404) {
-                this.detail = undefined;
-                this.changed();
-            }
-        } finally {
-            // Only this read may release itself. A later start, including a watched refresh, can then proceed.
-            if (this.controller === controller) this.controller = undefined;
-        }
+        super(session, () => boxSetOperations.forItem(contentId), supported, changed);
     }
 }
 
 export function boxSetMovieRow(row: BoxSetRowState, currentId: string, context: ViewContext): { readonly content: HTMLElement[]; readonly zone: Zone } | undefined {
-    const detail = row.detail;
+    const detail = row.value;
     if (detail === undefined || detail.items.length === 0) return undefined;
     // TVMediaCard.artworkSize: 220 times the card-size scale, here and in browse.css.
     const posterWidth = BOX_SET_ROW_CARD_WIDTH * (context.posterScale?.() ?? 1);

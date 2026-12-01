@@ -127,6 +127,7 @@
  "common.signOut": "Oturumu kapat",
  "common.tryAgain": "Yeniden dene",
  "detail.aired": "Yayın tarihi",
+ "detail.alsoIn": "Şu koleksiyonlarda da var",
  "detail.audio": "Ses",
  "detail.audiobook.about": "Hakkında",
  "detail.audiobook.bookNumber": "Kitap {number}",

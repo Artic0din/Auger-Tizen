@@ -127,6 +127,7 @@
  "common.signOut": "Wyloguj się",
  "common.tryAgain": "Spróbuj ponownie",
  "detail.aired": "Emisja",
+ "detail.alsoIn": "Także w kolekcjach",
  "detail.audio": "Dźwięk",
  "detail.audiobook.about": "O audiobooku",
  "detail.audiobook.bookNumber": "Tom {number}",

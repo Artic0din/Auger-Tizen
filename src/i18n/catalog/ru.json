@@ -127,6 +127,7 @@
  "common.signOut": "Выйти",
  "common.tryAgain": "Повторить попытку",
  "detail.aired": "Дата выхода",
+ "detail.alsoIn": "Входит в коллекции",
  "detail.audio": "Аудио",
  "detail.audiobook.about": "О книге",
  "detail.audiobook.bookNumber": "Книга {number}",

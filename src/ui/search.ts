@@ -1,4 +1,5 @@
 import { boxSetOperations, BOX_SET_SEARCH_LIMIT } from "../api/boxSetOperations.ts";
+import type { CatalogSearchCapabilities } from "../contracts/v2/discovery.ts";
 import { systemClock, type Clock } from "../api/clock.ts";
 import { detailOperations } from "../api/detailOperations.ts";
 import { ApiError } from "../api/errors.ts";
@@ -30,7 +31,7 @@ export interface SearchOptions {
     readonly audiobooksEnabled: () => boolean;
     readonly requestsEnabled: () => boolean;
     readonly isBlocked?: () => boolean;
-    readonly onBoxSetsCapability?: (supported: boolean) => void;
+    readonly onSearchCapability?: (capability: CatalogSearchCapabilities) => void;
     readonly onRequestsRefused?: () => void;
     readonly onChange?: (paint?: Paint) => void;
 }
@@ -329,7 +330,7 @@ export function createSearch(options: SearchOptions): SearchModule {
                     searchType = baseType;
                     peopleSupported = capability.allowed && capability.state === "available" && capability.peopleMediaScope === true;
                     boxSetsSupported = capability.boxSets === true;
-                    options.onBoxSetsCapability?.(boxSetsSupported);
+                    options.onSearchCapability?.(capability);
                 }
             }
             if (slot.signal.aborted || !active || retired || query !== reqQuery) {

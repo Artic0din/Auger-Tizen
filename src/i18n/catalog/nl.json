@@ -127,6 +127,7 @@
  "common.signOut": "Uitloggen",
  "common.tryAgain": "Opnieuw proberen",
  "detail.aired": "Uitgezonden",
+ "detail.alsoIn": "Ook in",
  "detail.audio": "Audio",
  "detail.audiobook.about": "Over",
  "detail.audiobook.bookNumber": "Boek {number}",

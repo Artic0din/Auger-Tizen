@@ -127,6 +127,7 @@
  "common.signOut": "退出登录",
  "common.tryAgain": "重试",
  "detail.aired": "播出时间",
+ "detail.alsoIn": "同样收录于",
  "detail.audio": "音频",
  "detail.audiobook.about": "简介",
  "detail.audiobook.bookNumber": "第{number}本",
