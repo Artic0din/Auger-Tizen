@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.26.4] - 2026-12-01
+
+### Fixes
+
+- **API**: Send X-Silo-Client and X-Silo-Client-Version headers ([#1071](https://github.com/Artic0din/Auger-Tizen/pull/1071), [`2fddeeef`](https://github.com/Artic0din/Auger-Tizen/commit/2fddeeef))
+
 ## [0.26.3] - 2026-12-01
 
 ### Fixes
