@@ -146,8 +146,8 @@ function entryView({ hub, input }: WatchPartyScreen, back: () => void): View {
     joinSection.append(eyebrow(translate("watchParty.hub.joinSection")), input, join.element, ...(retry === undefined ? [] : [retry.element]));
     // A disabled button takes no focus, as on tvOS. Typing must not rebuild the page, which would drop the field's focus,
     // so the one control that depends on the text enters and leaves this list as it changes.
-    // While a request or check runs, disabled buttons stay listed so the pressed one keeps focus; tvOS hands focus to the
-    // code field, but a focused field opens the Samsung keyboard (#1027).
+    // While a request or check runs, disabled buttons stay listed so the pressed one keeps focus, as on tvOS, instead of
+    // falling to the code field, whose focus opens the Samsung keyboard (#1027).
     const running = busy || checking;
     const items: FocusItem[] = [];
     const listItems = (): void => {
