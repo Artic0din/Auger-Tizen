@@ -924,6 +924,26 @@ browseTest("Search shows the first poster row above the Samsung keyboard when th
     assert.equal(await tv.page.locator(".browse").evaluate(node => node.scrollTop), 0);
 }, { catalog: new TitlesOnlyCatalog() });
 
+// Apple TV draws its one-row keyboard under the field and the filter pill 80 px under that keyboard's divider (y 274 to 354, #186 capture at 1080p).
+// The Samsung keyboard is the TV's own overlay, so with it closed the field ends the search header and the pill sits 80 px under it.
+browseTest("Search puts the filter pill Apple TV's 80 px under the field when the Samsung keyboard is closed", async tv => {
+    await tv.page.locator('[data-focus="search"]').click();
+    await tv.page.fill("#browse-search", "Movie 000"); await tv.remote(IME_DONE);
+    await tv.page.locator('.browse-grid [data-focus="movie:m0001"]').waitFor();
+    const layout = await tv.page.evaluate(() => {
+        const box = (selector: string): { top: number; bottom: number; left: number; width: number } => {
+            const rect = document.querySelector(selector)?.getBoundingClientRect();
+            return { top: rect?.top ?? -1, bottom: rect?.bottom ?? -1, left: rect?.left ?? -1, width: rect?.width ?? -1 };
+        };
+        return { field: box(".search-field"), filters: box(".search-filters"), count: box(".search-count"), scroll: document.querySelector(".browse")?.scrollTop ?? -1 };
+    });
+    assert.equal(layout.scroll, 0);
+    assert.equal(layout.field.bottom, 130, "the field ends the header");
+    assert.equal(layout.filters.top - layout.field.bottom, 80, "Apple TV's gap under its search header");
+    assert.deepEqual([layout.filters.left, layout.filters.width], [580, 760], "Apple's centred 760 pt pill (SearchView.swift tvFilterWidth)");
+    assert.equal(layout.count.top - layout.filters.bottom, 47, "the results follow the pill");
+}, { catalog: new TitlesOnlyCatalog() });
+
 browseTest("Search Done leaves the field for the selected filter, as Apple TV's keyboard does", async tv => {
     await tv.page.locator('[data-focus="search"]').click();
     await tv.page.fill("#browse-search", "Tom"); await tv.remote(IME_DONE);
