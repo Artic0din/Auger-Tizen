@@ -276,22 +276,33 @@ function grabWhileSaving(): RowsEditorState {
     return state;
 }
 
-test("a refused save keeps a grab where the user slid it, over the restored order, until Select drops it or Back cancels it", () => {
+test("a refused save keeps a grab beside the row it was slid next to, over the restored order, until Select drops it or Back cancels it", () => {
     const state = run(grabWhileSaving(), { type: "saveFailed", message: "Not allowed", uncertain: false });
-    assert.deepEqual(state.grab, { id: "e", origin: 3, index: 2 });
-    assert.deepEqual(ids(displayedRows(state)), ["a", "b", "e", "c", "d"], "the grab draws over the restored order");
+    assert.deepEqual(state.grab, { id: "e", origin: 4, index: 3 });
+    assert.deepEqual(ids(displayedRows(state)), ["a", "b", "c", "e", "d"], "e stays above d, where it was slid, as Apple's applyingDragPlacement over committedRows");
     assert.deepEqual(state.focus, { zone: "rows", key: "e" });
     assert.equal(state.saveError, "Not allowed");
     assert.equal(nextSave(state), undefined, "no save while grabbed");
     const dropped = run(state, { type: "move", direction: "up" }, { type: "select" });
     assert.equal(dropped.grab, undefined);
-    assert.deepEqual(ids(dropped.rows), ["a", "e", "b", "c", "d"]);
+    assert.deepEqual(ids(dropped.rows), ["a", "b", "e", "c", "d"]);
     assert.deepEqual(nextSave(dropped)?.rows, dropped.rows, "the drop saves the order the user sees");
     assert.deepEqual(dropped.focus, { zone: "rows", key: "e" });
     const cancelled = run(state, { type: "back" });
     assert.equal(cancelled.grab, undefined);
     assert.deepEqual(ids(cancelled.rows), ["a", "b", "c", "d", "e"]);
     assert.equal(nextSave(cancelled), undefined);
+});
+
+test("a grab that was not slid stays where its row lands after a refused save, and its drop saves nothing", () => {
+    const state = dropWhileSaving([{ type: "playPause" }, { type: "chooseOption", option: "move-bottom" }], [{ type: "move", direction: "up" }, { type: "select" }]);
+    assert.deepEqual(state.grab, { id: "e", origin: 3, index: 3 });
+    const kept = run(state, { type: "saveFailed", message: "Not allowed", uncertain: false });
+    assert.deepEqual(kept.grab, { id: "e", origin: 4, index: 4 });
+    assert.deepEqual(ids(displayedRows(kept)), ["a", "b", "c", "d", "e"]);
+    const dropped = run(kept, { type: "select" });
+    assert.equal(dropped.grab, undefined);
+    assert.equal(nextSave(dropped), undefined, "a drop in place saves nothing");
 });
 
 test("a refused save clamps a grab to fewer visible rows, and drops it when the restore hides its row", () => {

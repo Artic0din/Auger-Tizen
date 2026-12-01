@@ -188,7 +188,7 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
             if (action.load !== state.load || state.reset === "sending") return state;
             const rows = replay(state.unsent, action.rows);
             const loaded: RowsEditorState = {
-                ...state, phase: { kind: "ready" }, rows, baseline: action.rows, saved: action.saved, grab: keepGrab(state.grab, rows), overlay: withoutRowOptions(state.overlay),
+                ...state, phase: { kind: "ready" }, rows, baseline: action.rows, saved: action.saved, grab: keepGrab(state, rows), overlay: withoutRowOptions(state.overlay),
                 saveError: state.unacknowledgedFailure ? state.saveError : undefined,
             };
             const first = loaded.rows.find(row => !row.hidden);
@@ -256,7 +256,7 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
             // A PUT whose answer was lost may have landed: read the layout again rather than guess (`APIv2MutationOutcome.mayHaveApplied`).
             if (action.uncertain) return settle({ ...failed, phase: { kind: "loading" }, load: state.load + 1, overlay: withoutRowOptions(state.overlay), changed: true });
             const rows = replay(state.unsent, state.baseline);
-            const restored = { ...failed, rows, grab: keepGrab(state.grab, rows) };
+            const restored = { ...failed, rows, grab: keepGrab(state, rows) };
             const overlay = state.overlay;
             const gone = overlay.kind === "row-options" && !restored.rows.some(row => row.id === overlay.id);
             return settle(normalize({ ...restored, overlay: gone ? NO_OVERLAY : overlay }));
@@ -364,11 +364,17 @@ function edit(state: RowsEditorState, change: RowsEdit): RowsEditorState {
     return normalize({ ...state, ...fresh, rows, unsent: [...state.unsent, change] });
 }
 
-/** The grab over new rows: kept at its slid index, clamped to them, only while its row is visible there. */
-function keepGrab(grab: Grab | undefined, rows: readonly ProfileSectionSetting[]): Grab | undefined {
+/**
+ * The grab over new rows, as Apple draws `activeDragPlacement` over `committedRows`: an unslid row stays where it lands,
+ * a slid one goes beside the rows it was slid between (`drop`). It ends when its row is not visible there.
+ */
+function keepGrab(state: RowsEditorState, rows: readonly ProfileSectionSetting[]): Grab | undefined {
+    const grab = state.grab;
     if (grab === undefined) return undefined;
-    const visible = rows.filter(row => !row.hidden);
-    return visible.some(row => row.id === grab.id) ? { ...grab, index: Math.min(grab.index, visible.length - 1) } : undefined;
+    const position = (order: readonly ProfileSectionSetting[]): number => order.filter(row => !row.hidden).findIndex(row => row.id === grab.id);
+    const origin = position(rows);
+    if (origin < 0) return undefined;
+    return { id: grab.id, origin, index: grab.index === grab.origin ? origin : position(drop(state, grab)(rows)) };
 }
 
 function replay(edits: readonly RowsEdit[], rows: readonly ProfileSectionSetting[]): readonly ProfileSectionSetting[] {
