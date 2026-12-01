@@ -380,6 +380,8 @@ Playback has these differences from browse:
 - Back follows Apple's order (`PlayerView.swift:434-473`): while playing with the controls up, from the scrubber, a transport button or over a buffering stall, it takes them down (`dismissControls`).
   While paused, or with the controls down, Back leaves playback (`controls.back()`), which restores the originating browse view and focus.
 - Completion and error screens have their own button focus rules.
+  The playback error card focuses Retry when it offers one, else Go Back, each time it appears, as Apple's `TVPlayerErrorCard.onAppear` seeds it.
+  While the card stays up a focused pill keeps focus; when the TV wakes with nothing focused, the card's first pill takes focus again.
 - In Arabic the player mirrors except the transport, the scrubber and its time row, which pin `dir="ltr"` as Apple's `.mediaLayoutDirection()` does (`TVPlayerControls.swift:325,555,557,575`).
   Those three, a held seek and the skip pill's seek keep the remote's physical Left and Right (`physicalKey`).
   The options panel's tab rail and columns, Up Next's buttons and the buffering card's two buttons read `remoteKey(event, section)`: the scope is the player, because focus can sit in the left-to-right scrubber while the press belongs to the buffering prompt (Apple reads that press through the layout, `PlayerView.swift:869`).

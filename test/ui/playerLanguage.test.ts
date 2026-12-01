@@ -632,6 +632,11 @@ for (const language of [undefined, "ar"]) {
             const goBack = await center(page, '[data-focus="back"]');
             assert.equal(retry < goBack, language === undefined, "Retry leads the row");
             assert.equal(await direction(page, ".player-error"), language === undefined ? "ltr" : "rtl");
+            // chevron.backward mirrors with the layout; arrow.counterclockwise does not.
+            const flip = (selector: string): Promise<string> => page.locator(`${selector} .player-button-symbol svg`).evaluate(node => getComputedStyle(node).transform);
+            assert.equal(await flip('[data-focus="back"]'), language === undefined ? "none" : "matrix(-1, 0, 0, 1, 0, 0)");
+            assert.equal(await flip('[data-focus="settings-retry"]'), "none");
+            assert.equal(await page.locator(".player-error-wall .player-title").textContent(), translate("player.error.cantPlayTitle", undefined, language));
             // An English server message keeps its own direction on the mirrored page: it reads from the left, its full stop last.
             await show(page, { phase: "error", title: "The Movie", error: { kind: "terminal", reason: "source_unreadable", message: "The source file could not be read.", retryable: true }, retryable: true });
             const [first, stop] = await page.locator(".player-error-text").evaluate(node => [0, (node.textContent ?? "").length - 1].map(at => {

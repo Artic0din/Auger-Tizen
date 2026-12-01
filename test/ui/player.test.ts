@@ -1494,7 +1494,8 @@ test("Up Next puts Play Now and the ring on one row, Keep Watching and Close on 
         assert.deepEqual(layout.icons, [true, true, true]);
         assert.deepEqual(layout.labels, ["Play Next Up", "Keep Watching", "Exit Playback"], "the symbols add no text");
         await show(page, { phase: "error", title: "The Movie", error: { kind: "network" }, retryable: true });
-        assert.equal(await page.locator('[data-focus="back"] svg').count(), 0, "the error page's Go Back has no symbol");
+        assert.equal(await page.locator('[data-focus="back"] svg').count(), 1, "the error card's Go Back trades Close's symbol for chevron.backward");
+        assert.equal(await text(page, '[data-focus="back"]'), "Go Back");
     } finally { await page.close(); }
 });
 
@@ -3555,7 +3556,7 @@ test("a start failure shows its problem type's line, or Apple's HTTP status line
     }
 });
 
-// Apple's wall (PlayerView.swift:998-1024) is a fixed-height VStack, so a long message gives way and Retry and Go Back stay on screen (#760).
+// TVPlayerErrorCard.swift (silo-apple b4da090b): the message gives way past the height the screen leaves, so Retry and Go Back stay on screen (#760).
 test("a long server message keeps Retry and Back on screen", async () => {
     const { page } = await open();
     try {
@@ -3568,6 +3569,9 @@ test("a long server message keeps Retry and Back on screen", async () => {
             const button = await box(selector);
             assert.ok(button.top >= message.bottom && button.bottom <= 1080, `${selector} at ${button.top}-${button.bottom}, message ends at ${message.bottom}`);
         }
+        const card = await box(".player-error-card");
+        assert.ok(card.top >= 0 && card.bottom <= 1080, `card at ${card.top}-${card.bottom}`);
+        assert.equal(await page.locator(".player-error-text").evaluate(node => node.scrollHeight > node.clientHeight), true, "the message gives way");
         assert.equal(await focused(page), "settings-retry");
     } finally {
         await page.close();
@@ -3595,40 +3599,155 @@ test("a retryable start failure focuses Retry, moves to Back, and only Retry sta
     }
 });
 
-test("a playback error uses the Apple TV wall: triangle, body text, and a row of actions", async () => {
+// TVPlayerErrorCard.swift (silo-apple b4da090b): a 960-wide glass card centred on the player, with the player's secondary pills.
+test("a playback error is tvOS's centred card: warning triangle, heading, message, and secondary pills", async () => {
     const { page, logs } = await open();
     try {
-        await show(page, { phase: "error", title: "The Movie", error: { kind: "network" } });
+        await show(page, { phase: "error", title: "The Movie", error: { kind: "server" }, retryable: true });
+        await page.addStyleTag({ content: ".player-error-card *, .player-error-card *::before { transition: none !important; }" });
         const measured = await page.evaluate(() => {
-            const mark = document.querySelector(".player-error-mark");
-            const copy = document.querySelector(".player-error-text");
-            const actions = document.querySelector(".player-error-actions");
+            const card = document.querySelector<HTMLElement>(".player-error-card");
+            const mark = document.querySelector<HTMLElement>(".player-error-mark");
+            const heading = document.querySelector<HTMLElement>(".player-error-wall .player-title");
+            const copy = document.querySelector<HTMLElement>(".player-error-text");
+            const actions = document.querySelector<HTMLElement>(".player-error-actions");
+            const retry = document.querySelector<HTMLElement>('[data-focus="settings-retry"]');
             const back = document.querySelector<HTMLElement>('[data-focus="back"]');
-            if (!(mark instanceof Element) || !(copy instanceof HTMLElement) || !(actions instanceof HTMLElement) || back === null) {
-                return undefined;
-            }
-            const markStyle = getComputedStyle(mark);
-            const copyStyle = getComputedStyle(copy);
-            const actionStyle = getComputedStyle(actions);
-            const backStyle = getComputedStyle(back);
+            if (card === null || mark === null || heading === null || copy === null || actions === null || retry === null || back === null) return undefined;
+            const box = (node: Element) => node.getBoundingClientRect();
+            const style = (node: Element) => getComputedStyle(node);
+            const pill = (node: HTMLElement) => ({
+                height: node.offsetHeight,
+                size: style(node).fontSize,
+                weight: style(node).fontWeight,
+                background: style(node).backgroundColor,
+                color: style(node).color,
+                radius: style(node).borderRadius,
+                padding: style(node).paddingLeft,
+                minWidth: style(node).minWidth,
+                transform: style(node).transform,
+                shadow: style(node).boxShadow,
+                symbol: node.querySelector(".player-button-symbol svg") !== null,
+                label: node.textContent,
+            });
+            const cardBox = box(card);
             return {
-                mark: { width: markStyle.width, height: markStyle.height, color: markStyle.color },
-                copy: { size: copyStyle.fontSize, weight: copyStyle.fontWeight, color: copyStyle.color, align: copyStyle.textAlign },
-                gap: actionStyle.gap,
-                direction: actionStyle.flexDirection,
-                minWidth: backStyle.minWidth,
-                label: back.textContent,
+                card: {
+                    width: cardBox.width,
+                    centreX: (cardBox.left + cardBox.right) / 2,
+                    centreY: Math.round((cardBox.top + cardBox.bottom) / 2),
+                    radius: style(card).borderRadius,
+                    padding: [style(card).paddingTop, style(card).paddingLeft],
+                    background: style(card).backgroundColor,
+                    blur: style(card).backdropFilter,
+                    shadow: style(card).boxShadow,
+                },
+                mark: { width: box(mark).width, height: box(mark).height, color: style(mark).color, top: box(mark).top - cardBox.top },
+                heading: { text: heading.textContent, size: style(heading).fontSize, weight: style(heading).fontWeight, color: style(heading).color, gap: box(heading).top - box(mark).bottom },
+                copy: { size: style(copy).fontSize, weight: style(copy).fontWeight, color: style(copy).color, align: style(copy).textAlign, gap: box(copy).top - box(heading).bottom },
+                actions: { gap: style(actions).gap, direction: style(actions).flexDirection, above: box(actions).top - box(copy).bottom, below: cardBox.bottom - box(actions).bottom },
+                rowGap: back.offsetLeft - (retry.offsetLeft + retry.offsetWidth),
+                retry: pill(retry),
+                back: pill(back),
             };
         });
         assert.deepEqual(measured, {
-            mark: { width: "40px", height: "40px", color: "rgb(176, 0, 32)" },
-            copy: { size: capped(26), weight: "400", color: "rgb(255, 255, 255)", align: "center" },
-            gap: "16px",
-            direction: "row",
-            minWidth: "140px",
-            label: "Go Back",
+            card: {
+                width: 960,
+                centreX: 960,
+                centreY: 540,
+                radius: "28px",
+                padding: ["52px", "64px"],
+                background: "rgba(32, 32, 32, 0.37)",
+                blur: "blur(30px)",
+                shadow: "rgba(255, 255, 255, 0.18) 0px 0px 0px 1px inset, rgba(0, 0, 0, 0.6) 0px 14px 26px 0px",
+            },
+            mark: { width: 52, height: 52, color: "rgb(255, 193, 7)", top: 52 },
+            heading: { text: "Can’t play this title", size: capped(34), weight: "600", color: "rgb(255, 255, 255)", gap: 18 },
+            copy: { size: capped(26), weight: "400", color: "rgba(255, 255, 255, 0.65)", align: "center", gap: 18 },
+            actions: { gap: "24px", direction: "row", above: 36, below: 52 },
+            rowGap: 24,
+            retry: {
+                height: 76,
+                size: capped(26),
+                weight: "600",
+                background: "rgb(255, 255, 255)",
+                color: "rgb(0, 0, 0)",
+                radius: "38px",
+                padding: "40px",
+                minWidth: "200px",
+                transform: "matrix(1.06, 0, 0, 1.06, 0, 0)",
+                shadow: "rgba(0, 0, 0, 0.36) 0px 10px 20px 0px",
+                symbol: true,
+                label: "Retry",
+            },
+            back: {
+                height: 76,
+                size: capped(26),
+                weight: "600",
+                background: "rgba(0, 0, 0, 0.52)",
+                color: "rgb(255, 255, 255)",
+                radius: "38px",
+                padding: "40px",
+                minWidth: "200px",
+                transform: "none",
+                shadow: "rgba(0, 0, 0, 0.18) 0px 2px 4px 0px",
+                symbol: true,
+                label: "Go Back",
+            },
         });
         assert.deepEqual(logs, []);
+    } finally {
+        await page.close();
+    }
+});
+
+// TVPlayerErrorCard.onAppear seeds focus each time the card mounts, so a Retry that fails again lands on Retry, not on a pill held before.
+test("the error card seeds its focus on every appearance: Retry when offered, else Go Back", async () => {
+    const { page } = await open();
+    try {
+        await show(page, { phase: "error", title: "The Movie", error: { kind: "server" }, retryable: true });
+        assert.equal(await focused(page), "settings-retry");
+        await remote(page, RIGHT);
+        assert.equal(await focused(page), "back");
+        await show(page, { phase: "error", title: "The Movie", error: { kind: "network", noResponse: true }, retryable: true });
+        assert.equal(await focused(page), "back", "a held pill keeps focus while the card stays up");
+        await show(page, { phase: "loading", title: "The Movie" });
+        await show(page, { phase: "error", title: "The Movie", error: { kind: "server" }, retryable: true });
+        assert.equal(await focused(page), "settings-retry", "a Retry that fails again lands on Retry");
+        await show(page, { phase: "loading", title: "The Movie" });
+        await show(page, { phase: "error", title: "The Movie", error: { kind: "server" }, retryable: false });
+        assert.equal(await page.locator('[data-focus="settings-retry"]').isVisible(), false);
+        assert.equal(await focused(page), "back", "with no Retry, Go Back takes focus");
+        // Up Next's Close is the same button as Go Back: holding it when playback fails is not a choice made on the card.
+        await show(page, { ...playing(TRACKS), upNext: { next: { contentId: "next", fileId: "43", title: "Next", startSeconds: 0, episode: true }, deck: [], countdown: 30, status: "Up Next" } });
+        await page.locator('[data-focus="back"]').focus();
+        await show(page, { phase: "error", title: "The Movie", error: { kind: "network" }, retryable: true });
+        assert.equal(await focused(page), "settings-retry", "the card seeds Retry over a pill Up Next left focused");
+    } finally {
+        await page.close();
+    }
+});
+
+// TVPlayerErrorCard's scenePhase handler: a Watch Party player stays open through TV sleep, which drops focus.
+test("the error card refocuses its initial pill after the TV wakes with nothing focused, and leaves a held pill alone", async () => {
+    const { page } = await open();
+    const visibility = (hidden: boolean): Promise<void> => page.evaluate((hidden) => {
+        Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+        document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+    try {
+        await show(page, { phase: "error", title: "The Movie", error: { kind: "server" }, retryable: true });
+        await visibility(true);
+        await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+        assert.equal(await focused(page), null);
+        await visibility(false);
+        assert.equal(await focused(page), "settings-retry");
+        await remote(page, RIGHT);
+        await visibility(true);
+        await visibility(false);
+        assert.equal(await focused(page), "back");
+        assert.deepEqual(await commands(page), ["restore", "restore"]);
     } finally {
         await page.close();
     }
