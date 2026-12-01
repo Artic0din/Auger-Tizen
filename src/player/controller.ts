@@ -3045,7 +3045,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         this.stillWatching.recordViewerAction();
         offer.pickAnotherError = undefined;
         const abort = new AbortController();
-        attempt.signal.addEventListener("abort", () => abort.abort(), { once: true });
+        const follow = (): void => abort.abort();
+        attempt.signal.addEventListener("abort", follow, { once: true });
         const live = (): boolean => this.active() === attempt && !abort.signal.aborted;
         const settled = this.pickQuality(abort.signal).then(quality => skipShuffle(spec => this.deps.session.call({ ...spec, profileScoped: true, signal: abort.signal }), shuffleId, skippedContentId, quality)).then(result => {
             if (!live()) return;
@@ -3060,7 +3061,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             if (error instanceof ApiError && error.status === 409) offer.episode = undefined;
             else offer.pickAnotherError = "upNext.pickAnotherFailed";
             this.publishOffer(attempt);
-        });
+        }).finally(() => attempt.signal.removeEventListener("abort", follow));
         offer.pickingAnother = { settled, abort };
         this.showPlayback(attempt);
     }
