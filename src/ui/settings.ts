@@ -1285,7 +1285,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             }
         }
         if (category === "general" && actions?.homeRows !== undefined) {
-            // TVGeneralSettingsView.swift:125-143: Home, then each library the profile sees, then the footer.
+            // TVGeneralSettingsView.swift:125-141: Home, then each library the profile sees. Apple's footer promises Add Row, which this editor lacks, so it is left out.
             const pages: readonly (readonly [string, string, RowsEditorPage])[] = [
                 ["customize-rows:home", translate("tab.home"), { scope: { kind: "home" } }],
                 ...actions.homeRows.libraries().map(library => [`customize-rows:${library.id}`, library.name, { scope: { kind: "library", libraryId: library.id }, name: library.name }] as const),
@@ -1297,7 +1297,6 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
                 rows.push(item);
                 body.appendChild(item.element);
             }
-            body.appendChild(el("p", "settings-value", translate("home.customize.settingsDescription")));
         }
         if (category === "general" && actions?.showAudiobooks !== undefined) {
             // TVGeneralSettingsView TOP MENU: a client_local opt-in, stored on this TV per profile.
