@@ -7643,3 +7643,30 @@ test("transient setDisplayRect refusal during suspendedReady resume keeps playin
     assert.deepEqual(r.avplay.displayRects.slice(rectsBefore), [[0, 0, 1920, 1080]]);
     r.controller.destroy();
 });
+
+test("every request from a connected session names Auger and the app version the playback context reports (#1063)", async () => {
+    const h = await connected({ clock: new ManualClock(), clientVersion: "0.26.3" });
+    await signIn(h);
+    const owner = (await h.core.profiles.list()).find((profile) => profile.id === "p-owner");
+    assert.ok(owner !== undefined);
+    h.core.profiles.select(owner);
+    new FakePlayback(h.fake);
+    const controller = new PlaybackController({
+        session: h.core.session,
+        avplay: new FakeAVPlay(),
+        clock: h.clock,
+        randomBytes: (bytes) => bytes.fill(1),
+        device: { model: "QN55Q60AAFXZA", appVersion: "0.26.3" },
+        exits: { onBack: () => {}, onEnd: () => {}, onError: () => {} },
+    });
+    controller.play(MOVIE);
+    await h.clock.advance(0);
+    const start = only(h.fake.requests.filter((request) => request.path === "/playback/start"));
+    assert.match(JSON.stringify(start.body?.client_playback_context), /"app_version":"0\.26\.3"/);
+    assert.ok(h.fake.requests.some((request) => request.path === "/system/info"), "discovery is covered");
+    for (const request of h.fake.requests) {
+        assert.equal(request.headers["x-silo-client"], "Auger", `${request.method} ${request.path}`);
+        assert.equal(request.headers["x-silo-client-version"], "0.26.3", `${request.method} ${request.path}`);
+    }
+    controller.destroy();
+});

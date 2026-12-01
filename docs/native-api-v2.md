@@ -35,6 +35,7 @@ The public sign-in reads (branding and auth providers) call `NativeHttp.send` di
   - `X-Silo-Device-Id`
   - `X-Silo-Device-Name`
   - `X-Silo-Device-Platform`
+  - `X-Silo-Client: Auger`, and `X-Silo-Client-Version: <app version>` when the package version is known, as silo-apple's `AppleDeviceIdentity` sends them. The version is the same one the playback context reports as `app_version`. Without them Silo falls back to User-Agent sniffing and labels the TV's sessions as Safari. Subtitle files and playlist heads send neither.
   - `Accept-Language: <tag>`, the bare tag of the language the app shows (`en`, `pt-BR`), as silo-apple's `AppLanguage.applyHeader` sends it. Resource and subtitle downloads send it too. Images and AVPlay streams are fetched by the browser and the player, which send their own.
 - **Headers when set.**
   - `Content-Type: application/json` when a body is sent.
@@ -95,8 +96,9 @@ It is 16 random bytes as 32 hex characters, stored in `localStorage` under `silo
 It matches `^[A-Za-z0-9._:-]{1,128}$`.
 It is not derived from a server URL or account, and it is not a secret.
 If storage is blocked, an id is generated for that run only.
-`deviceHeaders` reduces the device name and platform to printable ASCII, 120 and 40 characters at most.
-The fallbacks are `Samsung TV` and `tizen`.
+`deviceHeaders` reduces the device name, platform, client name and client version to printable ASCII, 120, 40, 128 and 64 characters at most.
+The fallbacks are `Samsung TV`, `tizen` and `Auger`.
+A blank client version is left out rather than sent empty.
 
 ## Credential storage
 

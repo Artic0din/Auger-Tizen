@@ -98,6 +98,7 @@ export function platformOptions(appVersion: string): AppOptions {
             randomBytes,
             deviceName: model,
             devicePlatform: "tizen",
+            clientVersion: appVersion,
         },
         diagnostics: {
             appVersion,

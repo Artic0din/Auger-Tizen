@@ -32,6 +32,10 @@ export interface SessionCoreDeps {
     /** e.g. webapis.productinfo.getRealModel(); shown to the approver and in session lists. */
     readonly deviceName: string;
     readonly devicePlatform: string;
+    /** Sent as X-Silo-Client; defaults to "Auger". */
+    readonly clientName?: string;
+    /** The package's marketing version, sent as X-Silo-Client-Version. */
+    readonly clientVersion?: string;
     readonly clock?: Clock;
     readonly localAccountId?: string;
     readonly addAccount?: boolean;
@@ -71,7 +75,7 @@ function openServerSession(server: ServerConnection, deps: SessionCoreDeps, mode
 async function openServerSession(server: ServerConnection, deps: SessionCoreDeps, mode: "online" | "offline", signal?: AbortSignal): Promise<ConnectedServer | { readonly status: "unreachable"; readonly restore?: RestoreResult }> {
     if (signal?.aborted) throw new ApiError({ kind: "aborted" });
     const clock = deps.clock ?? systemClock;
-    const device = deviceHeaders(loadDeviceId(deps.publicStorage, deps.randomBytes), deps.deviceName, deps.devicePlatform);
+    const device = deviceHeaders(loadDeviceId(deps.publicStorage, deps.randomBytes), deps.deviceName, deps.devicePlatform, deps.clientVersion, deps.clientName);
     let session: NativeSession;
     const offlineDiscovery = mode === "offline";
     if (offlineDiscovery) {
@@ -152,7 +156,7 @@ async function openServerSession(server: ServerConnection, deps: SessionCoreDeps
 
 export async function connect(serverAddress: string, deps: SessionCoreDeps, signal?: AbortSignal): Promise<ConnectResult> {
     const clock = deps.clock ?? systemClock;
-    const device = deviceHeaders(loadDeviceId(deps.publicStorage, deps.randomBytes), deps.deviceName, deps.devicePlatform);
+    const device = deviceHeaders(loadDeviceId(deps.publicStorage, deps.randomBytes), deps.deviceName, deps.devicePlatform, deps.clientVersion, deps.clientName);
     const savedServer = (): ServerConnection | undefined => {
         if (deps.allowOfflineRestore === false || deps.addAccount || signal?.aborted) return;
         const parsed = parseServerUrl(serverAddress);

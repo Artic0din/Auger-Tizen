@@ -692,3 +692,32 @@ test("aborting legacy migration avoids publishing a row and protects an immediat
     const recovered = await connected({ clock: h.clock, fake: h.fake, keyManager, storage: h.storage });
     assert.equal(recovered.core.restore, "signed_in");
 });
+
+test("offline-restored sessions send Auger and the app version on verification and API calls (#1063)", async () => {
+    const h = await connected({ clientVersion: "0.26.3" });
+    await signIn(h);
+    h.fake.requests.length = 0;
+
+    const offline = await connect(h.fake.origin, {
+        allowOfflineRestore: true,
+        fetch: h.fake.fetch,
+        publicStorage: h.storage,
+        keyManager: h.keyManager,
+        randomBytes: (bytes) => bytes.fill(0xab),
+        deviceName: "Living room TV",
+        devicePlatform: "tizen",
+        clientVersion: "0.26.3",
+        clock: h.clock,
+    });
+    assert.equal(offline.status, "connected");
+    assert.equal(offline.localRestore, true);
+    assert.equal(h.fake.requests.length, 0, "offline restore succeeds before any network call");
+
+    await offline.profiles.list();
+    assert.ok(h.fake.requests.some((request) => request.path === "/system/info"), "deployment check ran");
+    assert.ok(h.fake.requests.some((request) => request.path === "/profiles"), "authenticated call ran");
+    for (const request of h.fake.requests) {
+        assert.equal(request.headers["x-silo-client"], "Auger", `${request.method} ${request.path}`);
+        assert.equal(request.headers["x-silo-client-version"], "0.26.3", `${request.method} ${request.path}`);
+    }
+});

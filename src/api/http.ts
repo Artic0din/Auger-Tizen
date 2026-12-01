@@ -13,6 +13,18 @@ export interface DeviceHeaders {
     readonly id: string;
     readonly name: string;
     readonly platform: string;
+    readonly clientName?: string;
+    readonly clientVersion?: string;
+}
+
+export const DEFAULT_CLIENT_NAME = "Auger";
+export const CLIENT_NAME_MAX = 128;
+export const CLIENT_VERSION_MAX = 64;
+
+/** Header values must be Latin-1 for fetch; keep printable ASCII, clamp to server bounds, and drop trailing spaces left by slicing. */
+export function sanitizeHeaderText(value: string, max: number, fallback: string): string {
+    const cleaned = value.replace(/[^\x20-\x7e]/g, "").trim().slice(0, max).trimEnd();
+    return cleaned === "" ? fallback : cleaned;
 }
 
 export interface ProfileHeaders {
@@ -194,6 +206,8 @@ export class NativeHttp {
     readonly base: ServerBase;
     get deviceId(): string { return this.device.id; }
     private readonly device: DeviceHeaders;
+    private readonly clientName: string;
+    private readonly clientVersion: string;
     private readonly fetch: FetchLike;
     private readonly clock: Clock;
     private readonly connectionCheck: (() => Promise<void>) | undefined;
@@ -202,6 +216,8 @@ export class NativeHttp {
         connectionCheck?: () => Promise<void>) {
         this.base = base;
         this.device = device;
+        this.clientName = sanitizeHeaderText(device.clientName ?? DEFAULT_CLIENT_NAME, CLIENT_NAME_MAX, DEFAULT_CLIENT_NAME);
+        this.clientVersion = sanitizeHeaderText(device.clientVersion ?? "", CLIENT_VERSION_MAX, "");
         this.fetch = fetch;
         this.clock = clock;
         this.connectionCheck = connectionCheck;
@@ -350,6 +366,9 @@ export class NativeHttp {
             // The bare tag of the language on screen, as silo-apple's AppLanguage.applyHeader sends it.
             "Accept-Language": shownLanguage(),
         };
+        // Without these Silo falls back to User-Agent sniffing and labels the TV "Safari".
+        headers["X-Silo-Client"] = this.clientName;
+        if (this.clientVersion !== "") headers["X-Silo-Client-Version"] = this.clientVersion;
         if (spec.clientFamily !== undefined) headers["X-Silo-Client-Family"] = spec.clientFamily;
         if (spec.body !== undefined) {
             headers["Content-Type"] = "application/json";
