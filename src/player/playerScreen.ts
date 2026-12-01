@@ -693,7 +693,6 @@ export function mountPlayerScreen(
         }
     };
     actions.append(primaryRow, secondaryRow);
-    // TVPlayerErrorCard's glass card on the error page; on the Up Next card it is no box.
     const card = el("div", "player-error-card");
     card.append(mark, nextHeading, nextMeta, failureText, synopsis, actions);
     failure.append(nextBackdrop, shuffleBadge, eyebrow, nextSeries, card, shuffleError, autoPlayFooter, deck);
@@ -1278,7 +1277,6 @@ export function mountPlayerScreen(
         bar.setAttribute("aria-disabled", String(!active || !canSeek()));
         const upNextOpen = view.phase === "completion" || prompt !== undefined;
         const showing = view.phase === "error" || upNextOpen ? "error" : "overlay";
-        // Shown, the stylesheet lays it out: the error page is a flex box that centres its card.
         failure.style.display = showing === "error" ? "" : "none";
         overlay.style.display = showing === "overlay" ? "block" : "none";
         if (menuOpen && view.phase !== "playing" && view.phase !== "paused") {

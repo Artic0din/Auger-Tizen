@@ -1156,7 +1156,7 @@
     unicode-bidi: plaintext;
 }
 
-/* TVPlayerErrorCard (silo-apple b4da090b): a 960-wide card centred on the player. Off the error page the card is no box. */
+/* TVPlayerErrorCard.swift:29-80 (silo-apple b4da090b). Up Next shares this wrapper, so off the error page it is no box. */
 .player-error-card {
     display: contents;
 }
@@ -1169,7 +1169,7 @@
     text-align: center;
 }
 
-/* The VStack's 18 spacing, 52/64 padding, and siloPlayerGlass as on .player-subtitle-dialog; the 18% stroke is an overlay, so an inset ring. */
+/* siloPlayerGlass as on .player-subtitle-dialog, but Apple's 18% stroke is an overlay that takes no space, so it is an inset ring, not a border. */
 .player-error-wall .player-error-card {
     box-sizing: border-box;
     display: flex;
@@ -1225,7 +1225,7 @@
     color: #ffffff;
 }
 
-/* The message takes the height the screen leaves and gives way past it, with an ellipsis: 21 lines with a one-line heading. */
+/* TVPlayerErrorCard.swift:42-48: 21 lines is the height a 1080-line screen leaves the message under a one-line heading. */
 .player-error-wall .player-error-text {
     flex: 0 1 auto;
     min-height: 0;
@@ -1248,7 +1248,7 @@
     margin: 18px 0 0;
 }
 
-/* TVPillButtonStyle(kind: .secondary): 76 tall, 40 each side of a label at least 120 wide, black .52 at rest, white at 1.06 when focused. */
+/* TVPillButtonStyle(kind: .secondary), TVDetailActions.swift:794-921 and TVPlayerErrorCard.swift:112 (silo-apple b4da090b): min-width is the 120 label minimum plus 40 padding each side. */
 .player-error-wall .player-error-actions .player-button {
     box-sizing: border-box;
     display: inline-flex;

@@ -2085,12 +2085,11 @@ function readPlaybackFailure(): {
         retry: button(retry),
         back: button(back),
         rowGap: retry.hidden ? null : back.offsetLeft - (retry.offsetLeft + retry.offsetWidth),
-        // The row shrinks to its pills, and a focused pill's scale does not move its box.
         rowCenter: centre(actionBox)[0],
     };
 }
 
-/** TVPillButtonStyle(kind: .secondary) at rest and focused (TVDetailActions.swift:794-918, silo-apple b4da090b). */
+/** TVPillButtonStyle(kind: .secondary) at rest and focused (TVDetailActions.swift:794-921, silo-apple b4da090b). */
 const failurePill = {
     minWidth: "200px",
     size: capped(26),

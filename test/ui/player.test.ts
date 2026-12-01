@@ -3599,7 +3599,7 @@ test("a retryable start failure focuses Retry, moves to Back, and only Retry sta
     }
 });
 
-// TVPlayerErrorCard.swift (silo-apple b4da090b): a 960-wide glass card centred on the player, with the player's secondary pills.
+// TVPlayerErrorCard.swift:29-80 (silo-apple b4da090b).
 test("a playback error is tvOS's centred card: warning triangle, heading, message, and secondary pills", async () => {
     const { page, logs } = await open();
     try {
