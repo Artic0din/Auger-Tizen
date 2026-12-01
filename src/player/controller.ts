@@ -4254,6 +4254,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             if (!attempt.offer.manual && !attempt.offer.credits) this.clearPrompt(attempt);
             else if (attempt.prompt === undefined) this.publishOffer(attempt);
             else this.paintRect(attempt);
+            this.advanceAtPlanEnd(attempt);
             return;
         }
         if (attempt.promptDismissed || attempt.hidden || attempt.busy) {
@@ -4276,9 +4277,15 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 this.retryDeck(attempt);
             }
             this.publishOffer(attempt);
-            const plan = attempt.plan;
-            if (plan !== undefined && !offer.credits && this.promptCountdown(attempt, plan) !== undefined && (plan.durationSeconds ?? Infinity) - attempt.sourceSeconds <= NEXT_UP_END_SECONDS) this.advanceNext(undefined, true);
+            this.advanceAtPlanEnd(attempt);
         }
+    }
+
+    /** A countdown that reaches the plan's end plays the next item without waiting for the stream to complete. */
+    private advanceAtPlanEnd(attempt: Attempt): void {
+        const plan = attempt.plan;
+        if (plan === undefined || attempt.prompt === undefined || attempt.offer.credits || attempt.hidden || attempt.busy || this.promptCountdown(attempt, plan) === undefined) return;
+        if ((plan.durationSeconds ?? Infinity) - attempt.sourceSeconds <= NEXT_UP_END_SECONDS) this.advanceNext(undefined, true);
     }
 
     private beginDiscovery(attempt: Attempt): void {

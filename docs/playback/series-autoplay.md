@@ -9,8 +9,8 @@ Its Auto-play toggles, in the player's Video pane and on the Up Next card, write
 Absent, incompatible, unreadable or false preferences leave continuation manual.
 
 The pre-end panel uses `playback.next_up_prompt_seconds`, with Apple's default of 30 seconds.
-A position past the plan's duration still counts as inside that window, because AVPlay can play slightly past the duration the plan reports; the panel stays up, and a Keep Watching dismissal holds, until the stream completes.
-With Auto-play on and a pick that counts down, the countdown reaching the plan's end (0.35 s or less left) plays the next item without waiting for the stream to complete (silo-apple `b4da090b`, `PlayerViewModel.updateNextUpCountdownForActivePlayback`).
+A position past the plan's duration still counts as inside that window, because AVPlay can play slightly past the duration the plan reports, so the panel stays up and a Keep Watching dismissal holds there.
+With Auto-play on and a pick that counts down, including a panel opened from Show Up Next, the countdown reaching the plan's end (0.35 s or less left) plays the next item without waiting for the stream to complete (silo-apple `b4da090b`, `PlayerViewModel.updateNextUpCountdownForActivePlayback`).
 The tvOS timing choices are At end (0), 10, 30, 60 and 120 seconds; the contract accepts every integer from 0 through 120.
 Playback Settings exposes Show Next Up immediately after Auto-Play Next Episode in EPISODES.
 Saving changes this TV's override; Use Profile Setting clears that override and restores the profile's effective timing.
