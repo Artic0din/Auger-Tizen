@@ -910,6 +910,15 @@ test("WatchPartyRoomPanel keeps the focused row's element through playback and r
         await policy.click();
         await tv.eventually(async () => party.roomChanges.some(change => change.call === "PATCH /policy"), "policy change sent");
         assert.deepEqual(party.roomChanges.filter(change => change.call === "PATCH /policy").map(change => change.body?.guest_control_policy), ["host_only"]);
+
+        await tv.remote(BACK);
+        await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:lobby"]').waitFor();
+        await button(tv, "change").click();
+        await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:picker:shelves"]').waitFor();
+        await tv.remote(RIGHT);
+        await tag();
+        await playbackTicks();
+        assert.equal(await tagHeld(), true, "playback ticks keep the focused picker card");
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();
