@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.23.2] - 2026-12-01
+
+### Fixes
+
+- **Details**: Let the newest capability answer decide title rows ([#1041](https://github.com/Artic0din/Auger-Tizen/pull/1041), [`43e8a7c1`](https://github.com/Artic0din/Auger-Tizen/commit/43e8a7c1))
+
 ## [0.23.1] - 2026-12-01
 
 ### Fixes
