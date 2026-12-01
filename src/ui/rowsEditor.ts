@@ -40,6 +40,8 @@ export interface HomePreferences {
     canEdit(key: HomePreferenceKey): boolean;
     save(key: HomePreferenceKey, value: SettingValue): void;
     readonly error: string | undefined;
+    /** A Settings write is out: rows stay focusable but ignore presses until it lands, as Settings' own rows do. */
+    readonly busy: boolean;
     retry(): void;
 }
 
@@ -245,14 +247,15 @@ export function mountRowsEditor(root: HTMLElement, session: NativeSession, optio
         page.setAttribute("aria-hidden", "true");
         page.querySelectorAll("[data-focus]").forEach(node => node.removeAttribute("data-focus"));
         const { panel, items } = overlay.kind === "row-options" ? optionsPanel(overlay.id) : popoverPanel();
-        const enabled = items.filter(item => item.element.getAttribute("aria-disabled") !== "true");
+        const saving = overlay.kind !== "row-options" && preferences?.busy === true;
+        const enabled = saving ? items : items.filter(item => item.element.getAttribute("aria-disabled") !== "true");
         const returning = before?.overlay.kind === "next-up" ? "next-up-mode" : before?.overlay.kind === "reset-confirm" ? "reset" : undefined;
         const first = items.find(item => item.key === returning) ?? enabled.find(item => item.element.getAttribute("aria-checked") === "true") ?? enabled[0] ?? items[0];
         const opening = opened && first !== undefined ? { zone: OPTIONS, key: first.key } : undefined;
         const scrim = el("div", "rows-editor-scrim");
         scrim.appendChild(panel);
         host.show({ name: "rows-editor", content: [page, scrim], zones: [
-            { id: OPTIONS, layout: "column", up: OPTIONS, down: OPTIONS, skipDisabled: true, items },
+            { id: OPTIONS, layout: "column", up: OPTIONS, down: OPTIONS, skipDisabled: !saving, items },
         ], focus: opening, back }, opening);
     }
 

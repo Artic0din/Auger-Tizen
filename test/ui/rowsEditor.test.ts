@@ -375,6 +375,34 @@ test("Home Options read the profile's settings, write each change at the profile
     } finally { await tv.page.context().close(); }
 });
 
+test("Options opened while a Home Options write is out open on Next Up Mode, and their rows stay focusable as Settings rows do", async () => {
+    const { tv } = await setup(fake => { fake.homeOptionRows = true; });
+    try {
+        await openEditor(tv, "home", true);
+        await tv.page.locator(".rows-editor-row").first().waitFor();
+        await footer(tv, "options");
+        await tv.page.keyboard.press("Enter");
+        const panel = tv.page.locator(".rows-editor-options-panel");
+        await panel.waitFor();
+        await tv.page.keyboard.press("ArrowRight");
+        await tv.page.keyboard.press("ArrowDown");
+        assert.equal(await focusedKey(tv), "nextup:separate");
+        const write = tv.fake.hold("/settings/values/ui.next_up_mode");
+        await tv.page.keyboard.press("Enter");
+        await panel.waitFor({ state: "detached" });
+        await tv.eventually(async () => tv.fake.requests.some(request => request.method === "PUT" && request.path.startsWith("/settings/values/ui.next_up_mode")), "the mode write is out");
+        await tv.page.keyboard.press("Enter");
+        await panel.waitFor();
+        assert.equal(await focusedKey(tv), "next-up-mode", "opening while the write is out does not skip to Reset");
+        await tv.page.keyboard.press("ArrowDown");
+        assert.equal(await focusedKey(tv), "new-releases-first", "rows ignore presses while saving, but focus still moves");
+        write.release();
+        await tv.eventually(async () => await panel.locator('[data-focus="next-up-mode"] .details-option-subtext').textContent() === "Separate Row", "the write lands");
+        assert.equal(await focusedKey(tv), "new-releases-first");
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
 test("Reset to Server Default asks first, deletes the page's overrides and reads its rows again; Options rows the profile cannot edit are dimmed", async () => {
     const { tv, sections } = await setup(() => undefined);
     try {

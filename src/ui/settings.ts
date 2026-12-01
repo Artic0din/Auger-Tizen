@@ -239,6 +239,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         // HomePreferencesModel.refreshScope(.home): Home's rows depend on these, so leaving Settings reads them again.
         save: (key, value) => { rowsChanged = true; void state.save(key, value); },
         get error() { return state.error; },
+        get busy() { return state.busy; },
         retry: () => { void state.retry(); },
     };
     // TVGeneralSettingsView's Customize Rows: a full-screen editor over Settings, which returns to its row when it leaves.
