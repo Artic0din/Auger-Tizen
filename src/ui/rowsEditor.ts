@@ -246,7 +246,6 @@ export function mountRowsEditor(root: HTMLElement, session: NativeSession, optio
         page.querySelectorAll("[data-focus]").forEach(node => node.removeAttribute("data-focus"));
         const { panel, items } = overlay.kind === "row-options" ? optionsPanel(overlay.id) : popoverPanel();
         const enabled = items.filter(item => item.element.getAttribute("aria-disabled") !== "true");
-        // Into a popover or submenu: the chosen row, else the first enabled one. Back out of a submenu: the row that opened it.
         const returning = before?.overlay.kind === "next-up" ? "next-up-mode" : before?.overlay.kind === "reset-confirm" ? "reset" : undefined;
         const first = items.find(item => item.key === returning) ?? enabled.find(item => item.element.getAttribute("aria-checked") === "true") ?? enabled[0] ?? items[0];
         const opening = opened && first !== undefined ? { zone: OPTIONS, key: first.key } : undefined;

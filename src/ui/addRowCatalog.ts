@@ -11,13 +11,11 @@ import { translate, type MessageKey } from "../i18n/translate.ts";
 import { errorMessage, errorState } from "./errorState.ts";
 import type { AddRowEntry } from "./rowsEditorState.ts";
 
-/** A recipe preset as Add Row draws it. */
 export interface RecipeCard {
     readonly entry: Extract<AddRowEntry, { kind: "recipe" }>;
     readonly description: string;
 }
 
-/** A personal or server collection as Add Row draws it. */
 export interface CollectionCard {
     readonly entry: Extract<AddRowEntry, { kind: "collection" }>;
     readonly subtitle: string | undefined;

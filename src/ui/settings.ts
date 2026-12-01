@@ -129,7 +129,6 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             render();
         });
     };
-    // While the rows editor is open, a change to these settings redraws its Home Options instead of the hidden Settings page.
     const state = new SettingsState(session, () => { if (rowsEditor === undefined) render(); else rowsEditor.refresh(); });
     const connection = new ConnectionSpeed(session, () => { if (!torn) render(host.focused()); });
     const stopSpoilers = spoilers?.subscribe(() => { if (!torn) render(host.focused()); }) ?? (() => undefined);
@@ -233,10 +232,10 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         returnRow = next;
         render();
     };
-    // Home Options edit their keys through this Settings state, with the editability its own rows have (`button`'s blocked rule).
+    const blocked = (key: string): boolean => state.busy || (state.canRetry && key !== "retry");
     const homePreferences: HomePreferences = {
         value: key => state.effective.get(key)?.value,
-        canEdit: key => state.loaded && !state.busy && !state.canRetry && state.definitions.some(def => def.key === key),
+        canEdit: key => state.loaded && !blocked(key) && state.definitions.some(def => def.key === key),
         save: (key, value) => { void state.save(key, value); },
         get error() { return state.error; },
         retry: () => { void state.retry(); },
@@ -265,9 +264,8 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         if (!torn && startedPicker === picker && !state.busy && state.error === undefined) { picker = undefined; render(rowFocus()); }
     };
     const button = (key: string, label: string, action: () => void): FocusItem => {
-        const blocked = state.busy || (state.canRetry && key !== "retry");
-        const item = actionButton(key, label, () => { if (!blocked) action(); });
-        if (blocked) item.element.setAttribute("aria-disabled", "true");
+        const item = actionButton(key, label, () => { if (!blocked(key)) action(); });
+        if (blocked(key)) item.element.setAttribute("aria-disabled", "true");
         return item;
     };
     const devicePlaybackKeys = (): readonly SettingsKey[] => [QUALITY_KEY, BITRATE_KEY, AUDIO_KEY, HDR_KEY, ...settingsRows("playback", state).map(row => row.key)];

@@ -76,7 +76,6 @@ export function addRowView(options: AddRowViewOptions): { readonly content: HTML
     return { content: modal, zones };
 }
 
-/** Where an Add Row focus target lives among the modal's zones. */
 export function addRowTarget(focus: AddRowFocus, zones: readonly Zone[]): FocusTarget | undefined {
     if (focus.zone === "sources") return { zone: SOURCES_ZONE, key: focus.key };
     const zone = zones.find(candidate => candidate.items.some(item => item.key === focus.key));
