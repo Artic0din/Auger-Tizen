@@ -5457,7 +5457,6 @@ test("the pre-end Shuffle card shows the badge, Play Next Up, Pick Another on it
         assert.equal(await focused(page), "play-next");
         await remote(page, DOWN);
         assert.equal(await focused(page), "pick-another");
-        // A countdown redraw and a replaced pick keep focus where it is.
         await show(page, { ...playing(TRACKS), upNext: { ...card, countdown: 19 } });
         assert.equal(await focused(page), "pick-another");
         await show(page, { ...playing(TRACKS), upNext: { ...card, countdown: 18, next: { ...pick, contentId: "movie-3", fileId: "44", title: "Third" } } });

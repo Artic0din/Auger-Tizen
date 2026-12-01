@@ -1297,7 +1297,7 @@ export function mountPlayerScreen(
             shuffleError.hidden = true;
             shuffleError.textContent = "";
         };
-        // PlayerView.shuffleBadge and shuffleActionErrorText, on the pre-end and the finished card alike.
+        // PlayerView.shuffleBadge and shuffleActionErrorText.
         const showShuffleBanner = (scopeLabel: string | undefined, error: MessageKey | undefined): void => {
             shuffleBadge.hidden = scopeLabel === undefined || scopeLabel === "";
             if (!shuffleBadge.hidden && scopeLabel !== undefined) {

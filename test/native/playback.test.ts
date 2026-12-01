@@ -449,7 +449,6 @@ const SHUFFLE_SCOPE = { kind: "library", id: "12", title: "Movies" };
 const shuffleAnswer = (current: string, next: string): Reply => ({ status: 200, body: { id: "sh1", scope: SHUFFLE_SCOPE, current: { content_id: current }, next: { content_id: next } } });
 const pickAnswer = (contentId: string, title: string, fileId: string): Reply => ({ status: 200, body: { content_id: contentId, type: "movie", title, versions: [{ file_id: fileId, duration_seconds: 3000 }], user_data: { played: false } } });
 
-/** A Shuffle pick played to 20 s before its end, inside the 30 s prompt window. */
 async function shufflePreEnd(autoNext: boolean, options: { readonly promptSeconds?: number; readonly parts?: readonly Record<string, unknown>[] } = {}): Promise<Rig & { readonly durationSeconds: number }> {
     const r = await autoplayRig(autoNext, options.promptSeconds);
     for (let read = 0; read < 3; read++) {

@@ -421,9 +421,8 @@ interface Attempt {
         deck: PlayRequest[];
         /** Successor whose catalog presentation was requested. Ticks must not read it again. */
         presentationFor: string | undefined;
-        /** A Shuffle's Pick Another on the pre-end card is out, or failed. */
         pickingAnother: boolean;
-        shuffleError: MessageKey | undefined;
+        pickAnotherError: MessageKey | undefined;
     };
     transportCommandCount: number;
     autoNext: boolean;
@@ -669,7 +668,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             bufferingQuality, bufferingMode: syncedWatchParty ? "never" : (this.lastBufferingMode ?? DEFAULT_BUFFERING_QUALITY_MODE), bufferingAdvertised: false, bufferingRestore: undefined, skipPillShown: false,
             autoNextSupported: false,
             promptSeconds: 30, promptSupported: false, promptDismissed: false, promptPending: false, promptLookedUp: false, prompt: undefined,
-            offer: { started: false, manual: false, credits: false, creditsCountdown: undefined, creditsDeadline: undefined, cancelCreditsTimer: undefined, episodeLoading: false, deckLoading: false, episodeSettled: false, episodeFailed: false, episode: undefined, deckSettled: false, deckFailed: false, episodeWindowRetried: false, deckWindowRetried: false, deckRetried: false, episodeManualRetried: false, deckManualRetried: false, deck: [], presentationFor: undefined, pickingAnother: false, shuffleError: undefined },
+            offer: { started: false, manual: false, credits: false, creditsCountdown: undefined, creditsDeadline: undefined, cancelCreditsTimer: undefined, episodeLoading: false, deckLoading: false, episodeSettled: false, episodeFailed: false, episode: undefined, deckSettled: false, deckFailed: false, episodeWindowRetried: false, deckWindowRetried: false, deckRetried: false, episodeManualRetried: false, deckManualRetried: false, deck: [], presentationFor: undefined, pickingAnother: false, pickAnotherError: undefined },
             rectPending: false,
             appliedRect: undefined,
             transportCommandCount: 0,
@@ -3034,7 +3033,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         if (offer.pickingAnother) return;
         this.stillWatching.recordViewerAction();
         offer.pickingAnother = true;
-        offer.shuffleError = undefined;
+        offer.pickAnotherError = undefined;
         this.showPlayback(attempt);
         const live = (): boolean => this.active() === attempt && !attempt.signal.aborted;
         void this.pickQuality(attempt.signal).then(quality => skipShuffle(spec => this.deps.session.call({ ...spec, profileScoped: true, signal: attempt.signal }), shuffleId, skippedContentId, quality)).then(result => {
@@ -3048,7 +3047,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             offer.pickingAnother = false;
             // A 409 leaves nothing to play (ShuffleError.nothingToPlay), which is no failure to report.
             if (error instanceof ApiError && error.status === 409) offer.episode = undefined;
-            else offer.shuffleError = "upNext.pickAnotherFailed";
+            else offer.pickAnotherError = "upNext.pickAnotherFailed";
             this.publishOffer(attempt);
         });
     }
@@ -4154,7 +4153,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 ...(attempt.prompt.failed === true ? { failed: true as const } : {}),
                 ...(shuffle ? { shuffle: true as const } : {}),
                 ...(shuffleScopeLabel === undefined ? {} : { shuffleScopeLabel }),
-                ...(attempt.offer.shuffleError === undefined ? {} : { shuffleActionError: attempt.offer.shuffleError }),
+                ...(attempt.offer.pickAnotherError === undefined ? {} : { shuffleActionError: attempt.offer.pickAnotherError }),
             } }),
             resumePending: attempt.paused && attempt.pauseAfterSeek === false,
             transportCommandCount: attempt.transportCommandCount,
@@ -4268,7 +4267,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
 
     private beginDiscovery(attempt: Attempt): void {
         const shuffle = attempt.request.shuffleId !== undefined;
-        // PlayerViewModel.beginNextUpPostroll: a Shuffle reads its announced pick when the card opens, and offers no On Deck.
+        // PlayerViewModel.beginNextUpPostroll: a Shuffle reads its announced pick when the card opens.
         if (attempt.offer.started || attempt.request.watchParty === true || (shuffle && !this.inPromptWindow(attempt))) return;
         attempt.offer.started = true;
         attempt.offer.episodeLoading = attempt.request.episode === true || shuffle;
