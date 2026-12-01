@@ -58,6 +58,8 @@ function candidate(hub: WatchPartyHub, suggestion: Suggestion, leader: boolean, 
     item.element.append(poster, el("span", "watch-party-candidate-title", suggestion.title), el("span", "watch-party-candidate-line", line === "" ? " " : line));
     if (hub.canStartSuggestion(suggestion) || hub.canRemoveSuggestion(suggestion)) {
         const quickAction = (): void => { hub.show({ kind: "suggestionMenu", suggestion }); };
+        // In the markup, so a redraw that adds or drops the menu rebuilds the card rather than keeping its old listener.
+        item.element.setAttribute("data-quick-action", "");
         item.element.addEventListener("contextmenu", event => { event.preventDefault(); item.element.focus({ preventScroll: true }); quickAction(); });
         return { ...item, quickAction };
     }
@@ -119,6 +121,7 @@ export function hostPickSuggestions(hub: WatchPartyHub, room: Room, baseUrl: str
         button.element.append(poster, title);
         if (canRemove) {
             const quickAction = (): void => { hub.show({ kind: "suggestionMenu", suggestion }); };
+            button.element.setAttribute("data-quick-action", "");
             button.element.addEventListener("contextmenu", event => { event.preventDefault(); button.element.focus({ preventScroll: true }); quickAction(); });
             items.push({ ...button, quickAction });
         } else {

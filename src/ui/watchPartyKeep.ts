@@ -25,7 +25,7 @@ export function keepUnchangedNodes(holder: { shown: readonly HTMLElement[] }, vi
     const zones = view.zones.map(zone => ({ ...zone, items: zone.items.map(item => ({ ...item, element: kept.get(item.element) ?? item.element })) }));
     return {
         ...view, content, zones,
-        // FocusHost.show runs prepare after reading what is focused, so a focused control that goes still hands focus on by key or to its neighbour.
+        // FocusHost.show reads what is focused before it calls prepare, so a focused control this draw removes still hands focus on by key or to its neighbour.
         prepare: () => { for (const change of changes) change(); holder.shown = content; view.prepare?.(); },
     };
 }

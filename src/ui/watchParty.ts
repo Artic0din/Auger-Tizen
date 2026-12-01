@@ -70,7 +70,7 @@ export function watchPartyView(
 ): View {
     const view = drawView(screen, back, baseUrl, spoilers, panel);
     if (view.name !== "watchParty:hub") return keepUnchangedNodes(screen, view);
-    // The entry page relists its controls from the code field's own handlers as it is typed in, so it is always drawn afresh.
+    // The code field's handlers edit this draw's Join button and focus list as it is typed in, so a kept page would leave them editing a discarded draw.
     screen.shown = [];
     return view;
 }
