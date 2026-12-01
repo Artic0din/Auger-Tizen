@@ -8,7 +8,7 @@ import { type PlaybackDeps, type PlaybackError, PlaybackController, type Playbac
 import type { EpisodeSpoilerSettings } from "../../src/ui/episodeSpoilers.ts";
 import { FakeAVPlay } from "./support/fakeAVPlay.ts";
 import { FakePlayback } from "./support/fakePlayback.ts";
-import { FakeSilo, fixture, problem, type RecordedRequest } from "./support/fakeSilo.ts";
+import { FakeSilo, fixture, problem, type RecordedRequest, type Reply } from "./support/fakeSilo.ts";
 import { ManualClock } from "./support/clock.ts";
 import { FakeSettings } from "./support/fakeSettings.ts";
 import { SettingsState } from "../../src/ui/settingsState.ts";
@@ -440,6 +440,149 @@ test("a Shuffle pick with no later part refreshes the Shuffle", async () => {
     await r.h.clock.advance(0);
     assert.equal(r.h.fake.requests.filter(request => request.method === "GET" && request.path === "/shuffles/sh1").length, 1);
     assert.equal(bodies(r.h, "/start").length, 1);
+    r.controller.destroy();
+});
+
+// silo-apple b4da090b: PlayerViewModel.updateNextUpPresentation and beginNextUpPostroll offer a Shuffle's announced pick before
+// its end; playNextShufflePick advances it and pickAnotherShufflePick replaces it while the video plays.
+const SHUFFLE_SCOPE = { kind: "library", id: "12", title: "Movies" };
+const shuffleAnswer = (current: string, next: string): Reply => ({ status: 200, body: { id: "sh1", scope: SHUFFLE_SCOPE, current: { content_id: current }, next: { content_id: next } } });
+const pickAnswer = (contentId: string, title: string, fileId: string): Reply => ({ status: 200, body: { content_id: contentId, type: "movie", title, versions: [{ file_id: fileId, duration_seconds: 3000 }], user_data: { played: false } } });
+
+/** A Shuffle pick played to 20 s before its end, inside the 30 s prompt window. */
+async function shufflePreEnd(autoNext: boolean, options: { readonly promptSeconds?: number; readonly parts?: readonly Record<string, unknown>[] } = {}): Promise<Rig & { readonly durationSeconds: number }> {
+    const r = await autoplayRig(autoNext, options.promptSeconds);
+    for (let read = 0; read < 3; read++) {
+        scriptParts(r, options.parts ?? [{ file_id: "42", duration_seconds: 7200 }]);
+        r.h.fake.script("/shuffles/sh1", shuffleAnswer(MOVIE.contentId, "movie-2"));
+    }
+    r.h.fake.script("/shuffles/sh1/advance", shuffleAnswer("movie-2", "movie-4"));
+    for (let read = 0; read < 4; read++) r.h.fake.script("/watch/movie-2", pickAnswer("movie-2", "Second", "43"));
+    r.server.items.set("movie-2", ["43"]);
+    await playMovie(r, { ...MOVIE, shuffleId: "sh1", startSeconds: 0 });
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.durationSeconds !== undefined);
+    r.avplay.tick((view.durationSeconds - 20) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    return { ...r, durationSeconds: view.durationSeconds };
+}
+
+function upNext(r: Rig): NonNullable<Extract<PlaybackView, { phase: "playing" | "paused" }>["upNext"]> {
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.upNext !== undefined, `the pre-end card is up (phase ${view.phase})`);
+    return view.upNext;
+}
+
+const shuffleReads = (r: Rig): number => r.h.fake.requests.filter(request => request.method === "GET" && request.path === "/shuffles/sh1").length;
+
+test("a Shuffle pick entering the prompt window offers the announced pick before its end, read when the window opens (#1026)", async () => {
+    const r = await shufflePreEnd(true);
+    const card = upNext(r);
+    assert.equal(card.next?.contentId, "movie-2");
+    assert.equal(card.shuffle, true);
+    assert.equal(card.status, "Up Next at Random");
+    assert.equal(card.countdown, 20, "Auto-play counts down to the end, as for a next episode");
+    assert.equal(shuffleReads(r), 1);
+    assert.equal(ops(r.h).includes("DELETE /playback/S1"), false, "the pick keeps playing");
+    r.controller.destroy();
+});
+
+test("Play Next Up on the pre-end Shuffle card ends the pick, advances the Shuffle once and starts the new pick from its beginning (#1026)", async () => {
+    const r = await shufflePreEnd(true);
+    r.controller.playNext();
+    for (let step = 0; step < 10; step++) await r.h.clock.advance(0);
+    const advances = r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance");
+    assert.equal(advances.length, 1);
+    assert.deepEqual(advances[0]?.body, { from_content_id: MOVIE.contentId });
+    const stopAt = r.h.fake.requests.findIndex(request => request.method === "DELETE" && request.path.startsWith("/playback/"));
+    assert.ok(stopAt !== -1 && stopAt < r.h.fake.requests.findIndex(request => request.path === "/shuffles/sh1/advance"), "the pick's session ends before the Shuffle advances");
+    const starts = bodies(r.h, "/start");
+    assert.equal(starts.length, 2);
+    assert.equal(starts[1]?.file_id, "43");
+    assert.equal(starts[1]?.start_position, 0);
+    r.controller.destroy();
+});
+
+test("a pre-end Shuffle countdown that runs out advances the Shuffle once at the end, with no second countdown (#1026)", async () => {
+    const r = await shufflePreEnd(true);
+    r.avplay.listener?.onstreamcompleted();
+    for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
+    assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1);
+    assert.equal(r.views.some(view => view.phase === "completion" && view.countdown !== undefined), false, "no finished-card countdown");
+    const starts = bodies(r.h, "/start");
+    assert.equal(starts.length, 2);
+    assert.equal(starts[1]?.file_id, "43");
+    assert.equal(starts[1]?.start_position, 0);
+    r.controller.destroy();
+});
+
+test("Pick Another on the pre-end Shuffle card replaces the pick while the video plays (#1026)", async () => {
+    const r = await shufflePreEnd(true);
+    r.h.fake.script("/shuffles/sh1/skip", shuffleAnswer(MOVIE.contentId, "movie-3"));
+    r.h.fake.script("/watch/movie-3", pickAnswer("movie-3", "Third", "44"));
+    r.controller.pickAnother();
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    const skips = r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/skip");
+    assert.equal(skips.length, 1);
+    assert.deepEqual(skips[0]?.body, { next_content_id: "movie-2" });
+    assert.equal(upNext(r).next?.contentId, "movie-3");
+    assert.equal(upNext(r).shuffleActionError, undefined);
+    assert.equal(bodies(r.h, "/start").length, 1, "nothing new starts");
+    assert.equal(ops(r.h).includes("DELETE /playback/S1"), false, "the pick keeps playing");
+    r.controller.destroy();
+});
+
+test("a failed Pick Another on the pre-end Shuffle card keeps the pick and says it failed (#1026)", async () => {
+    const r = await shufflePreEnd(true);
+    r.h.fake.script("/shuffles/sh1/skip", problem(500, "internal_error", "Unavailable"));
+    r.controller.pickAnother();
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(upNext(r).next?.contentId, "movie-2");
+    assert.equal(upNext(r).shuffleActionError, "upNext.pickAnotherFailed");
+    assert.equal(last(r.views).phase, "playing");
+    r.controller.destroy();
+});
+
+test("with Auto-play off the pre-end Shuffle card counts nothing down; Keep Watching dismisses it and the end advances nothing (#1026)", async () => {
+    const r = await shufflePreEnd(false);
+    assert.equal(upNext(r).next?.contentId, "movie-2");
+    assert.equal(upNext(r).countdown, undefined);
+    r.controller.keepWatching();
+    await r.h.clock.advance(0);
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.upNext === undefined, "the card closes and playback goes on");
+    r.avplay.listener?.onstreamcompleted();
+    for (let step = 0; step < 12; step++) await r.h.clock.advance(15000);
+    assert.equal(r.h.fake.requests.some(request => request.path === "/shuffles/sh1/advance"), false);
+    assert.equal(bodies(r.h, "/start").length, 1);
+    assert.equal(completion(r).next?.contentId, "movie-2", "the finished card still offers the pick");
+    r.controller.destroy();
+});
+
+test("Keep Watching on the pre-end Shuffle card with Auto-play on leaves the end without a countdown (#1026)", async () => {
+    const r = await shufflePreEnd(true);
+    r.controller.keepWatching();
+    await r.h.clock.advance(0);
+    r.avplay.listener?.onstreamcompleted();
+    for (let step = 0; step < 12; step++) await r.h.clock.advance(15000);
+    assert.equal(r.h.fake.requests.some(request => request.path === "/shuffles/sh1/advance"), false);
+    assert.equal(completion(r).countdown, undefined);
+    r.controller.destroy();
+});
+
+test("no pre-end card offers the next Shuffle pick while the pick has a later part (#1026)", async () => {
+    const r = await shufflePreEnd(true, { parts: [{ ...PART_VERSIONS[0], duration_seconds: 7200 }, PART_VERSIONS[1] as Record<string, unknown>] });
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.upNext === undefined);
+    assert.equal(shuffleReads(r), 0);
+    r.controller.destroy();
+});
+
+test("with Up Next timing at the end no timed pre-end Shuffle card appears (#1026)", async () => {
+    const r = await shufflePreEnd(true, { promptSeconds: 0 });
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.upNext === undefined);
+    assert.equal(shuffleReads(r), 0);
     r.controller.destroy();
 });
 
