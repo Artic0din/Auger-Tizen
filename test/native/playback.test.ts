@@ -531,17 +531,24 @@ test("Pick Another on the pre-end Shuffle card replaces the pick while the video
     r.controller.destroy();
 });
 
-test("a pick that ends while its pre-end Pick Another is out counts down on the finished card instead of advancing at once (#1026)", async () => {
+// PlayerViewModel.startNextUpCountdownIfNeeded counts nothing down while a pick is replaced; the answer starts the countdown.
+test("a pick that ends while its pre-end Pick Another is out waits for the replacement, then counts down on it (#1026)", async () => {
     const r = await shufflePreEnd(true);
     const skip = r.h.fake.hold("/shuffles/sh1/skip");
     r.h.fake.script("/shuffles/sh1/skip", shuffleAnswer(MOVIE.contentId, "movie-3"));
+    r.h.fake.scripted.delete("/shuffles/sh1");
+    r.h.fake.script("/shuffles/sh1", shuffleAnswer(MOVIE.contentId, "movie-3"));
+    for (let read = 0; read < 2; read++) r.h.fake.script("/watch/movie-3", pickAnswer("movie-3", "Third", "44"));
     r.controller.pickAnother();
     await r.h.clock.advance(0);
     r.avplay.listener?.onstreamcompleted();
     for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
     assert.equal(r.h.fake.requests.some(request => request.path === "/shuffles/sh1/advance"), false, "no advance while the pick is replaced");
-    assert.equal(completion(r).countdown, 10);
+    assert.equal(r.views.some(view => view.phase === "completion" && view.countdown !== undefined), false, "no countdown while the pick is replaced");
     skip.release();
+    for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
+    assert.equal(completion(r).next?.contentId, "movie-3", "the finished card offers the replacement");
+    assert.equal(completion(r).countdown, 10);
     r.controller.destroy();
 });
 
