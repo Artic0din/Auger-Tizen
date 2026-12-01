@@ -1494,7 +1494,7 @@ test("Up Next puts Play Now and the ring on one row, Keep Watching and Close on 
         assert.deepEqual(layout.icons, [true, true, true]);
         assert.deepEqual(layout.labels, ["Play Next Up", "Keep Watching", "Exit Playback"], "the symbols add no text");
         await show(page, { phase: "error", title: "The Movie", error: { kind: "network" }, retryable: true });
-        assert.equal(await page.locator('[data-focus="back"] svg').count(), 1, "the error card's Go Back trades Close's symbol for chevron.backward");
+        assert.equal(await page.locator('[data-focus="back"] svg').count(), 1, "the error card's Go Back trades Exit Playback's symbol for chevron.backward");
         assert.equal(await text(page, '[data-focus="back"]'), "Go Back");
     } finally { await page.close(); }
 });
@@ -3727,7 +3727,7 @@ test("the error card seeds its focus on every appearance: Retry when offered, el
         await show(page, { phase: "error", title: "The Movie", error: { kind: "server" }, retryable: false });
         assert.equal(await page.locator('[data-focus="settings-retry"]').isVisible(), false);
         assert.equal(await focused(page), "back", "with no Retry, Go Back takes focus");
-        // Up Next's Close is the same button as Go Back: holding it when playback fails is not a choice made on the card.
+        // Up Next's Exit Playback is the same button as Go Back: holding it when playback fails is not a choice made on the card.
         await show(page, { ...playing(TRACKS), upNext: { next: { contentId: "next", fileId: "43", title: "Next", startSeconds: 0, episode: true }, deck: [], countdown: 30, status: "Up Next" } });
         await page.locator('[data-focus="back"]').focus();
         await show(page, { phase: "error", title: "The Movie", error: { kind: "network" }, retryable: true });
