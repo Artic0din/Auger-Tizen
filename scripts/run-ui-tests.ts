@@ -53,6 +53,12 @@ export function tryLock(lock: string, pid = process.pid, cwd = process.cwd()): {
   return undefined;
 }
 
+/** The node argv for a suite run with the caller's arguments. */
+export function nodeTestArgs(args: readonly string[]): string[] {
+  // Options must come before the file pattern; node --test ignores ones placed after it.
+  return ["--test", "--test-concurrency=2", "--test-timeout=60000", ...args, "test/ui/*.test.ts"];
+}
+
 async function main(): Promise<void> {
   let announced = false;
   for (let holder = tryLock(LOCK); holder; holder = tryLock(LOCK)) {
@@ -61,9 +67,7 @@ async function main(): Promise<void> {
     await sleep(POLL_MS);
   }
   const release = () => rmSync(LOCK, { recursive: true, force: true });
-  // Options must come before the file pattern; node --test ignores ones placed after it.
-  const child = spawn(process.execPath, ["--test", "--test-concurrency=2", "--test-timeout=60000",
-    ...process.argv.slice(2), "test/ui/*.test.ts"], { stdio: "inherit" });
+  const child = spawn(process.execPath, nodeTestArgs(process.argv.slice(2)), { stdio: "inherit" });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => child.kill(signal));
   child.on("exit", (code, signal) => {
     release();
