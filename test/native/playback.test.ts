@@ -3780,15 +3780,17 @@ test("a stream that ends at its natural end offers no Keep Watching, and Back st
 
 test("with no known duration an early end offers no Keep Watching and Back starts where it did before (#1021)", async () => {
     const r = await autoplayRig(false);
-    r.server.next.push({ durationSeconds: 0 });
+    r.server.next.push({ durationSeconds: null });
     await playMovie(r, EPISODE);
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.durationSeconds === undefined, "the plan carries no duration");
     r.avplay.tick(600000);
     r.avplay.listener?.onstreamcompleted();
     await r.h.clock.advance(0);
     assert.equal(completion(r).offersKeepWatching, undefined);
     r.controller.keepWatching();
     await r.h.clock.advance(0);
-    assert.equal(bodies(r.h, "/start")[1]?.start_position, 0);
+    assert.equal(bodies(r.h, "/start")[1]?.start_position, 590, "ten seconds before the last reported position, as before");
     r.controller.destroy();
 });
 
