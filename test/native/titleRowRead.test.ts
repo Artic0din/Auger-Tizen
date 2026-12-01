@@ -1,4 +1,3 @@
-// Title page rows follow the newest search capabilities, Search's included.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../../src/api/errors.ts";
@@ -16,7 +15,6 @@ const capabilities = (on: boolean): CatalogSearchCapabilities => decodeCatalogSe
 type Supported = ConstructorParameters<typeof BoxSetRowState>[2];
 const notFound = (): ApiError => new ApiError({ kind: "http", status: 404, retryAfterSeconds: undefined });
 
-/** A capability cache whose reads the test answers one at a time. */
 function heldCapabilities(): { readonly cache: ReturnType<typeof titlePageCapabilities>; readonly reads: Array<{ readonly answer: (on: boolean) => void; readonly fail: () => void }> } {
     const reads: Array<{ readonly answer: (on: boolean) => void; readonly fail: () => void }> = [];
     const cache = titlePageCapabilities(() => new Promise((resolve, reject) => {
@@ -31,8 +29,8 @@ for (const [details, search] of [[true, false], [false, true]] as const) {
         const waiting = cache.supports("boxSets");
         cache.seed(capabilities(search));
         reads[0]?.answer(details);
-        assert.equal(await waiting, search, "the caller waiting on the older read gets Search's answer");
-        assert.equal(await cache.supports("itemCollections"), search, "Search's answer is kept");
+        assert.equal(await waiting, search ? "on" : "off", "the caller waiting on the older read gets Search's answer");
+        assert.equal(await cache.supports("itemCollections"), search ? "on" : "off", "Search's answer is kept");
         assert.equal(reads.length, 1);
     });
 }
@@ -42,8 +40,8 @@ test("an older Details capability read that fails hands its callers Search's new
     const waiting = cache.supports("boxSets");
     cache.seed(capabilities(true));
     reads[0]?.fail();
-    assert.equal(await waiting, true);
-    assert.equal(await cache.supports("boxSets"), true);
+    assert.equal(await waiting, "on");
+    assert.equal(await cache.supports("boxSets"), "on");
     assert.equal(reads.length, 1);
 });
 
@@ -63,13 +61,13 @@ function rowRules<T>(name: string, make: (session: NativeSession, supported: Sup
     };
 
     test(`a restored ${name} row is cleared and repainted when the capability is confirmed off, and nothing is read`, async () => {
-        const page = setup(async () => false, true);
+        const page = setup(async () => "off", true);
         page.row.start();
         await settle();
         assert.equal(page.row.value, undefined);
         assert.equal(page.changes(), 1);
         assert.equal(page.calls(), 0);
-        const empty = setup(async () => false, false);
+        const empty = setup(async () => "off", false);
         empty.row.start();
         await settle();
         assert.equal(empty.changes(), 0, "a row with nothing to clear is not repainted");
@@ -105,7 +103,7 @@ function rowRules<T>(name: string, make: (session: NativeSession, supported: Sup
     }
 
     test(`with the capability on, a failed ${name} reread keeps the row and a 404 removes it`, async () => {
-        const page = setup(async () => true, true);
+        const page = setup(async () => "on", true);
         page.reply(() => Promise.reject(new ApiError({ kind: "network" })));
         page.row.start();
         await settle();

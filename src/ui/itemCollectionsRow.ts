@@ -9,7 +9,7 @@ import { cardItem, exploreAllCard, type ViewContext } from "./browseViews.ts";
 import { BOX_SET_ROW_CARD_WIDTH } from "./boxSetRow.ts";
 import { collectionRowCards } from "./collectionCards.ts";
 import { el } from "./screen.ts";
-import { TitleRowRead } from "./titleRowRead.ts";
+import { TitleRowRead, type RowSupport } from "./titleRowRead.ts";
 
 const ITEM_COLLECTION_MAX_TITLES = 6;
 
@@ -29,7 +29,7 @@ export class ItemCollectionsRowState extends TitleRowRead<CatalogItemCollections
     /** Opens a collection. The browse owner sets this; the row does not push routes itself. */
     open: (card: SectionCollectionCard) => void = () => undefined;
 
-    constructor(session: NativeSession, contentId: string, libraryId: string | undefined, supported: () => Promise<boolean | undefined>, changed: () => void) {
+    constructor(session: NativeSession, contentId: string, libraryId: string | undefined, supported: () => Promise<RowSupport>, changed: () => void) {
         super(session, () => operations.listCatalogItemCollections(contentId, libraryId), supported, changed);
     }
 }

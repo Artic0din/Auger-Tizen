@@ -400,7 +400,7 @@ test("box-set rail rebuilds on an asset-only CardOverlayPrefs object replacement
                         authoritySignal: new AbortController().signal,
                     };
                     const state = new DetailsState(detail, fakeSession, () => undefined, async () => undefined);
-                    const boxSet = new BoxSetRowState(fakeSession, detail.id, async () => true, () => undefined);
+                    const boxSet = new BoxSetRowState(fakeSession, detail.id, async () => "on", () => undefined);
                     boxSet.value = boxSetDetail;
                     const ref = "b".repeat(64) + ".webp";
                     const basePrefs = parseOverlayPrefs({

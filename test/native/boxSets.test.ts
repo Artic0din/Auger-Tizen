@@ -111,7 +111,7 @@ test("a finished box-set row refreshes when the movie is marked watched, and Bac
     const session = {
         call: () => new Promise(resolve => pending.push(resolve)),
     } as unknown as NativeSession;
-    const row = new BoxSetRowState(session, "movie:m0001", async () => true, () => undefined);
+    const row = new BoxSetRowState(session, "movie:m0001", async () => "on", () => undefined);
     const answer = (played: boolean) => decodeCatalogBoxSetDetail({
         ...harryPotter,
         played_count: played ? 1 : 0,

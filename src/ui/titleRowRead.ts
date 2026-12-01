@@ -6,13 +6,10 @@ import type { RequestSpec } from "../api/http.ts";
 import type { CatalogSearchCapabilities } from "../contracts/v2/discovery.ts";
 import type { NativeSession } from "../session/session.ts";
 
-/**
- * The search capabilities title pages read once per session. Search seeds them with its newer
- * read, so a read already out neither replaces that answer nor hands its own to its callers.
- * Undefined means the read failed, and the next call reads again.
- */
+export type RowSupport = "on" | "off" | "unknown";
+
 export function titlePageCapabilities(read: () => Promise<CatalogSearchCapabilities>): {
-    readonly supports: (feature: "boxSets" | "itemCollections") => Promise<boolean | undefined>;
+    readonly supports: (feature: "boxSets" | "itemCollections") => Promise<RowSupport>;
     readonly seed: (capability: CatalogSearchCapabilities) => void;
 } {
     let answer: Promise<CatalogSearchCapabilities | undefined> | undefined;
@@ -31,22 +28,26 @@ export function titlePageCapabilities(read: () => Promise<CatalogSearchCapabilit
         return pending;
     };
     return {
-        supports: feature => features().then(capability => capability === undefined ? undefined : capability[feature] === true),
+        supports: async feature => {
+            const capability = await features();
+            if (capability === undefined) return "unknown";
+            return capability[feature] === true ? "on" : "off";
+        },
         seed: capability => { answer = Promise.resolve(capability); },
     };
 }
 
-/** A failed reread or capability read keeps the row; a 404 or the capability turning off removes it. */
+/** A failed reread keeps the row; the server answering 404 removes it. */
 export class TitleRowRead<T> {
     value: T | undefined;
     private readonly session: NativeSession;
     private readonly request: () => RequestSpec<T | undefined>;
-    private readonly supported: () => Promise<boolean | undefined>;
+    private readonly supported: () => Promise<RowSupport>;
     private readonly changed: () => void;
     private controller: AbortController | undefined;
     private generation = 0;
 
-    constructor(session: NativeSession, request: () => RequestSpec<T | undefined>, supported: () => Promise<boolean | undefined>, changed: () => void) {
+    constructor(session: NativeSession, request: () => RequestSpec<T | undefined>, supported: () => Promise<RowSupport>, changed: () => void) {
         this.session = session;
         this.request = request;
         this.supported = supported;
@@ -75,15 +76,13 @@ export class TitleRowRead<T> {
     private async load(controller: AbortController, generation: number): Promise<void> {
         const current = (): boolean => !controller.signal.aborted && generation === this.generation;
         try {
-            const yes = await this.supported();
+            const support = await this.supported();
             if (!current()) return;
-            if (yes !== true) {
-                if (yes === false && this.value !== undefined) {
-                    this.value = undefined;
-                    this.changed();
-                }
-                return;
+            if (support === "off" && this.value !== undefined) {
+                this.value = undefined;
+                this.changed();
             }
+            if (support !== "on") return;
             const fresh = await this.session.call({ ...this.request(), profileScoped: true, signal: controller.signal });
             if (!current()) return;
             this.value = fresh;
