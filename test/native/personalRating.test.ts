@@ -395,6 +395,54 @@ test("Saved still clears three seconds after the page comes back", async (t) => 
     } finally { h.state.stop(); }
 });
 
+test("a title reopened while its rating write is out shows the chosen rating and sends nothing more until that write answers", async () => {
+    const h = await setup(4);
+    const reopened = new DetailsState(h.state.detail, h.core.session, () => undefined, async () => undefined);
+    reopened.presentsAlerts = true;
+    try {
+        const answer = h.fake.hold("/ratings/movie%3Am0001");
+        rate(h.state, 2);
+        await h.clock.advance(0);
+        h.state.stop();
+        reopened.restore(h.state);
+        reopened.start("personal");
+        await h.clock.advance(0);
+        assert.equal(reopened.userRating, 6, "the reopened page shows the value just chosen");
+        reopened.acceptDetail({ ...reopened.detail, userRating: 4 });
+        assert.equal(reopened.userRating, 6, "a read answered before the write landed cannot put the older rating back");
+        rate(reopened, 1);
+        await h.clock.advance(0);
+        assert.deepEqual(h.catalog.mutations, ['PUT /ratings/movie%3Am0001 {"rating":6}'], "never two writes in flight for one title");
+        answer.release();
+        await h.clock.advance(0);
+        assert.deepEqual(h.catalog.mutations, ['PUT /ratings/movie%3Am0001 {"rating":6}', 'PUT /ratings/movie%3Am0001 {"rating":7}']);
+        assert.equal(reopened.userRating, 7);
+        assert.equal(h.catalog.rating("movie:m0001"), 7);
+        assert.equal(reopened.pending, false);
+    } finally { reopened.stop(); }
+});
+
+test("a title reopened while its rating write is out inherits the hold when that write goes unanswered", async () => {
+    const h = await setup(4);
+    const reopened = new DetailsState(h.state.detail, h.core.session, () => undefined, async () => undefined);
+    reopened.presentsAlerts = true;
+    try {
+        h.fake.dropNextAnswer("/ratings/movie%3Am0001");
+        rate(h.state, 2);
+        h.state.stop();
+        reopened.restore(h.state);
+        reopened.start("personal");
+        rate(reopened, 1);
+        await h.clock.advance(0);
+        assert.equal(reopened.userRating, 4, "nothing unconfirmed is shown as saved");
+        assert.equal(reopened.pending, false);
+        rate(reopened, 1);
+        await h.clock.advance(0);
+        assert.equal(reopened.alert?.held, "rating");
+        assert.deepEqual(h.catalog.mutations, ['PUT /ratings/movie%3Am0001 {"rating":6}'], "the value chosen meanwhile is dropped, never sent");
+    } finally { reopened.stop(); }
+});
+
 test("a read answered while a rating write is out cannot put the older rating back", async () => {
     const h = await setup(4);
     try {
