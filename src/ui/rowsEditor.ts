@@ -83,6 +83,7 @@ interface PopoverItem {
     readonly title: string;
     readonly detail?: string | undefined;
     readonly icon?: string;
+    /** A switch's state, or whether a submenu's choice is the chosen one. */
     readonly selected?: boolean;
     readonly enabled: boolean;
     readonly submenu?: boolean;
@@ -469,7 +470,10 @@ export function mountRowsEditor(root: HTMLElement, session: NativeSession, optio
         const node = item.element;
         if (!entry.enabled) node.setAttribute("aria-disabled", "true");
         if (entry.startsSection === true) node.classList.add("rows-editor-option-section");
-        if (entry.selected !== undefined) node.setAttribute("aria-checked", String(entry.selected));
+        if (entry.selected !== undefined) {
+            node.setAttribute("role", state.overlay.kind === "next-up" ? "menuitemradio" : "switch");
+            node.setAttribute("aria-checked", String(entry.selected));
+        }
         const icon = entry.selected === true ? CHECK : entry.icon;
         node.replaceChildren(...(icon === undefined ? [] : [symbol(icon, "details-more-icon")]), el("span", "details-option-title", entry.title));
         if (entry.detail !== undefined) node.appendChild(el("small", "details-option-subtext", entry.detail));
