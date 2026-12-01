@@ -168,7 +168,7 @@ test("a grabbed row moves with Up and Down and saves on drop; Done waits for the
     } finally { await tv.page.context().close(); }
 });
 
-test("Play/Pause opens Row Options with focus; a refused hide restores the rows and shows the error", async () => {
+test("Play/Pause opens Row Options with focus; a refused hide restores the rows and shows the error, keeping a grab where it was slid", async () => {
     const { tv, sections } = await setup();
     try {
         sections.putReply = () => problem(403, "permission_denied", "This profile cannot change its rows");
@@ -188,11 +188,24 @@ test("Play/Pause opens Row Options with focus; a refused hide restores the rows 
         assert.equal(await focusedKey(tv), "books", "closing returns focus to the row");
         await tv.page.keyboard.press("MediaPlayPause");
         await panel.waitFor();
+        const hold = tv.fake.hold("/profile/sections");
         await tv.page.keyboard.press("Enter");
         await panel.waitFor({ state: "detached" });
         await tv.eventually(async () => sections.puts.length === 1, "hide saves");
+        assert.equal(await focusedKey(tv), "continue_watching");
+        await tv.page.keyboard.press("Enter");
+        await tv.page.keyboard.press("ArrowDown");
+        assert.deepEqual(await rowTitles(tv), ["Recently Added", "Continue Watching", "My Picks"]);
+        hold.release();
         await tv.page.locator(".rows-editor-error").waitFor();
         assert.equal(await tv.page.locator(".rows-editor-error").textContent(), "This profile cannot change its rows");
+        assert.deepEqual(await rowTitles(tv), ["Books for you", "Continue Watching", "Recently Added", "My Picks"], "the grab stays slid over the restored rows");
+        assert.equal(await tv.page.locator(".rows-editor-row.is-grabbed").getAttribute("data-focus"), "continue_watching");
+        assert.equal(await focusedKey(tv), "continue_watching");
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => sections.puts.length === 2, "drop saves");
+        assert.deepEqual(positions(sections.puts[1]?.body), [["books", 0, false], ["continue_watching", 1, false], ["recently_added", 2, false], ["trending", 3, true], ["mine", 4, false]]);
+        await tv.eventually(async () => (await rowTitles(tv))[0] === "Continue Watching", "the refused drop is undone");
         assert.deepEqual(await rowTitles(tv), ["Continue Watching", "Books for you", "Recently Added", "My Picks"], "the refused hide is undone");
         await footer(tv, "done");
         await tv.page.keyboard.press("Enter");
