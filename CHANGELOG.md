@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.22.2] - 2026-12-01
+
+### Fixes
+
+- **Playback**: Match tvOS Up Next button labels ([#1010](https://github.com/Artic0din/Auger-Tizen/pull/1010), [`edf9a29b`](https://github.com/Artic0din/Auger-Tizen/commit/edf9a29b))
+
+### Documentation
+
+- **Features**: Review three new tvOS sources from parity drift ([#1009](https://github.com/Artic0din/Auger-Tizen/pull/1009), [`5aef6e6f`](https://github.com/Artic0din/Auger-Tizen/commit/5aef6e6f))
+
 ## [0.22.1] - 2026-11-29
 
 ### Fixes
