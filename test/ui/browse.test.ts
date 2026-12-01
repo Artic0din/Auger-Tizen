@@ -924,8 +924,6 @@ browseTest("Search shows the first poster row above the Samsung keyboard when th
     assert.equal(await tv.page.locator(".browse").evaluate(node => node.scrollTop), 0);
 }, { catalog: new TitlesOnlyCatalog() });
 
-// Apple TV draws its one-row keyboard under the field and the filter pill 80 px under that keyboard's divider (y 274 to 354, #186 capture at 1080p).
-// The Samsung keyboard is the TV's own overlay, so with it closed the field ends the search header and the pill sits 80 px under it.
 browseTest("Search puts the filter pill Apple TV's 80 px under the field when the Samsung keyboard is closed", async tv => {
     await tv.page.locator('[data-focus="search"]').click();
     await tv.page.fill("#browse-search", "Movie 000"); await tv.remote(IME_DONE);
