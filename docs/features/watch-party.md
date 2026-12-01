@@ -155,7 +155,7 @@ Synchronized playback is orchestrated by `WatchPartySyncCoordinator` (`src/ui/wa
 - **Room overlay (`src/ui/watchPartyRoomPanel.ts`) and app lifecycle (`src/ui/browse.ts`, `src/app.ts`):** Pressing Back with controls hidden (or Close/Stop, or dismissing a playback error during active room playback) opens `WatchPartyRoomPanel` in an isolated modal over live AVPlay.
   The overlay shows `Return to playback` (or `Return everyone to lobby` for hosts at natural end, refreshing an already-open panel immediately via `refresh()` on EOF) and auto-dismisses when the room leaves `playing` or advances `selectionRevision`.
   It redraws on every hub change, but a control, row or region drawn the same as before stays the same element, so the focused one keeps focus without replaying its focus scale; only what changed is rebuilt.
-  The Playback controls and Who chooses rows read the room when pressed, so when their value changes they update in place and a focused one keeps focus.
+  The Playback controls row reads the room when pressed, so when its value changes it updates in place and keeps focus.
   Secondary Watch Party sheets and app-level overlays (Change Account, Add Profile, exit dialog) defer automatic player takeover and playback resume until dismissed, and stop or `room_closed` tears playback back down to Browse.
 
 ## Details

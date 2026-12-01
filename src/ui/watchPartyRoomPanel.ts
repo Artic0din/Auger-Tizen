@@ -162,7 +162,7 @@ function reconcile(live: Element, fresh: Element, kept: Map<Element, HTMLElement
         }
     }
     // A control marked data-live-action reads the room when pressed, so it can take its new text and state in place and keep focus.
-    if (before !== undefined && fresh.matches("[data-live-action]") && live.getAttribute("data-focus") === fresh.getAttribute("data-focus")) return update(live, fresh, before.shell, markup, kept);
+    if (before !== undefined && live.matches("[data-live-action]") && fresh.matches("[data-live-action]") && live.getAttribute("data-focus") === fresh.getAttribute("data-focus")) return update(live, fresh, before.shell, markup, kept);
     // Other controls and control-free parts (an image's fallback) carry listeners from their own draw, so they are kept whole or replaced, never patched.
     if (before?.shell !== shellOf(fresh) || fresh.matches("[data-focus]") || !hasControl(live) || !hasControl(fresh)) return adopt(fresh);
     reconcileChildren(live, fresh, kept);
