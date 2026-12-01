@@ -23,7 +23,7 @@ import { ShowAudiobooks } from "./audiobookPreference.ts";
 import { boxSetOperations } from "../api/boxSetOperations.ts";
 import { BoxSetRowState } from "./boxSetRow.ts";
 import { ItemCollectionsRowState } from "./itemCollectionsRow.ts";
-import type { TitleRowRead } from "./titleRowRead.ts";
+import { titlePageCapabilities, type TitleRowRead } from "./titleRowRead.ts";
 import type { ItemDetail, SectionCollectionCard, UserLibrary } from "../contracts/v2/catalog.ts";
 import { audiobookItemDetail, DetailsState } from "./detailsState.ts";
 import { NotInterestedStore } from "./notInterestedStore.ts";
@@ -46,7 +46,7 @@ import { HomeEnrichment } from "./homeEnrichment.ts";
 import { el } from "./screen.ts";
 import { discoveryState, libraryScope, librarySectionQuery, readDiscovery, readSections, type LibraryMode, type VideoScope } from "./libraryDiscovery.ts";
 import { availablePersonalFilters, matchesPersonalFilter, personalEndCanReenter, readPersonalPage, resolvePersonalFilter, type PersonalFilter } from "./personalLists.ts";
-import type { CatalogQueryRequest, CatalogSearchCapabilities } from "../contracts/v2/discovery.ts";
+import type { CatalogQueryRequest } from "../contracts/v2/discovery.ts";
 import type { Arrival, FocusReader } from "./browseEnv.ts";
 import type { BrowseSignal } from "./browseSignals.ts";
 import { createBrowseStack } from "./browseStack.ts";
@@ -561,21 +561,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         titleRowWork = [];
     };
     let titleRowWork: TitleRowRead<unknown>[] = [];
-    let titlePageAnswer: Promise<CatalogSearchCapabilities | undefined> | undefined;
-    const titlePageFeatures = (): Promise<CatalogSearchCapabilities | undefined> => {
-        if (titlePageAnswer !== undefined) return titlePageAnswer;
-        const pending = session.call({ ...operations.getCatalogSearchCapabilities(), profileScoped: true }).then(capability => {
-            titlePageAnswer = Promise.resolve(capability);
-            return capability;
-        }, () => {
-            if (titlePageAnswer === pending) titlePageAnswer = undefined;
-            return undefined;
-        });
-        titlePageAnswer = pending;
-        return pending;
-    };
-    const boxSetsSupported = (): Promise<boolean> => titlePageFeatures().then(capability => capability?.boxSets === true);
-    const itemCollectionsSupported = (): Promise<boolean> => titlePageFeatures().then(capability => capability?.itemCollections === true);
+    const titlePage = titlePageCapabilities(() => session.call({ ...operations.getCatalogSearchCapabilities(), profileScoped: true }));
     let inputRevision = 0;
     /** Keys, pointer presses and focus moves; a Details change with none since the last render is an async answer. */
     let interactions = 0;
@@ -718,7 +704,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 audiobooksEnabled: audiobooksInSearch,
                 requestsEnabled: () => requests.capability.enabled,
                 isBlocked: () => playing || cardActions.active || requestMenu.active || settingsScreen !== undefined,
-                onSearchCapability: capability => { titlePageAnswer = Promise.resolve(capability); },
+                onSearchCapability: titlePage.seed,
                 onRequestsRefused: () => { void requests.probe({ refreshSearch: false }); },
                 onChange: paint => {
                     if (!torn && !playing && !cardActions.active && !requestMenu.active && settingsScreen === undefined && top() === searchRoute) {
@@ -1706,13 +1692,13 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     titleRowWork = [];
                     const changed = (): void => { if (top() === current && !playing) render(host.focused()); };
                     if (type === "movie") {
-                        const row = new BoxSetRowState(session, current.id, boxSetsSupported, changed);
+                        const row = new BoxSetRowState(session, current.id, () => titlePage.supports("boxSets"), changed);
                         row.restore(previousRow);
                         row.open = found => { if (top() === current && !playing) push(newRoute({ kind: "boxSet", id: found.boxSet.id, libraryId: found.boxSet.libraryId, title: found.boxSet.title, data: undefined })); };
                         current.data.boxSet = row;
                         titleRowWork.push(row);
                     }
-                    const collections = new ItemCollectionsRowState(session, current.id, current.libraryId, itemCollectionsSupported, changed);
+                    const collections = new ItemCollectionsRowState(session, current.id, current.libraryId, () => titlePage.supports("itemCollections"), changed);
                     collections.restore(previousCollections);
                     collections.open = card => { if (top() === current && !playing) openCollection(card, undefined); };
                     current.data.collections = collections;

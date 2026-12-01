@@ -10,7 +10,7 @@ import type { FocusItem, Zone } from "./browseFocus.ts";
 import { cardItem, exploreAllCard, type ViewContext } from "./browseViews.ts";
 import { translate } from "../i18n/translate.ts";
 import { el } from "./screen.ts";
-import { TitleRowRead } from "./titleRowRead.ts";
+import { TitleRowRead, type RowSupport } from "./titleRowRead.ts";
 
 /** TVBoxSetRow card width and the gap before the next poster. */
 export const BOX_SET_ROW_CARD_WIDTH = 220;
@@ -48,7 +48,7 @@ export class BoxSetRowState extends TitleRowRead<CatalogBoxSetDetail> {
     /** Opens the box set page. The browse owner sets this; the row does not push routes itself. */
     open: (detail: CatalogBoxSetDetail) => void = () => undefined;
 
-    constructor(session: NativeSession, contentId: string, supported: () => Promise<boolean>, changed: () => void) {
+    constructor(session: NativeSession, contentId: string, supported: () => Promise<RowSupport>, changed: () => void) {
         super(session, () => boxSetOperations.forItem(contentId), supported, changed);
     }
 }
