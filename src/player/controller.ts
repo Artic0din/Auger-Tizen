@@ -421,6 +421,9 @@ interface Attempt {
         deck: PlayRequest[];
         /** Successor whose catalog presentation was requested. Ticks must not read it again. */
         presentationFor: string | undefined;
+        /** A Shuffle's Pick Another on the pre-end card is out, or failed. */
+        pickingAnother: boolean;
+        shuffleError: MessageKey | undefined;
     };
     transportCommandCount: number;
     autoNext: boolean;
@@ -571,7 +574,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         if (this.base.phase === "playing" || this.base.phase === "paused") this.showPlayback(attempt);
     };
     /** `autoplays`: the card's pick is one Apple counts down to (the next episode or a Shuffle pick), not an On Deck title. */
-    private completion: { readonly attempt: Attempt; readonly abort: AbortController; pending: boolean; autoplays: boolean; pickingAnother: boolean; advancingShuffle: boolean; advancedShuffle?: Shuffle | undefined; advancedShuffleUnattended?: boolean | undefined; shuffleScopeLabel?: string | undefined } | undefined;
+    private completion: { readonly attempt: Attempt; readonly abort: AbortController; pending: boolean; autoplays: boolean; pickingAnother: boolean; advancingShuffle: boolean; advancedShuffle?: Shuffle | undefined; advancedShuffleUnattended?: boolean | undefined; shuffleScopeLabel?: string | undefined; shuffleAdvance?: { readonly unattended: boolean } } | undefined;
     private cancelAutoplayTimer: (() => void) | undefined;
     private nextStart: PlayRequest | undefined;
 
@@ -666,7 +669,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             bufferingQuality, bufferingMode: syncedWatchParty ? "never" : (this.lastBufferingMode ?? DEFAULT_BUFFERING_QUALITY_MODE), bufferingAdvertised: false, bufferingRestore: undefined, skipPillShown: false,
             autoNextSupported: false,
             promptSeconds: 30, promptSupported: false, promptDismissed: false, promptPending: false, promptLookedUp: false, prompt: undefined,
-            offer: { started: false, manual: false, credits: false, creditsCountdown: undefined, creditsDeadline: undefined, cancelCreditsTimer: undefined, episodeLoading: false, deckLoading: false, episodeSettled: false, episodeFailed: false, episode: undefined, deckSettled: false, deckFailed: false, episodeWindowRetried: false, deckWindowRetried: false, deckRetried: false, episodeManualRetried: false, deckManualRetried: false, deck: [], presentationFor: undefined },
+            offer: { started: false, manual: false, credits: false, creditsCountdown: undefined, creditsDeadline: undefined, cancelCreditsTimer: undefined, episodeLoading: false, deckLoading: false, episodeSettled: false, episodeFailed: false, episode: undefined, deckSettled: false, deckFailed: false, episodeWindowRetried: false, deckWindowRetried: false, deckRetried: false, episodeManualRetried: false, deckManualRetried: false, deck: [], presentationFor: undefined, pickingAnother: false, shuffleError: undefined },
             rectPending: false,
             appliedRect: undefined,
             transportCommandCount: 0,
@@ -2652,12 +2655,12 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         }
     }
 
-    private beginCompletion(attempt: Attempt): void {
+    private beginCompletion(attempt: Attempt, shuffleAdvance?: { readonly unattended: boolean }): void {
         attempt.endedDuringChange = false;
         this.leave(attempt, "abandon");
         this.nextStart = undefined;
         this.nextStartUnattended = false;
-        this.completion = { attempt, abort: new AbortController(), pending: false, autoplays: false, pickingAnother: false, advancingShuffle: false, shuffleScopeLabel: attempt.request.shuffleScopeLabel };
+        this.completion = { attempt, abort: new AbortController(), pending: false, autoplays: false, pickingAnother: false, advancingShuffle: false, shuffleScopeLabel: attempt.request.shuffleScopeLabel, ...(shuffleAdvance === undefined ? {} : { shuffleAdvance }) };
         this.runCompletion();
     }
 
@@ -2875,6 +2878,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         if ((view.phase === "playing" || view.phase === "paused") && attempt?.prompt !== undefined) {
             const request = this.liveNext(attempt, selected);
             if (request === undefined) return;
+            // PlayerViewModel.playNextShufflePick: the pick ends, then the Shuffle advances as from the finished card.
+            if (attempt.request.shuffleId !== undefined) { this.beginCompletion(attempt, { unattended }); return; }
             if (unattended) this.stillWatching.recordAutoAdvance();
             this.beginCompletion(attempt);
             this.nextStart = request;
@@ -2944,6 +2949,13 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     }
 
     pickAnother(): void {
+        const attempt = this.active();
+        const playingShuffle = attempt?.request.shuffleId;
+        const pick = attempt?.prompt?.next;
+        if (attempt !== undefined && playingShuffle !== undefined && pick !== undefined) {
+            this.pickAnotherBeforeEnd(attempt, playingShuffle, pick.contentId);
+            return;
+        }
         const completion = this.completion;
         const view = this.current;
         if (completion === undefined || view.phase !== "completion" || view.state !== "ready" || view.shuffle !== true || view.next === undefined || completion.pickingAnother || completion.advancingShuffle || completion.advancedShuffle !== undefined) return;
@@ -3014,6 +3026,31 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         this.cancelAutoplayTimer?.();
         this.cancelAutoplayTimer = undefined;
         if (this.current.phase === "completion" && this.current.countdown !== undefined) this.show({ ...this.current, countdown: undefined });
+    }
+
+    /** PlayerViewModel.pickAnotherShufflePick before the end: the server replaces the announced pick while the video plays. */
+    private pickAnotherBeforeEnd(attempt: Attempt, shuffleId: string, skippedContentId: string): void {
+        const offer = attempt.offer;
+        if (offer.pickingAnother) return;
+        this.stillWatching.recordViewerAction();
+        offer.pickingAnother = true;
+        offer.shuffleError = undefined;
+        this.showPlayback(attempt);
+        const live = (): boolean => this.active() === attempt && !attempt.signal.aborted;
+        void this.pickQuality(attempt.signal).then(quality => skipShuffle(spec => this.deps.session.call({ ...spec, profileScoped: true, signal: attempt.signal }), shuffleId, skippedContentId, quality)).then(result => {
+            if (!live()) return;
+            offer.pickingAnother = false;
+            offer.episode = result.kind === "ok" ? result.next : undefined;
+            offer.episodeFailed = result.kind === "lookup_failed";
+            this.publishOffer(attempt);
+        }, (error: unknown) => {
+            if (!live()) return;
+            offer.pickingAnother = false;
+            // A 409 leaves nothing to play (ShuffleError.nothingToPlay), which is no failure to report.
+            if (error instanceof ApiError && error.status === 409) offer.episode = undefined;
+            else offer.shuffleError = "upNext.pickAnotherFailed";
+            this.publishOffer(attempt);
+        });
     }
 
     stopShuffling(): void {
@@ -3093,7 +3130,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             if (current()) this.show({ phase: "completion", status, state, next: this.shownNext(next), retryable, ...(deck === undefined ? {} : { deck: deck.map(item => this.shownNext(item) ?? item) }), ...(shuffle ? { shuffle: true } : {}), ...(scope === undefined ? {} : { shuffleScopeLabel: scope }), ...(state === "failed" && stage === "session" ? { failure: "session" } : {}), ...autoNext(), ...keepWatching() });
         };
         // Apple's playShufflePart loads the next part with a plain loading state, not the end screen.
-        if (attempt.request.shuffleId === undefined) show("finalizing");
+        if (attempt.request.shuffleId === undefined || completion.shuffleAdvance !== undefined) show("finalizing");
         else if (current()) this.show({ phase: "loading", title: attempt.request.title, nextPart: true });
         try {
             // PlaybackSessionBridge.stopSession: one STOP, and a failure that may clear is logged and the advance goes on, the server timing
@@ -3132,6 +3169,11 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 this.nextStartUnattended = false;
                 this.cancelCompletion();
                 this.startPlay(request, unattended);
+                return;
+            }
+            if (completion.shuffleAdvance !== undefined) {
+                show("ready", attempt.prompt?.next, false, "upNext.headingShuffle");
+                this.advanceNext(undefined, completion.shuffleAdvance.unattended);
                 return;
             }
             if (attempt.request.shuffleId !== undefined) {
@@ -3195,7 +3237,11 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 const next = refreshed.next;
                 completion.autoplays = next !== undefined;
                 show("ready", next, false, next === undefined ? "upNext.headingFinished" : "upNext.headingShuffle");
-                if (current() && next !== undefined && attempt.autoNext && !this.stillWatchingGated()) this.startAutoplay(completion);
+                // PlayerViewModel.beginNextUpPostroll: a pick whose card was up before the end advances at once; Keep Watching there holds it.
+                if (current() && next !== undefined && attempt.autoNext && !attempt.promptDismissed && !this.stillWatchingGated()) {
+                    if (attempt.prompt !== undefined) this.advanceNext(undefined, true);
+                    else this.startAutoplay(completion);
+                }
                 return;
             }
             const fileId = attempt.plan?.effectiveMediaFileId;
@@ -4077,6 +4123,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         const video = videoOptions(this.deps.avplay.setSpeed !== undefined, this.deps.avplay.setDisplayMethod !== undefined, plan.streamProtocol);
         const canSeek = this.watchPartyAdapter.canSeek;
         const shownPosition = watchParty ? (this.watchPartyHeldSeek?.target ?? attempt.sourceSeconds) : attempt.sourceSeconds;
+        const shuffle = attempt.request.shuffleId !== undefined;
+        const shuffleScopeLabel = shuffle ? attempt.prompt?.next?.shuffleScopeLabel ?? attempt.request.shuffleScopeLabel : undefined;
         const skipMarker = frozen || (watchParty && !canSeek)
             ? undefined
             : markerAt(
@@ -4101,9 +4149,12 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 countdown: this.promptCountdown(attempt, plan),
                 // Apple's nextUpCountdownTotalSeconds: fixed 10 s over credits, HUD threshold when opened by hand, else the prompt's length.
                 countdownTotal: attempt.offer.credits ? AUTOPLAY_COUNTDOWN_SECONDS : attempt.offer.manual ? MANUAL_COUNTDOWN_THRESHOLD_SECONDS : Math.max(1, attempt.promptSeconds),
-                status: attempt.prompt.loading === true || attempt.prompt.next !== undefined ? translate("upNext.heading") : translate("upNext.headingNothing"),
+                status: attempt.prompt.loading === true || attempt.prompt.next !== undefined ? translate(shuffle ? "upNext.headingShuffle" : "upNext.heading") : translate("upNext.headingNothing"),
                 ...(attempt.prompt.loading === true ? { loading: true as const } : {}),
                 ...(attempt.prompt.failed === true ? { failed: true as const } : {}),
+                ...(shuffle ? { shuffle: true as const } : {}),
+                ...(shuffleScopeLabel === undefined ? {} : { shuffleScopeLabel }),
+                ...(attempt.offer.shuffleError === undefined ? {} : { shuffleActionError: attempt.offer.shuffleError }),
             } }),
             resumePending: attempt.paused && attempt.pauseAfterSeek === false,
             transportCommandCount: attempt.transportCommandCount,
@@ -4167,7 +4218,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
 
     private promptCountdown(attempt: Attempt, plan: { durationSeconds: number | undefined }): number | undefined {
         const prompt = attempt.prompt;
-        if (prompt === undefined || prompt.loading === true || prompt.failed === true || prompt.fromDeck || prompt.next === undefined || !attempt.autoNext || this.stillWatchingGated()) return undefined;
+        if (prompt === undefined || prompt.loading === true || prompt.failed === true || prompt.fromDeck || prompt.next === undefined || !attempt.autoNext || attempt.offer.pickingAnother || this.stillWatchingGated()) return undefined;
         if (attempt.offer.credits) return attempt.offer.creditsCountdown;
         const remaining = (plan.durationSeconds ?? Infinity) - attempt.sourceSeconds;
         if (attempt.offer.manual && remaining >= MANUAL_COUNTDOWN_THRESHOLD_SECONDS) return undefined;
@@ -4181,7 +4232,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     }
 
     private updatePrompt(attempt: Attempt): void {
-        if (attempt.request.watchParty === true || attempt.request.shuffleId !== undefined) {
+        if (attempt.request.watchParty === true) {
             this.flushPendingRect(attempt);
             return;
         }
@@ -4216,10 +4267,12 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     }
 
     private beginDiscovery(attempt: Attempt): void {
-        if (attempt.offer.started || attempt.request.watchParty === true || attempt.request.shuffleId !== undefined) return;
+        const shuffle = attempt.request.shuffleId !== undefined;
+        // PlayerViewModel.beginNextUpPostroll: a Shuffle reads its announced pick when the card opens, and offers no On Deck.
+        if (attempt.offer.started || attempt.request.watchParty === true || (shuffle && !this.inPromptWindow(attempt))) return;
         attempt.offer.started = true;
-        attempt.offer.episodeLoading = attempt.request.episode === true;
-        attempt.offer.deckLoading = true;
+        attempt.offer.episodeLoading = attempt.request.episode === true || shuffle;
+        attempt.offer.deckLoading = !shuffle;
         void this.discover(attempt);
     }
 
@@ -4263,7 +4316,16 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                         if (live()) this.applyAutoNextRead(attempt, epoch, values.get(AUTO_NEXT_KEY)?.value === true);
                     } catch { if (live()) this.applyAutoNextRead(attempt, epoch, false); }
                 }
-                if (attempt.request.episode === true) {
+                const shuffleId = attempt.request.shuffleId;
+                if (shuffleId !== undefined) {
+                    // PlayerViewModel.shouldShowNextUpBeforeEnd: a pick with a later part plays it before the Shuffle moves on.
+                    const later = await nextShufflePart(read, attempt.request, attempt.plan?.effectiveMediaFileId ?? attempt.request.fileId);
+                    const next = later === undefined ? (await refreshShuffle(read, shuffleId, await capRead)).next : undefined;
+                    if (!live()) return;
+                    attempt.offer.episode = next;
+                    attempt.offer.episodeSettled = true;
+                    attempt.offer.episodeFailed = false;
+                } else if (attempt.request.episode === true) {
                     const fileId = attempt.plan?.effectiveMediaFileId;
                     if (fileId === undefined) throw new ApiError({ kind: "invalid_response", path: "playback_plan.effective_media_file_id" });
                     const next = await nextEpisode(read, attempt.request.contentId, fileId, attempt.request.seriesTitle, await capRead);
@@ -4288,7 +4350,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 }
             }
         }
-        if (part === "episode" || !live()) return;
+        if (part === "episode" || !live() || attempt.request.shuffleId !== undefined) return;
         try {
             const quality = await capRead;
             const deck = await readOnDeck(read, attempt.request.contentId, items => {
