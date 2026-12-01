@@ -1,0 +1,254 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ProfileSectionSetting, SectionOverride } from "../../src/contracts/v2/profileSections.ts";
+import { profileSectionOperations } from "../../src/api/profileSectionOperations.ts";
+import { displayedRows, footerActions, initialEditorState, nextSave, reduceEditor, rowOptions, type EditorAction, type RowsEditorState } from "../../src/ui/rowsEditorState.ts";
+
+function row(id: string, position: number, extra: Partial<ProfileSectionSetting> = {}): ProfileSectionSetting {
+    return { id, sectionType: "recently_added", title: id.toUpperCase(), defaultTitle: id.toUpperCase(), featured: false, itemLimit: 20, hidden: false, isCustom: false, customized: false, position, ...extra };
+}
+
+const A = row("a", 0);
+const B = row("b", 1);
+const C = row("c", 2);
+const H = row("h", 3, { hidden: true, customized: true });
+const MINE = row("mine", 4, { isCustom: true, customized: true, sectionType: "collection", title: "Mine", config: { user_collection_id: "col-1" } });
+const HIDDEN_OVERRIDE: SectionOverride = { id: "ovr-h", sectionId: "h", position: null, hidden: true, removed: false, sectionType: "", title: "", featured: null, itemLimit: null, isUserAdded: false, userSectionType: "", userTitle: "" };
+const MINE_OVERRIDE: SectionOverride = { id: "mine", sectionId: "", position: 4, hidden: false, removed: false, sectionType: "", title: "", featured: null, itemLimit: 20, isUserAdded: true, userSectionType: "collection", userTitle: "Mine", userConfig: { user_collection_id: "col-1" } };
+
+function run(state: RowsEditorState, ...actions: EditorAction[]): RowsEditorState {
+    return actions.reduce(reduceEditor, state);
+}
+
+function loaded(rows: readonly ProfileSectionSetting[] = [A, B, C, H, MINE], saved: readonly SectionOverride[] = [HIDDEN_OVERRIDE, MINE_OVERRIDE]): RowsEditorState {
+    return run(initialEditorState(), { type: "loaded", rows, saved });
+}
+
+const ids = (rows: readonly ProfileSectionSetting[]): string[] => rows.map(entry => entry.hidden ? `(${entry.id})` : entry.id);
+const counter = (): (() => string) => { let count = 0; return () => `new-${++count}`; };
+
+/** Sends the next save and lands it, as the controller does. */
+function save(state: RowsEditorState, outcome: EditorAction = { type: "saveSucceeded" }): RowsEditorState {
+    const pending = nextSave(state, counter());
+    assert.ok(pending !== undefined, "a save is due");
+    return run(state, { type: "saveStarted", save: pending }, outcome);
+}
+
+/** The PUT body the next save sends. */
+function body(state: RowsEditorState): unknown {
+    const pending = nextSave(state, counter());
+    assert.ok(pending !== undefined, "a save is due");
+    return profileSectionOperations.replaceProfileSectionOverrides(pending.overrides).body;
+}
+
+test("the editor opens loading with Done, then focuses the first visible row once rows load", () => {
+    const start = initialEditorState();
+    assert.equal(start.phase.kind, "loading");
+    assert.deepEqual(footerActions(start), ["done"]);
+    assert.deepEqual(start.focus, { zone: "footer", key: "done" });
+    const ready = loaded();
+    assert.deepEqual(ready.focus, { zone: "rows", key: "a" });
+    assert.deepEqual(footerActions(ready), ["hidden-rows", "done"]);
+    assert.deepEqual(footerActions(loaded([A, B])), ["done"], "Hidden Rows only while a row is hidden");
+});
+
+test("a failed load offers Retry and Done, and Retry reads again", () => {
+    const failed = run(initialEditorState(), { type: "loadFailed", message: "Server unreachable" });
+    assert.deepEqual(failed.phase, { kind: "failed", message: "Server unreachable" });
+    assert.deepEqual(footerActions(failed), ["retry", "done"]);
+    assert.deepEqual(failed.focus, { zone: "footer", key: "retry" });
+    const retried = run(failed, { type: "select" });
+    assert.equal(retried.phase.kind, "loading");
+    assert.equal(retried.saveError, undefined);
+    assert.deepEqual(run(retried, { type: "loaded", rows: [A, B], saved: [] }).focus, { zone: "rows", key: "a" });
+    assert.equal(run(failed, { type: "move", direction: "right" }, { type: "select" }).closed, true, "Done leaves a failed editor");
+});
+
+test("Up and Down walk the visible rows into the footer; Left and Right walk the footer; Up from the footer lands on the last row", () => {
+    let state = loaded();
+    state = run(state, { type: "move", direction: "up" });
+    assert.deepEqual(state.focus, { zone: "rows", key: "a" }, "Up at the first row stays");
+    state = run(state, { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "move", direction: "down" });
+    assert.deepEqual(state.focus, { zone: "rows", key: "mine" });
+    state = run(state, { type: "move", direction: "down" });
+    assert.deepEqual(state.focus, { zone: "footer", key: "hidden-rows" });
+    state = run(state, { type: "move", direction: "down" });
+    assert.deepEqual(state.focus, { zone: "footer", key: "hidden-rows" }, "Down in the footer stays");
+    state = run(state, { type: "move", direction: "right" });
+    assert.deepEqual(state.focus, { zone: "footer", key: "done" });
+    state = run(state, { type: "move", direction: "right" });
+    assert.deepEqual(state.focus, { zone: "footer", key: "done" });
+    state = run(state, { type: "move", direction: "left" }, { type: "move", direction: "up" });
+    assert.deepEqual(state.focus, { zone: "rows", key: "mine" });
+});
+
+test("Hidden Rows opens the hidden list into the rows zone and Select on a hidden row shows it", () => {
+    let state = run(loaded(), { type: "select", target: { zone: "footer", key: "hidden-rows" } });
+    assert.equal(state.hiddenExpanded, true);
+    assert.deepEqual(state.focus, { zone: "rows", key: "h" });
+    state = run(state, { type: "move", direction: "up" });
+    assert.deepEqual(state.focus, { zone: "rows", key: "mine" }, "hidden rows follow the visible rows");
+    state = run(state, { type: "select", target: { zone: "rows", key: "h" } });
+    assert.deepEqual(ids(state.rows), ["a", "b", "c", "h", "mine"]);
+    assert.deepEqual(state.focus, { zone: "rows", key: "h" });
+    assert.deepEqual(footerActions(state), ["done"]);
+});
+
+test("Select grabs a row, Up and Down slide it without saving, and Select drops it into a save", () => {
+    let state = run(loaded(), { type: "move", direction: "down" }, { type: "select" });
+    assert.deepEqual(state.grab, { id: "b", origin: 1, index: 1 });
+    state = run(state, { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "move", direction: "down" });
+    assert.deepEqual(state.grab, { id: "b", origin: 1, index: 3 }, "the slide stops at the last visible row");
+    assert.deepEqual(ids(displayedRows(state)), ["a", "c", "mine", "(h)", "b"], "the hidden row keeps its slot");
+    assert.equal(nextSave(state), undefined, "no save while grabbed");
+    state = run(state, { type: "move", direction: "left" }, { type: "playPause" });
+    assert.equal(state.options, undefined, "Row Options stay shut while grabbed");
+    state = run(state, { type: "select" });
+    assert.equal(state.grab, undefined);
+    assert.deepEqual(ids(state.rows), ["a", "c", "mine", "(h)", "b"]);
+    assert.deepEqual(state.focus, { zone: "rows", key: "b" });
+    assert.ok(nextSave(state) !== undefined);
+});
+
+test("Back cancels a grab without a save", () => {
+    const state = run(loaded(), { type: "select" }, { type: "move", direction: "down" }, { type: "back" });
+    assert.equal(state.grab, undefined);
+    assert.equal(state.leaving, false);
+    assert.deepEqual(ids(state.rows), ["a", "b", "c", "(h)", "mine"]);
+    assert.equal(nextSave(state), undefined);
+});
+
+test("Play/Pause and Right open Row Options on a row, which lists Apple's items, and Back closes them onto the row", () => {
+    const opened = run(loaded(), { type: "playPause" });
+    assert.equal(opened.options, "a");
+    assert.deepEqual(rowOptions(opened, "a"), [{ option: "toggle-visibility", enabled: true }, { option: "move-top", enabled: false }, { option: "move-bottom", enabled: true }]);
+    assert.deepEqual(rowOptions(opened, "mine").map(item => item.option), ["toggle-visibility", "move-top", "move-bottom", "delete"]);
+    assert.deepEqual(rowOptions(opened, "mine")[2], { option: "move-bottom", enabled: false });
+    assert.deepEqual(rowOptions(opened, "h"), [{ option: "toggle-visibility", enabled: true }]);
+    assert.deepEqual(run(opened, { type: "move", direction: "down" }).focus, { zone: "rows", key: "a" }, "the list ignores keys while Row Options are open");
+    const closed = run(opened, { type: "back" });
+    assert.equal(closed.options, undefined);
+    assert.equal(closed.leaving, false);
+    assert.deepEqual(closed.focus, { zone: "rows", key: "a" });
+    assert.equal(run(loaded(), { type: "move", direction: "right" }).options, "a");
+    assert.equal(run(loaded(), { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "playPause" }).options, undefined, "not from the footer");
+    assert.deepEqual(run(opened, { type: "chooseOption", option: "move-top" }), opened, "a disabled option does nothing");
+});
+
+test("Row Options hide, show, move to top, move to bottom and delete, each focusing where Apple does", () => {
+    const hide = run(loaded(), { type: "move", direction: "down" }, { type: "playPause" }, { type: "chooseOption", option: "toggle-visibility" });
+    assert.deepEqual(ids(hide.rows), ["a", "(b)", "c", "(h)", "mine"]);
+    assert.deepEqual(hide.focus, { zone: "rows", key: "a" });
+    assert.equal(hide.options, undefined);
+
+    const expanded = run(loaded(), { type: "select", target: { zone: "footer", key: "hidden-rows" } }, { type: "playPause" }, { type: "chooseOption", option: "toggle-visibility" });
+    assert.deepEqual(ids(expanded.rows), ["a", "b", "c", "h", "mine"]);
+    assert.deepEqual(expanded.focus, { zone: "rows", key: "h" });
+
+    const top = run(loaded(), { type: "select", target: { zone: "rows", key: "c" } }, { type: "back" }, { type: "playPause" }, { type: "chooseOption", option: "move-top" });
+    assert.deepEqual(ids(top.rows), ["c", "a", "b", "(h)", "mine"]);
+    assert.deepEqual(top.focus, { zone: "rows", key: "c" });
+
+    const bottom = run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" });
+    assert.deepEqual(ids(bottom.rows), ["b", "c", "mine", "(h)", "a"]);
+
+    const removed = run(loaded(), { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "move", direction: "up" }, { type: "move", direction: "down" }, { type: "playPause" }, { type: "chooseOption", option: "delete" });
+    assert.deepEqual(ids(removed.rows), ["a", "b", "c", "(h)"]);
+    assert.deepEqual(removed.focus, { zone: "rows", key: "a" });
+
+    const lastRow = run(loaded([MINE], [MINE_OVERRIDE]), { type: "playPause" }, { type: "chooseOption", option: "delete" });
+    assert.deepEqual(lastRow.focus, { zone: "footer", key: "done" }, "with no row left, Done");
+});
+
+test("each change writes the override set Apple writes", () => {
+    const base = loaded();
+    const hide = run(base, { type: "move", direction: "down" }, { type: "playPause" }, { type: "chooseOption", option: "toggle-visibility" });
+    assert.deepEqual(body(hide), { overrides: [
+        { id: "new-1", section_id: "b", position: null, hidden: true, removed: false, section_type: "", title: "", featured: null, item_limit: null, is_user_added: false, user_section_type: "", user_title: "", config: undefined, user_config: undefined },
+        { id: "ovr-h", section_id: "h", position: null, hidden: true, removed: false, section_type: "", title: "", featured: null, item_limit: null, is_user_added: false, user_section_type: "", user_title: "", config: undefined, user_config: undefined },
+        { id: "mine", section_id: undefined, position: 4, hidden: false, removed: false, section_type: "", title: "", featured: null, item_limit: 20, is_user_added: true, user_section_type: "collection", user_title: "Mine", config: undefined, user_config: { user_collection_id: "col-1" } },
+    ] });
+
+    const show = run(base, { type: "select", target: { zone: "footer", key: "hidden-rows" } }, { type: "select" });
+    assert.deepEqual(body(show), { overrides: [
+        { id: "ovr-h", section_id: "h", position: null, hidden: false, removed: false, section_type: "", title: "", featured: null, item_limit: null, is_user_added: false, user_section_type: "", user_title: "", config: undefined, user_config: undefined },
+        { id: "mine", section_id: undefined, position: 4, hidden: false, removed: false, section_type: "", title: "", featured: null, item_limit: 20, is_user_added: true, user_section_type: "collection", user_title: "Mine", config: undefined, user_config: { user_collection_id: "col-1" } },
+    ] });
+
+    const positioned = (overrides: unknown): [string, unknown, boolean][] => (overrides as { overrides: { section_id?: string; id: string; position: unknown; hidden: boolean }[] }).overrides.map(entry => [entry.section_id ?? entry.id, entry.position, entry.hidden]);
+    const reorder = run(base, { type: "select" }, { type: "move", direction: "down" }, { type: "select" });
+    assert.deepEqual(positioned(body(reorder)), [["b", 0, false], ["a", 1, false], ["c", 2, false], ["h", 3, true], ["mine", 4, false]]);
+    const top = run(base, { type: "select", target: { zone: "rows", key: "mine" } }, { type: "back" }, { type: "playPause" }, { type: "chooseOption", option: "move-top" });
+    assert.deepEqual(positioned(body(top)), [["mine", 0, false], ["a", 1, false], ["b", 2, false], ["h", 3, true], ["c", 4, false]]);
+    const bottom = run(base, { type: "playPause" }, { type: "chooseOption", option: "move-bottom" });
+    assert.deepEqual(positioned(body(bottom)), [["b", 0, false], ["c", 1, false], ["mine", 2, false], ["h", 3, true], ["a", 4, false]]);
+    const removed = run(base, { type: "select", target: { zone: "rows", key: "mine" } }, { type: "back" }, { type: "playPause" }, { type: "chooseOption", option: "delete" });
+    assert.deepEqual(positioned(body(removed)), [["h", null, true]], "the deleted row's override leaves the set");
+});
+
+test("saves run one at a time, each sending the latest rows, and a success becomes the new baseline", () => {
+    let state = run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" });
+    const first = nextSave(state, counter());
+    assert.ok(first !== undefined);
+    state = run(state, { type: "saveStarted", save: first });
+    assert.equal(nextSave(state), undefined, "nothing sends while a save is out");
+    state = run(state, { type: "move", direction: "up" }, { type: "playPause" }, { type: "chooseOption", option: "toggle-visibility" });
+    assert.deepEqual(ids(state.rows), ["b", "c", "(mine)", "(h)", "a"]);
+    state = run(state, { type: "saveSucceeded" });
+    assert.deepEqual(ids(state.baseline), ["b", "c", "mine", "(h)", "a"]);
+    assert.equal(state.changed, true);
+    const second = nextSave(state, counter());
+    assert.deepEqual(second?.rows, state.rows, "the next save carries the edit made meanwhile");
+});
+
+test("a refused save restores the last saved order and shows the error", () => {
+    let state = save(run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" }));
+    state = run(state, { type: "playPause" }, { type: "chooseOption", option: "move-top" });
+    assert.deepEqual(ids(state.rows), ["a", "b", "c", "(h)", "mine"]);
+    state = save(state, { type: "saveFailed", message: "Not allowed", uncertain: false });
+    assert.deepEqual(ids(state.rows), ["b", "c", "mine", "(h)", "a"], "back to the order the server holds");
+    assert.equal(state.saveError, "Not allowed");
+    assert.equal(nextSave(state), undefined, "nothing left to save");
+    assert.deepEqual(state.focus, { zone: "rows", key: "a" });
+    const cleared = run(state, { type: "playPause" }, { type: "chooseOption", option: "move-top" });
+    assert.equal(cleared.saveError, undefined, "the next change starts afresh");
+});
+
+test("a save whose answer was lost reads the layout again and keeps the error", () => {
+    let state = save(run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" }), { type: "saveFailed", message: "Network lost", uncertain: true });
+    assert.equal(state.phase.kind, "loading");
+    assert.equal(state.changed, true);
+    state = run(state, { type: "loaded", rows: [B, C, H, MINE, A], saved: [] });
+    assert.equal(state.phase.kind, "ready");
+    assert.equal(state.saveError, "Network lost");
+    assert.equal(nextSave(state), undefined);
+});
+
+test("Done and Back leave only once saves settle, and stay once to show a failure", () => {
+    let state = run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" });
+    const pending = nextSave(state, counter());
+    assert.ok(pending !== undefined);
+    state = run(state, { type: "saveStarted", save: pending }, { type: "back" });
+    assert.equal(state.leaving, true);
+    assert.equal(state.closed, false, "waits for the save");
+    assert.deepEqual(run(state, { type: "move", direction: "down" }).focus, state.focus, "keys wait too");
+    assert.equal(run(state, { type: "saveSucceeded" }).closed, true);
+
+    const failed = run(state, { type: "saveFailed", message: "Not allowed", uncertain: false });
+    assert.equal(failed.closed, false, "the failure shows first");
+    assert.equal(failed.leaving, false);
+    assert.equal(failed.saveError, "Not allowed");
+    assert.equal(run(failed, { type: "back" }).closed, true, "the next Back leaves");
+
+    const idle = run(loaded(), { type: "back" });
+    assert.equal(idle.closed, true);
+    assert.equal(idle.changed, false, "nothing saved, nothing to reload");
+    assert.equal(run(initialEditorState(), { type: "back" }).closed, true, "Back leaves while loading");
+});
+
+test("library pages write to their own scope", () => {
+    const spec = profileSectionOperations.replaceProfileSectionOverrides([], { kind: "library", libraryId: "7" });
+    assert.equal(spec.method, "PUT");
+    assert.equal(spec.path, "/profile/sections?scope=library&library_id=7");
+    assert.equal(spec.retry, "never");
+});
