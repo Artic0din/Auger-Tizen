@@ -135,14 +135,14 @@ test("a finished box-set row refreshes when the movie is marked watched, and Bac
     assert.equal(pending.length, 1, "a read still out is left alone");
     take(0)(answer(false));
     await settle();
-    assert.equal(row.detail?.items[0]?.played, false);
+    assert.equal(row.value?.items[0]?.played, false);
 
     row.start();
     await settle();
     assert.equal(pending.length, 2, "marking the movie watched rereads the finished row");
     take(1)(answer(true));
     await settle();
-    assert.equal(row.detail?.items[0]?.played, true, "the row shows the film as watched");
+    assert.equal(row.value?.items[0]?.played, true, "the row shows the film as watched");
 
     row.start();
     await settle();
@@ -157,8 +157,8 @@ test("a finished box-set row refreshes when the movie is marked watched, and Bac
     assert.equal(pending.length, held + 1, "Back starts that read once");
     take(held - 1)(answer(true));
     await settle();
-    assert.equal(row.detail?.items[0]?.played, true, "the cancelled answer does not replace the row");
+    assert.equal(row.value?.items[0]?.played, true, "the cancelled answer does not replace the row");
     take(held)(answer(false));
     await settle();
-    assert.equal(row.detail?.items[0]?.played, false);
+    assert.equal(row.value?.items[0]?.played, false);
 });

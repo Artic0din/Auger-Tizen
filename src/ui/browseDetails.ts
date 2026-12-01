@@ -678,7 +678,7 @@ export function itemView(detail: ItemDetail, seasons: readonly Season[], context
         cache,
         "boxSet",
         JSON.stringify([detail.id, context.baseUrl, posterScale, spoilers.hidesImages, spoilers.hidesOverviews, context.overlays ?? null, overlaySnapshot ?? null, context.seriesYears ?? null, context.continueWatching ?? null, language, catalogLanguage]),
-        [boxSet, boxSet?.detail, context.overlays, overlaySnapshot],
+        [boxSet, boxSet?.value, context.overlays, overlaySnapshot],
         () => {
             const movieRow = boxSet === undefined ? undefined : boxSetMovieRow(boxSet, detail.id, deferredContext);
             return movieRow === undefined ? { content: [], zones: [] } : { content: movieRow.content, zones: [movieRow.zone] };

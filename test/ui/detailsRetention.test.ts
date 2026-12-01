@@ -401,7 +401,7 @@ test("box-set rail rebuilds on an asset-only CardOverlayPrefs object replacement
                     };
                     const state = new DetailsState(detail, fakeSession, () => undefined, async () => undefined);
                     const boxSet = new BoxSetRowState(fakeSession, detail.id, async () => true, () => undefined);
-                    boxSet.detail = boxSetDetail;
+                    boxSet.value = boxSetDetail;
                     const ref = "b".repeat(64) + ".webp";
                     const basePrefs = parseOverlayPrefs({
                         version: 2,
