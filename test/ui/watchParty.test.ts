@@ -633,3 +633,63 @@ test("a rejoin refused because the party is gone moves focus to Start a party, n
         assert.ok(!(await focusTrail()).includes("code"), "the code field never took focus, so the TV keyboard stayed shut");
     } finally { await tv.page.context().close(); }
 });
+
+test("End party opens the hub on Start a party when the room closes over the socket before End answers, not the code field (#1048)", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    try {
+        const fake = await start(tv);
+        await tv.eventually(async () => (await menuTitles(tv)).includes("Watch Party"), "entry offered");
+        await openHub(tv);
+        await button(tv, "create").click();
+        await tv.page.locator('.browse[data-view="watchParty:lobby"]').waitFor();
+        await tv.eventually(async () => fake.sockets.length === 1, "the room socket opens");
+        const roomPath = tv.fake.requests.find(request => /^\/watch-together\/rooms\/[^/]+\/ws-ticket$/.test(request.path))?.path.replace(/\/ws-ticket$/, "") ?? "";
+        await button(tv, "options").click();
+        await button(tv, "end").click();
+        const ending = tv.fake.hold(roomPath);
+        const focusTrail = await recordFocus(tv);
+        await button(tv, "confirm-end").click();
+        await tv.eventually(async () => tv.fake.requests.some(request => request.method === "DELETE" && request.path === roomPath), "End party sent");
+        fake.push({ type: "room_closed", reason: "host_closed" });
+        await tv.page.locator('.browse[data-view="watchParty:hub"]').waitFor();
+        await afterPaint(tv);
+        assert.equal(await tv.focused(), "create", "the hub opens on Start a party while End party still runs");
+        ending.release();
+        await tv.eventually(async () => tv.pendingReplies === 0, "End party answered");
+        await afterPaint(tv);
+        assert.equal(await tv.focused(), "create");
+        assert.ok(!(await focusTrail()).includes("code"), "the code field never took focus, so the TV keyboard stayed shut");
+    } finally { await tv.page.context().close(); }
+});
+
+for (const { remembered, opening } of [{ remembered: false, opening: "create" }, { remembered: true, opening: "rejoin" }] as const) {
+    test(`reopening Watch Party while Start a party still runs opens on ${opening}, not the code field${remembered ? ", with a remembered room" : ""} (#1048)`, async () => {
+        const tv = await openTv(browser, { app: "browse" });
+        try {
+            const fake = await start(tv);
+            await tv.eventually(async () => (await menuTitles(tv)).includes("Watch Party"), "entry offered");
+            await openHub(tv);
+            if (remembered) await leaveForRejoin(tv, fake);
+            const creates = (): number => tv.fake.requests.filter(request => request.method === "POST" && request.path === "/watch-together/rooms").length;
+            const joins = (): number => tv.fake.requests.filter(request => request.path === "/watch-together/join").length;
+            const before = { creates: creates(), joins: joins() };
+            const creating = tv.fake.hold("/watch-together/rooms");
+            await button(tv, "create").click();
+            await tv.eventually(async () => await button(tv, "create").getAttribute("aria-disabled") === "true", "create running");
+            await tv.remote(10009);
+            await tv.page.locator('.browse[data-view="home"]').waitFor();
+            const focusTrail = await recordFocus(tv);
+            await button(tv, "profiles").click();
+            await button(tv, "watch-party").click();
+            await tv.page.locator('.browse[data-view="watchParty:hub"]').waitFor();
+            await afterPaint(tv);
+            assert.equal(await tv.focused(), opening, "the reopened hub lands where it opens with nothing running");
+            await tv.page.keyboard.press("Enter");
+            await afterPaint(tv);
+            assert.deepEqual({ creates: creates(), joins: joins() }, { creates: before.creates + 1, joins: before.joins }, "Select on the disabled button sends nothing");
+            creating.release();
+            await tv.eventually(async () => tv.pendingReplies === 0, "the create answered");
+            assert.ok(!(await focusTrail()).includes("code"), "the code field never took focus, so the TV keyboard stayed shut");
+        } finally { await tv.page.context().close(); }
+    });
+}
