@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.22.4] - 2026-12-01
+
+### Fixes
+
+- **Test**: Run only the named specs in run-ui-tests ([#1036](https://github.com/Artic0din/Auger-Tizen/pull/1036), [`3a7bc746`](https://github.com/Artic0din/Auger-Tizen/commit/3a7bc746))
+
 ## [0.22.3] - 2026-12-01
 
 ### Fixes
