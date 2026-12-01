@@ -65,22 +65,24 @@ collectionsTest("several collections show an Also in row after the box set, each
     assert.equal(titles[titles.indexOf("Also in") - 1], "Harry Potter Collection", titles.join(", "));
     const related = titles.indexOf("Related Movies");
     assert.ok(related === -1 || titles.indexOf("Also in") < related, `Also in comes before Related Movies: ${titles.join(", ")}`);
+    const card = await tv.page.locator(`${ROW} .browse-art`).first().boundingBox();
+    assert.equal(Math.round(card?.width ?? 0), 220);
+    assert.equal(Math.round(card?.height ?? 0), 330);
     // TVCollectionPosterCard focuses as TVMediaCard does, like the box set row's cards: the tile stays clear under its caption.
     const focusedLook = async (selector: string): Promise<{ background: string; title: string; count: string | undefined }> => {
         await tv.page.locator(selector).first().focus();
         await tv.jump(500);
         return tv.page.locator(selector).first().evaluate(node => {
+            // The caption's focus colour is a CSS transition on the wall clock, which tv.jump does not advance.
+            for (const animation of node.getAnimations({ subtree: true })) animation.finish();
             const count = node.querySelector(".browse-card-subtitle");
             return { background: getComputedStyle(node).backgroundColor, title: getComputedStyle(node.querySelector(".browse-card-title")!).color, count: count === null ? undefined : getComputedStyle(count).color };
         });
     };
     const boxSetCard = await focusedLook(".box-set-row:not(.item-collections-row) .browse-card");
     const collectionCard = await focusedLook(`${ROW} .browse-card`);
-    assert.equal(collectionCard.background, "rgba(0, 0, 0, 0)", "no white tile behind the caption");
+    assert.deepEqual(collectionCard, { background: "rgba(0, 0, 0, 0)", title: "rgb(255, 255, 255)", count: "rgba(255, 255, 255, 0.92)" }, "a clear tile under the focused white caption");
     assert.deepEqual(collectionCard, { background: boxSetCard.background, title: boxSetCard.title, count: boxSetCard.count });
-    const card = await tv.page.locator(`${ROW} .browse-art`).first().boundingBox();
-    assert.equal(Math.round(card?.width ?? 0), 220);
-    assert.equal(Math.round(card?.height ?? 0), 330);
     await tv.page.locator(`${ROW} [data-focus="collection:library:01J9Z8C3W4R5T6Y7U8I9O0P1Q2"]`).click();
     await tv.page.locator(".browse-title", { hasText: "Crime classics" }).waitFor();
     const read = tv.fake.requests.filter(request => request.path.startsWith("/catalog/query")).at(-1)?.body as Record<string, unknown>;
