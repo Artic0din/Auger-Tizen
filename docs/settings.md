@@ -242,7 +242,7 @@ Right on a row with a chevron opens its submenu and Left or Back leaves it onto 
   - **Next Up Mode** (`ui.next_up_mode`) opens a submenu of With Continue Watching and Separate Row; choosing one saves it and closes Options.
   - **New Releases First** (`ui.next_up_new_releases_first`) and **Hide Watched Items** (`home.hide_watched_items`) switch at Select and keep Options open.
   - Each row is dimmed whenever Settings would dim its own rows: before Settings has read the profile's settings, while a settings change is out or awaiting Retry, or when the server's contract does not offer the key.
-    While a change is out, the rows stay focusable but ignore presses, as Settings' own rows do (`skipDisabled: !state.busy`), so Options opened meanwhile still open on Next Up Mode.
+    While Settings is busy (its first read, or a change that is out), the rows stay focusable but ignore presses, as Settings' own rows do (`skipDisabled: !state.busy`), so Options opened meanwhile still open on Next Up Mode.
     The manifest lists `home.hide_watched_items` for other platforms only; Apple TV edits it, so Tizen offers it as a profile setting too.
   - After a Settings error, a Retry row heads Options with the error under it.
 - **Reset to Server Default** opens Apple's confirmation submenu, Reset Layout, which sends `resetProfileSectionOverrides` (`DELETE /profile/sections?scope=`).
