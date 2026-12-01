@@ -2878,7 +2878,10 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             const request = this.liveNext(attempt, selected);
             if (request === undefined) return;
             // PlayerViewModel.playNextShufflePick: the pick ends, then the Shuffle advances as from the finished card.
-            if (attempt.request.shuffleId !== undefined) { this.beginCompletion(attempt, { unattended }); return; }
+            if (attempt.request.shuffleId !== undefined) {
+                if (!attempt.offer.pickingAnother) this.beginCompletion(attempt, { unattended });
+                return;
+            }
             if (unattended) this.stillWatching.recordAutoAdvance();
             this.beginCompletion(attempt);
             this.nextStart = request;
