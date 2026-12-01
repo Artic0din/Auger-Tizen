@@ -1061,3 +1061,42 @@ test("guests in a host-pick lobby can focus and scroll other members' suggestion
         assert.deepEqual(fake.roomChanges, [], "cannot queue as a guest");
     } finally { await tv.page.context().close(); }
 });
+
+declare global { interface Window { keptLobby: Record<string, Element | null> } }
+
+test("the lobby keeps unchanged controls through a room change, and a focused option row updates in place and sends what it shows (#1061)", async () => {
+    const { tv, fake } = await inLobby();
+    try {
+        const keep = (keys: readonly string[]): Promise<void> => tv.page.evaluate(keys => {
+            window.keptLobby = Object.fromEntries(keys.map(key => [key, document.querySelector(`[data-focus="${key}"]`)]));
+        }, keys);
+        const replaced = (): Promise<string[]> => tv.page.evaluate(() => Object.entries(window.keptLobby)
+            .filter(([key, element]) => element === null || element !== document.querySelector(`[data-focus="${key}"]`))
+            .map(([key]) => key));
+        const focusedIsKept = (key: string): Promise<boolean> => tv.page.evaluate(key => document.activeElement === window.keptLobby[key], key);
+
+        assert.equal(await tv.focused(), "choose");
+        await keep(["choose", "lobby-code", "options", "invite"]);
+        fake.guestReady = true;
+        fake.snapshot();
+        await tv.eventually(async () => await tv.page.locator('.watch-party-seat[data-state="ready"]').count() === 2, "the guest's seat shows ready");
+        assert.deepEqual(await replaced(), [], "a seat change leaves the lobby's controls as the same elements");
+        assert.equal(await focusedIsKept("choose"), true);
+
+        await button(tv, "options").click();
+        await view(tv, "watchParty:options").waitFor();
+        for (const [key, values] of [["mode", ["Everyone votes", "Host chooses"]], ["policy", ["Guests can play and pause", "Host only"]]] as const) {
+            await button(tv, key).focus();
+            await keep([key, "leave", "close"]);
+            for (const shown of values) {
+                await tv.page.keyboard.press("Enter");
+                await tv.eventually(async () => (await button(tv, key).locator(".watch-party-option-value").textContent()) === shown, `${key} shows ${shown}`);
+                assert.deepEqual(await replaced(), [], `${key} updates in place as it shows ${shown}, and the other rows stay`);
+                assert.equal(await focusedIsKept(key), true);
+            }
+        }
+        assert.deepEqual(fake.roomChanges.filter(change => change.call === "PATCH /selection-mode").map(change => change.body?.selection_mode), ["vote", "host_pick"], "Who chooses sends the opposite of what it shows");
+        assert.deepEqual(fake.roomChanges.filter(change => change.call === "PATCH /policy").map(change => change.body?.guest_control_policy), ["guest_play_pause", "host_only"], "Playback controls sends the opposite of what it shows");
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
