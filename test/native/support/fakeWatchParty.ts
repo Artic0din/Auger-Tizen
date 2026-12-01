@@ -78,7 +78,6 @@ export class FakeWatchParty extends FakeRequests {
     readonly ticketTokens: (string | undefined)[] = [];
     /** Sam is in the room; false for a host waiting for someone to join. */
     guestJoined = true;
-    /** Sam's account; "1" makes Sam another profile on the owner's account. */
     guestUserId = "2";
     generation = 1;
     /** The vote room's ballot, oldest first. */
