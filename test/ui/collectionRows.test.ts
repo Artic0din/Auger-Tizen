@@ -97,6 +97,23 @@ test("a server collection opens in its library and a personal collection opens o
     assert.equal(await tv.focused(), "collection:user:u1");
 }));
 
+test("a focused collection card on Home keeps a clear tile under the focused title card's caption colours", () => open(withRow(), async tv => {
+    const focusedLook = async (selector: string): Promise<{ background: string; title: string; subtitle: string | undefined }> => {
+        await tv.page.locator(selector).first().focus();
+        await tv.jump(500);
+        return tv.page.locator(selector).first().evaluate(node => {
+            // The caption's focus colour is a CSS transition on the wall clock, which tv.jump does not advance.
+            for (const animation of node.getAnimations({ subtree: true })) animation.finish();
+            const subtitle = node.querySelector(".browse-card-subtitle");
+            return { background: getComputedStyle(node).backgroundColor, title: getComputedStyle(node.querySelector(".browse-card-title")!).color, subtitle: subtitle === null ? undefined : getComputedStyle(subtitle).color };
+        });
+    };
+    const titleCard = await focusedLook('[data-section="recent/12"] .browse-card');
+    const collectionCard = await focusedLook('[data-section="franchises"] [data-focus="collection:library:c1"]');
+    assert.deepEqual(collectionCard, { background: "rgba(0, 0, 0, 0)", title: "rgb(255, 255, 255)", subtitle: "rgba(255, 255, 255, 0.92)" }, "a clear tile under the focused white caption");
+    assert.deepEqual(collectionCard, titleCard);
+}));
+
 test("a focused collection card previews itself in the Home hero and reads no title detail", () => open(withRow(), async tv => {
     const detailReads = (since: number): string[] => tv.fake.requests.slice(since).map(request => request.path).filter(path => path.startsWith("/catalog/items/"));
     const before = tv.fake.requests.length;
