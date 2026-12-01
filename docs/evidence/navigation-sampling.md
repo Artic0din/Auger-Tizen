@@ -172,7 +172,7 @@ An automatic incident inside that window is dropped without a send.
 Wait 15 minutes between automatic checks.
 The cooldown is held in memory, so a reload also resets it, along with any captured evidence.
 Each automatic incident is also sent once per app version, and that record survives reloads in `localStorage["auger.diagnostics.autoSent"]`.
-Remove that key before repeating an identical incident, and again when the checks end.
+The app reads that key only at startup, so remove it and reload before repeating an identical incident, and again when the checks end.
 Manual sends have no cooldown, but resending an unchanged report shows the earlier report ID instead of sending again.
 
 | Check | Steps on the TV | Expected |
@@ -209,7 +209,9 @@ The overhead gate was inconclusive at 10 and at 20 repeats, so the protocol keep
 Reports keep showing `Sampling off` for long tasks and the frame estimate.
 A maintainer can still turn the gate on for one TV with the console commands above.
 
-All runs used the S95C (`QA77S95CAWXXY`, firmware `T-PTMCUABC-0090-2220.4`, Tizen 9.0, 4 cores, 2 GB), the Test profile, the same Home content and reduced motion off.
+All runs used the S95C (`QA77S95CAWXXY`, firmware `T-PTMCUABC-0090-2220.4`, Tizen 9.0, 4 cores, 2 GB), the Test profile and the same Home content.
+Profile isolation also used one temporary profile.
+The 30 Nov runs had reduced motion off.
 Full logs are in the [30 Nov](https://github.com/Artic0din/Auger-Tizen/issues/872#issuecomment-7257707560) and 1 Dec ([checks](https://github.com/Artic0din/Auger-Tizen/issues/872#issuecomment-7298000279), [profile isolation](https://github.com/Artic0din/Auger-Tizen/issues/872#issuecomment-7299797756)) comments on #872.
 
 ### Part 1: overhead gate
