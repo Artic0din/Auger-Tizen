@@ -1011,6 +1011,25 @@ test("WatchPartyRoomPanel keeps unchanged controls and rows when something else 
         await tv.remote(RIGHT);
         await tv.eventually(async () => (await line.textContent()) !== opening, "focusing the next episode after a redraw updates the line on screen");
         assert.equal(await panel.locator(".watch-party-episodes-line").count(), 1);
+        await button(tv, "season:2").click();
+        await tv.eventually(async () => (await panel.locator('.watch-party-season-tab[aria-pressed="true"]').textContent()) === "Season 2", "the chosen season shows as pressed with its label unchanged");
+        assert.equal(await button(tv, "season:1").getAttribute("aria-pressed"), "false");
+
+        await tv.remote(BACK);
+        await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:picker:shelves"]').waitFor();
+        await tv.remote(BACK);
+        await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:lobby"]').waitFor();
+        party.togetherNextUp = { content_id: "episode:s1e13", season_number: 1, episode_number: 3, title: "Harbor Lights chapter 1.3", member_count: 2 };
+        const pickerPath = tv.fake.requests.find(request => request.path.endsWith("/picker"))?.path ?? "";
+        const shelvesRead = tv.fake.hold(pickerPath);
+        await button(tv, "change").click();
+        await panel.locator('[data-focus="series:s1"]').first().waitFor();
+        shelvesRead.release();
+        await tv.eventually(async () => tv.pendingReplies === 0, "the shelves read again");
+        await afterPaint(tv);
+        await panel.locator('[data-focus="series:s1"]').first().click();
+        await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:choice"]').waitFor();
+        assert.match(await panel.locator(".watch-party-choice-facts").textContent() ?? "", /^S1 · E3 · /, "a kept card opens the group's next episode as it is now");
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();

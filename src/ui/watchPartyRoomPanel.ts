@@ -144,12 +144,11 @@ function keepUnchangedNodes(shown: readonly HTMLElement[], view: View): { readon
 
 function adopt(element: Element): Element {
     drawn.set(element, { markup: element.outerHTML, shell: shellOf(element) });
-    // Only parts that hold controls are reconciled below their own level, so only their children are compared later.
+    // Mirrors reconcile's guard: only a part that holds controls has its children compared on the next draw.
     if (!element.matches("[data-focus]") && hasControl(element)) for (const child of element.children) adopt(child);
     return element;
 }
 
-/** Keeps what was drawn the same and reconciles a changed part that holds controls in place, so its unchanged controls stay put. */
 function reconcile(live: Element, fresh: Element, kept: Map<Element, HTMLElement>): Element {
     if (live === fresh) return live;
     const before = drawn.get(live);
@@ -162,8 +161,7 @@ function reconcile(live: Element, fresh: Element, kept: Map<Element, HTMLElement
             return live;
         }
     }
-    // A control keeps the listeners of the draw it came from, and so may a part without controls (an image's fallback),
-    // so either is kept whole or replaced.
+    // Controls and control-free parts (an image's fallback) carry listeners from their own draw, so they are kept whole or replaced, never patched.
     if (before?.shell !== shellOf(fresh) || fresh.matches("[data-focus]") || !hasControl(live) || !hasControl(fresh)) return adopt(fresh);
     reconcileChildren(live, fresh, kept);
     drawn.set(live, { markup, shell: before.shell });

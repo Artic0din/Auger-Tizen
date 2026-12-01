@@ -75,12 +75,17 @@ export function pickerView({ hub, baseUrl }: PickerContext): View {
         const cards = shelf.entries.map(entry => cardItem(entry.card, {
             baseUrl, posterWidth: 220, seriesYears: true,
             cardDestination: card => ({ kind: "item" as const, id: card.id, title: card.title }),
-            open: () => { open(hub, entry.card, entry.nextUp ?? nextUpFor(hub, entry.card.id)); },
+            // The room panel can keep a card across draws, so a press reads its shelf's entry as it is now.
+            open: () => {
+                const current = hub.state.shelves.find(candidate => candidate.id === shelf.id)?.entries.find(candidate => candidate.card.id === entry.card.id) ?? entry;
+                open(hub, current.card, current.nextUp ?? nextUpFor(hub, current.card.id));
+            },
         })).filter((card): card is FocusItem => card !== undefined);
         if (cards.length === 0) continue;
         firstShelf ??= cards[0];
         zones.push({ id: `shelf:${shelf.id}`, layout: "row", spatial: true, items: cards });
         const block = el("section", "browse-section watch-party-shelf watch-party-ui");
+        block.setAttribute("data-shelf", shelf.id);
         block.append(el("h2", "browse-section-title", shelf.title()), zoneNode("browse-row", cards));
         content.push(block);
     }
@@ -374,7 +379,7 @@ export function episodesView({ hub, baseUrl, spoilers = NO_SPOILERS }: PickerCon
         series, episode, baseUrl, spoilers,
         () => { hub.show({ kind: "choice", choice: choiceFromEpisode(series, episode), from: { kind: "episodes", series, season, ...(from === undefined ? {} : { from }), initialEpisodeId: episode.id } }); },
         card => {
-            // The room panel can keep a card across draws that replace the hero, so write the hero on screen.
+            // The room panel may keep this card while replacing the hero, so look the hero up instead of using lineNode/overviewNode.
             const page = card.closest(".watch-party-episodes");
             const line = page?.querySelector(".watch-party-episodes-line");
             const overview = page?.querySelector(".watch-party-episodes-overview");
