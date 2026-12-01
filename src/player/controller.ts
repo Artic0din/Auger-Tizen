@@ -362,6 +362,8 @@ const SCREEN = { width: 1920, height: 1080 };
 const MANUAL_COUNTDOWN_THRESHOLD_SECONDS = 100;
 /** The countdown after a video ends before the next one starts (Apple's `nextUpCountdownDefaultSeconds`). */
 export const AUTOPLAY_COUNTDOWN_SECONDS = 10;
+/** PlayerViewModel.updateNextUpCountdownForActivePlayback: this little of the plan left plays the next item. */
+const NEXT_UP_END_SECONDS = 0.35;
 
 type TrackInfo = { readonly state: "loading" | "failed" } | { readonly state: "ready"; readonly versions: readonly FileVersionTracks[] };
 
@@ -4263,6 +4265,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             if (!attempt.offer.manual && !attempt.offer.credits) this.clearPrompt(attempt);
             else if (attempt.prompt === undefined) this.publishOffer(attempt);
             else this.paintRect(attempt);
+            this.advanceAtPlanEnd(attempt);
             return;
         }
         if (attempt.promptDismissed || attempt.hidden || attempt.busy) {
@@ -4285,7 +4288,15 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 this.retryDeck(attempt);
             }
             this.publishOffer(attempt);
+            this.advanceAtPlanEnd(attempt);
         }
+    }
+
+    /** A countdown that reaches the plan's end plays the next item without waiting for the stream to complete. */
+    private advanceAtPlanEnd(attempt: Attempt): void {
+        const duration = attempt.plan?.durationSeconds;
+        if (attempt.plan === undefined || duration === undefined || duration <= 0 || attempt.prompt === undefined || attempt.offer.credits || attempt.hidden || attempt.busy || this.promptCountdown(attempt, attempt.plan) === undefined) return;
+        if (duration - attempt.sourceSeconds <= NEXT_UP_END_SECONDS) this.advanceNext(undefined, true);
     }
 
     private beginDiscovery(attempt: Attempt): void {
@@ -4313,7 +4324,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
 
     private reportPosition(attempt: Attempt): number {
         const duration = attempt.plan?.durationSeconds;
-        return attempt.prompt !== undefined && duration !== undefined && (attempt.offer.credits || (attempt.promptSeconds > 0 && duration - attempt.sourceSeconds >= 0 && duration - attempt.sourceSeconds <= attempt.promptSeconds)) ? duration : attempt.sourceSeconds;
+        return attempt.prompt !== undefined && duration !== undefined && (attempt.offer.credits || this.inPromptWindow(attempt)) ? duration : attempt.sourceSeconds;
     }
 
     /** The Resolution cap that ranks the next pick. A cap read still in flight is waited for; a failed one reads as no cap. */

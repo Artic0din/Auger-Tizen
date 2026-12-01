@@ -496,11 +496,10 @@ test("Play Next Up on the pre-end Shuffle card ends the pick, advances the Shuff
 });
 
 // S95C at 3cc99e8a: AVPlay's last position lands past the plan's duration (1445 s played of a 1444 s plan).
-test("a last position past the plan's duration keeps the pre-end card, so the end advances the Shuffle at once (#1026)", async () => {
+test("a last position past the plan's duration advances the Shuffle once, with no second countdown (#1026)", async () => {
     const r = await shufflePreEnd(true);
     r.avplay.tick((r.durationSeconds + 0.6) * 1000);
     await r.h.clock.advance(0);
-    assert.equal(upNext(r).next?.contentId, "movie-2", "the card stays up past the end");
     r.avplay.listener?.onstreamcompleted();
     for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
     assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1);
@@ -518,6 +517,106 @@ test("a last position past the plan's duration keeps Keep Watching's dismissal, 
     for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
     assert.equal(completion(r).countdown, undefined);
     assert.equal(r.h.fake.requests.some(request => request.path === "/shuffles/sh1/advance"), false);
+    r.controller.destroy();
+});
+
+// silo-apple b4da090b: PlayerViewModel.updateNextUpCountdownForActivePlayback plays the next item once 0.35 s or less of the plan is left.
+async function episodeNearEnd(autoNext: boolean): Promise<Rig & { readonly durationSeconds: number }> {
+    const r = await autoplayRig(autoNext);
+    await playMovie(r, EPISODE);
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.durationSeconds !== undefined);
+    r.avplay.tick((view.durationSeconds - 20) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(upNext(r).next?.contentId, "episode:s1e13");
+    return { ...r, durationSeconds: view.durationSeconds };
+}
+
+test("a next episode's pre-end countdown reaching the plan's end starts it without waiting for the stream to end (#1051)", async () => {
+    const r = await episodeNearEnd(true);
+    r.avplay.tick((r.durationSeconds - 0.5) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 1, "half a second left still counts down");
+    r.avplay.tick((r.durationSeconds - 0.3) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 2, "the next episode starts");
+    assert.equal(bodies(r.h, "/start")[1]?.file_id, "43");
+    r.controller.destroy();
+});
+
+test("a pre-end card over media longer than the plan starts the next episode at the plan's end, not at the stream's (#1051)", async () => {
+    const r = await episodeNearEnd(true);
+    r.avplay.tick((r.durationSeconds + 30) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 2);
+    r.controller.destroy();
+});
+
+test("a handoff after the position jumps past the plan's end reports the plan's duration, not the position (#1051)", async () => {
+    const r = await autoplayRig(true);
+    const id = await playMovie(r, EPISODE);
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.durationSeconds !== undefined);
+    r.avplay.tick((view.durationSeconds - 20) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    r.avplay.tick((view.durationSeconds + 30) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 2);
+    assert.deepEqual(bodies(r.h, `/playback/${id}`).map(body => body.position), [view.durationSeconds], "the final STOP reports the duration");
+    assert.ok(bodies(r.h, "/progress").every(body => body.position === view.durationSeconds), "progress inside the window reports the duration");
+    r.controller.destroy();
+});
+
+test("with Auto-play off or after Keep Watching the plan's end starts nothing before the stream ends (#1051)", async () => {
+    for (const keepWatching of [false, true]) {
+        const r = await episodeNearEnd(keepWatching);
+        if (keepWatching) {
+            r.controller.keepWatching();
+            await r.h.clock.advance(0);
+        }
+        r.avplay.tick((r.durationSeconds - 0.1) * 1000);
+        for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+        assert.equal(bodies(r.h, "/start").length, 1, keepWatching ? "Keep Watching holds the advance" : "Auto-play off holds the advance");
+        r.controller.destroy();
+    }
+});
+
+test("a Show Up Next card opened with Up Next timing at the end starts the next episode at the plan's end (#1051)", async () => {
+    const r = await autoplayRig(true, 0);
+    await playMovie(r, EPISODE);
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.durationSeconds !== undefined);
+    r.avplay.tick((view.durationSeconds - 50) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    r.controller.showUpNext();
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(upNext(r).countdown, 50);
+    r.avplay.tick((view.durationSeconds - 0.3) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 2, "the next episode starts");
+    r.controller.destroy();
+});
+
+test("a Show Up Next card on a plan with a zero duration starts nothing on its own (#1051)", async () => {
+    const r = await autoplayRig(true);
+    r.server.next.push({ durationSeconds: 0 });
+    await playMovie(r, EPISODE);
+    r.avplay.tick(100000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    r.controller.showUpNext();
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    r.avplay.tick(101000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 1);
+    r.controller.destroy();
+});
+
+test("a Shuffle pick's pre-end countdown reaching the plan's end advances the Shuffle once (#1051)", async () => {
+    const r = await shufflePreEnd(true);
+    r.avplay.tick((r.durationSeconds - 0.3) * 1000);
+    for (let step = 0; step < 12; step++) await r.h.clock.advance(0);
+    assert.equal(r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/advance").length, 1);
+    assert.equal(bodies(r.h, "/start").length, 2);
     r.controller.destroy();
 });
 
