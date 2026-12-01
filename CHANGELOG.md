@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.26.0] - 2026-12-01
+
+### Features
+
+- **Home**: Add rows and Home options in the rows editor ([#1050](https://github.com/Artic0din/Auger-Tizen/pull/1050), [`d056e784`](https://github.com/Artic0din/Auger-Tizen/commit/d056e784))
+
 ## [0.25.3] - 2026-12-01
 
 ### Fixes
