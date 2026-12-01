@@ -94,6 +94,8 @@ export interface PersonalChange {
  * that hold until Discard Held Change has read what the server now holds.
  */
 type RatingSync = { readonly kind: "idle" | "held" | "reloading" } | { readonly kind: "writing"; queued?: { readonly score: number | undefined } };
+/** How a run of rating writes ended. `dropped`: a change of profile ended it, so nothing is shown or sent for it. */
+type RatingOutcome = "applied" | "refused" | "held" | "dropped";
 
 /** TVDetailActionRow.ratingMessageDuration. */
 const RATING_MESSAGE_MS = 3000;
@@ -201,6 +203,9 @@ export class DetailsState {
     userRating: number | undefined;
     private confirmedRating: number | undefined;
     private ratingSync: RatingSync = { kind: "idle" };
+    private ratingWrite: Promise<RatingOutcome> | undefined;
+    /** The earlier page of this title whose write run this page waits on; its queue is the title's one queue. */
+    private ratingLead: DetailsState | undefined;
     /** Bumped by every rating change, so a Details read sent before it cannot put the older rating back. */
     ratingRevision = 0;
     readonly ratingEditor = new RatingEditor();
@@ -315,13 +320,20 @@ export class DetailsState {
         }
         this.ratingRevision++;
         this.showRating(score);
+        const lead = this.ratingLead;
+        if (lead !== undefined && lead.ratingSync.kind === "writing") {
+            lead.ratingSync.queued = { score };
+            lead.ratingRevision++;
+            lead.showRating(score);
+            return;
+        }
         if (this.ratingSync.kind === "writing") { this.ratingSync.queued = { score }; return; }
         this.ratingSync = { kind: "writing" };
-        void this.sendRatings(score);
+        this.ratingWrite = this.sendRatings(score);
     }
 
     /** Not tied to the page's controller: a screen opened over the page must not cut the write off. Only a change of profile drops it. */
-    private async sendRatings(score: number | undefined): Promise<void> {
+    private async sendRatings(score: number | undefined): Promise<RatingOutcome> {
         const id = this.detail.id;
         const authority = this.session.authorityGeneration;
         let next = score;
@@ -333,11 +345,7 @@ export class DetailsState {
                     const dropped = this.session.authorityGeneration !== authority;
                     // MutationDelivery.unconfirmed: no answer may still mean the write landed, so it is held, not re-sent.
                     const held = !dropped && this.presentsAlerts && error instanceof ApiError && (error.failure.kind === "timeout" || error.failure.kind === "network");
-                    this.ratingSync = { kind: held ? "held" : "idle" };
-                    this.showRating(this.confirmedRating);
-                    if (!dropped && this.presentsAlerts) this.alert = held ? heldAlert("rating") : ITEM_UPDATE_FAILED;
-                    this.changed();
-                    return;
+                    return this.settleRatingFailure(dropped ? "dropped" : held ? "held" : "refused");
                 }
                 this.confirmedRating = next;
                 this.detail = { ...this.detail, userRating: next };
@@ -350,12 +358,49 @@ export class DetailsState {
         }
         this.ratingSync = { kind: "idle" };
         this.changed();
+        return "applied";
+    }
+
+    /** Puts the confirmed rating back and drops any queued value. */
+    private settleRatingFailure(outcome: Exclude<RatingOutcome, "applied">): RatingOutcome {
+        this.ratingSync = { kind: outcome === "held" ? "held" : "idle" };
+        this.showRating(this.confirmedRating);
+        if (outcome !== "dropped" && this.presentsAlerts) this.alert = outcome === "held" ? heldAlert("rating") : ITEM_UPDATE_FAILED;
+        this.changed();
+        return outcome;
     }
 
     private seedRating(score: number | undefined): void {
         if (this.ratingSync.kind === "writing" || this.ratingSync.kind === "reloading") return;
         this.confirmedRating = score;
         this.showRating(score);
+    }
+
+    /** Carries a held rating, or takes over a rating write still out, from an earlier page of this title. */
+    restoreRating(previous: DetailsState): void {
+        if (this.detail.id !== previous.detail.id) return;
+        if (this.presentsAlerts && (previous.ratingSync.kind === "held" || previous.ratingSync.kind === "reloading")) this.ratingSync = { kind: "held" };
+        if (previous.ratingSync.kind === "writing") this.followRatingWrite(previous.ratingLead ?? previous);
+    }
+
+    private followRatingWrite(lead: DetailsState): void {
+        const write = lead.ratingWrite;
+        if (write === undefined) return;
+        this.ratingLead = lead;
+        this.ratingSync = { kind: "writing" };
+        this.confirmedRating = lead.confirmedRating;
+        this.showRating(lead.userRating);
+        this.ratingWrite = write.then(outcome => {
+            this.ratingLead = undefined;
+            this.confirmedRating = lead.confirmedRating;
+            this.detail = { ...this.detail, userRating: this.confirmedRating };
+            this.ratingRevision++;
+            if (outcome !== "applied") return this.settleRatingFailure(outcome);
+            this.ratingSync = { kind: "idle" };
+            this.showRating(this.confirmedRating);
+            this.changed();
+            return outcome;
+        });
     }
 
     private showRating(score: number | undefined): void {
@@ -538,8 +583,8 @@ export class DetailsState {
         // alert inherits the hold as a failure that reconciles with a read before any write.
         if (this.detail.id === previous.detail.id) {
             for (const [kind, change] of previous.changes) if (change.held === true) this.changes.set(kind, { target: change.target, pending: false, failed: true, ...(this.presentsAlerts ? { held: true as const } : {}) });
-            if (this.presentsAlerts && (previous.ratingSync.kind === "held" || previous.ratingSync.kind === "reloading")) this.ratingSync = { kind: "held" };
         }
+        this.restoreRating(previous);
         if (this.detail.versions.some(file => file.fileId === previous.failedPlay?.fileId)) this.failedPlay = previous.failedPlay;
         this.previousNextEpisodeState = previous.nextEpisodeState;
         this.focusedEpisodeId = previous.focusedEpisodeId;

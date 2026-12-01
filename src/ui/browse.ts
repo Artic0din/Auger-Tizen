@@ -1752,6 +1752,9 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     }
                     const details = createItemDetails(current, data.detail, data.artwork);
                     details.restore(previous);
+                    // A cleared cache must not cut the page off from its title's earlier page, whose rating write may still be out.
+                    const visited = previous === undefined ? visitedDetails.get(current.id) : undefined;
+                    if (visited !== undefined) details.restoreRating(visited);
                     const repick = repickSeasons.delete(data.detail.id);
                     if (data.detail.type === "series") details.series = new SeriesEpisodes(session, data.detail.id, data.seasons, reason => details.warmSeriesEpisodes(reason === "load"), repick ? previous === undefined ? data.contextSeason : undefined : previous?.series?.seasonNumber ?? data.contextSeason ?? (current.seriesContext === undefined ? seriesSeasons.get(data.detail.id) : undefined), current.seriesContext?.episodeId, episodeArtworkWhenKnown);
                     details.series?.restore(repick ? undefined : previous?.series, true);
