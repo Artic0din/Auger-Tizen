@@ -3,7 +3,32 @@
 
 import { ApiError } from "../api/errors.ts";
 import type { RequestSpec } from "../api/http.ts";
+import type { CatalogSearchCapabilities } from "../contracts/v2/discovery.ts";
 import type { NativeSession } from "../session/session.ts";
+
+/** The search capabilities title pages read once per session. Search seeds them with its own read. */
+export function titlePageCapabilities(read: () => Promise<CatalogSearchCapabilities>): {
+    readonly supports: (feature: "boxSets" | "itemCollections") => Promise<boolean>;
+    readonly seed: (capability: CatalogSearchCapabilities) => void;
+} {
+    let answer: Promise<CatalogSearchCapabilities | undefined> | undefined;
+    const features = (): Promise<CatalogSearchCapabilities | undefined> => {
+        if (answer !== undefined) return answer;
+        const pending = read().then(capability => {
+            answer = Promise.resolve(capability);
+            return capability;
+        }, () => {
+            if (answer === pending) answer = undefined;
+            return undefined;
+        });
+        answer = pending;
+        return pending;
+    };
+    return {
+        supports: feature => features().then(capability => capability?.[feature] === true),
+        seed: capability => { answer = Promise.resolve(capability); },
+    };
+}
 
 /** A failed reread keeps the row; the server answering 404 removes it. */
 export class TitleRowRead<T> {
