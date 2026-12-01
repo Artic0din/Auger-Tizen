@@ -15,13 +15,17 @@ const SERIES = '[data-section="recently_added"] [data-focus="series:s1"]';
 const MOVIE = '[data-section="recently_added"] [data-focus="movie:m0001"]';
 const ROW = '[data-detail-section="collections"]';
 const BACK = 10009;
+const BOX_SET = {
+    id: "1241", library_id: "12", title: "Harry Potter Collection", poster_url: "/art/potter.svg", movie_count: 1, played_count: 0, first_year: 2001, last_year: 2001,
+    items: [{ content_id: "movie:m0001", type: "movie", title: "Philosopher's Stone", year: 2001, poster_url: "/art/hp1.svg" }],
+};
 const [UP, RIGHT, DOWN] = [38, 39, 40];
 
 function collectionsTest(name: string, answer: (id: string) => { status: number; json: unknown }, body: (tv: Tv, reads: () => number) => Promise<void>): void {
     test(name, async () => {
         const tv = await openTv(browser, { app: "browse", locale: "en-AU" });
         const details = new FakeDetails();
-        details.searchCapabilities = { ...details.searchCapabilities, item_collections: true };
+        details.searchCapabilities = { ...details.searchCapabilities, box_sets: true, item_collections: true };
         tv.fake.catalog = details;
         let reads = 0;
         try {
@@ -31,6 +35,7 @@ function collectionsTest(name: string, answer: (id: string) => { status: number;
                 const { status, json } = answer(id);
                 return route.fulfill({ status, json });
             });
+            await tv.page.route("**/api/v2/catalog/items/*/box-set?**", route => route.fulfill({ json: {} }));
             await tv.page.evaluate(() => window.browseHarness.connect());
             await tv.eventually(async () => tv.fake.devices.size > 0, "device code");
             tv.fake.approve([...tv.fake.devices.keys()][0] ?? "");
@@ -48,11 +53,13 @@ const headings = (tv: Tv): Promise<string[]> => tv.page.locator(".browse > .brow
 const keys = (tv: Tv): Promise<(string | null)[]> => tv.page.locator(`${ROW} .browse-card`).evaluateAll(nodes => nodes.map(node => node.getAttribute("data-focus")));
 
 collectionsTest("several collections show an Also in row after the box set, each card opening its collection", () => ({ status: 200, json: fixture("list_catalog_item_collections_ok") }), async tv => {
+    await tv.page.route("**/api/v2/catalog/items/movie%3Am0001/box-set?**", route => route.fulfill({ json: { box_set: BOX_SET } }));
     await tv.page.locator(MOVIE).first().click();
     await tv.page.locator(`${ROW} .browse-card`).first().waitFor();
+    await tv.page.locator('.box-set-row [data-focus="box-set-explore"]').waitFor();
     assert.deepEqual(await keys(tv), ["collection:library:01J9Z8C3W4R5T6Y7U8I9O0P1Q2", "collection:user:c1"]);
     const titles = await headings(tv);
-    assert.ok(titles.includes("Also in"), titles.join(", "));
+    assert.equal(titles[titles.indexOf("Also in") - 1], "Harry Potter Collection", titles.join(", "));
     const related = titles.indexOf("Related Movies");
     assert.ok(related === -1 || titles.indexOf("Also in") < related, `Also in comes before Related Movies: ${titles.join(", ")}`);
     const card = await tv.page.locator(`${ROW} .browse-art`).first().boundingBox();

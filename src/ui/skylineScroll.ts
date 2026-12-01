@@ -304,7 +304,7 @@ export class SkylineScroll {
         const bounds = viewport.getBoundingClientRect();
         // tvOS pins the primary Series viewport; Large lifts the hero so its rail still fits.
         if (this.restoreDetailsAnchor(element, viewport)) return;
-        // [data-detail-section] is Related and the box set row, the poster rails Movie centres alike.
+        // [data-detail-section] is Related, the box set and the collections rows, the poster rails Movie centres alike.
         const section = element.closest<HTMLElement>('.details-people, .details-extras, [data-detail-section], .details-facts');
         if (section !== null) {
             if (previous !== undefined && previous !== element && section.contains(previous)) return;
