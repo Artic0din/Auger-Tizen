@@ -939,9 +939,22 @@
     color: #ffffff;
 }
 
-/* The display above outranks the hidden attribute, so a hidden button (Show Up Next with nothing next) would still draw its ring. */
+/* The display above outranks the hidden attribute, so a hidden button (Next Up with nothing next) would still draw its capsule. */
 .player-transport .player-button[hidden] {
     display: none;
+}
+
+/* TVPlayerTransportCluster.labeledButton (silo-apple b4da090b, :138-179). */
+.player-transport .player-transport-label {
+    --player-symbol-size: 25px;
+    --player-symbol-gap: 10px;
+    flex: none;
+    width: auto;
+    padding: 0 22px;
+    border-radius: 33px;
+    font-size: calc(24px * var(--silo-sf-cap-scale));
+    font-weight: 600;
+    white-space: nowrap;
 }
 
 .player-glyph {

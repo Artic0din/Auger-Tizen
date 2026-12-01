@@ -688,14 +688,14 @@ test("hidden Down opens Video when that tab is shown and options opens Info", as
     try {
         const quality = { choices: [{ id: "auto", label: "Auto" }, { id: "1080p", label: "1080p" }], selectedId: "auto" };
         await show(page, playing({ ...TRACKS, quality }));
-        await page.getByRole("button", { name: "Info and options", exact: true }).click();
+        await page.getByRole("button", { name: "Playback Menu", exact: true }).click();
         assert.equal(await focused(page), "tab-info");
         await remote(page, BACK);
         await page.clock.runFor(5000);
         await remote(page, DOWN);
         assert.equal(await focused(page), "tab-video");
         await remote(page, BACK);
-        await page.getByRole("button", { name: "Info and options", exact: true }).click();
+        await page.getByRole("button", { name: "Playback Menu", exact: true }).click();
         assert.equal(await focused(page), "tab-video");
     } finally { await page.close(); }
 });
@@ -721,23 +721,56 @@ test("hidden Down opens Info and hidden Right returns to scrubber", async () => 
     } finally { await page.close(); }
 });
 
-// TVPlayerTransportCluster.swift:69-75 (silo-apple main f70e16a): with nothing to show next, the button is not drawn at all (#698).
-test("a hidden Show Up Next draws nothing in the transport, so the options button starts its group", async () => {
+// TVPlayerTransportCluster.swift:68-91,138-179 (silo-apple b4da090b, from 4d661fe1).
+test("Next Up and Playback Menu name themselves in capsules the height of the discs, and a hidden Next Up draws nothing", async () => {
     const { page } = await open();
     try {
-        const box = (): Promise<{ display: string; width: number }> => page.locator('[data-focus="up-next"]').evaluate(node => ({ display: getComputedStyle(node).display, width: node.getBoundingClientRect().width }));
-        // The group is right-aligned (margin-left: auto): a drawn ring sits left of the options button inside it.
-        const lead = (): Promise<number> => page.locator('[data-focus="tracks"]').evaluate(node => node.getBoundingClientRect().left - (node.parentElement as HTMLElement).getBoundingClientRect().left);
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        const capsule = (key: string): Promise<{ height: number; radius: string; text: string; clipped: boolean; icon: number; gap: number; fill: string; ink: string; stroke: string }> =>
+            page.locator(`[data-focus="${key}"]`).evaluate(node => {
+                const style = getComputedStyle(node);
+                const icon = node.querySelector("svg")?.getBoundingClientRect();
+                const words = document.createRange();
+                words.selectNodeContents(node.lastChild as Node);
+                return {
+                    height: node.getBoundingClientRect().height,
+                    radius: style.borderTopLeftRadius,
+                    text: (node as HTMLElement).innerText,
+                    clipped: node.scrollWidth > node.clientWidth,
+                    icon: icon?.width ?? 0,
+                    gap: Math.round(words.getBoundingClientRect().left - (icon?.right ?? 0)),
+                    fill: style.backgroundColor,
+                    ink: style.color,
+                    stroke: style.borderTopColor,
+                };
+            });
+        const width = (key: string): Promise<number> => page.locator(`[data-focus="${key}"]`).evaluate(node => node.getBoundingClientRect().width);
+        const menuInset = (): Promise<number> => page.locator('[data-focus="tracks"]').evaluate(node => node.getBoundingClientRect().left - (node.parentElement as HTMLElement).getBoundingClientRect().left);
         await show(page, { ...playing(TRACKS), episodes: true });
-        assert.deepEqual(await box(), { display: "flex", width: 66 }, "shown: Apple's 66 px circle");
-        assert.ok(await lead() >= 66, "shown: the ring comes before the options button");
+        assert.equal(await page.getByRole("button", { name: "Next Up", exact: true }).count(), 1, "the spoken name is the visible name");
+        assert.equal(await page.getByRole("button", { name: "Playback Menu", exact: true }).count(), 1, "the spoken name is the visible name");
+        const unfocused = { height: 66, radius: "33px", clipped: false, icon: 25, gap: 10, fill: "rgba(0, 0, 0, 0.35)", ink: "rgb(255, 255, 255)", stroke: "rgba(255, 255, 255, 0.22)" };
+        assert.deepEqual(await capsule("up-next"), { ...unfocused, text: "Next Up" });
+        assert.deepEqual(await capsule("tracks"), { ...unfocused, text: "Playback Menu" });
+        assert.ok(await width("up-next") > 66 && await width("tracks") > 66, "capsules, not 66 px circles");
+        assert.ok(await menuInset() > 66, "Next Up comes before Playback Menu");
+        await remote(page, DOWN);
+        await remote(page, LEFT);
+        const order = [await focused(page)];
+        for (let step = 0; step < 5; step += 1) { await remote(page, RIGHT); order.push(await focused(page)); }
+        assert.deepEqual(order, ["backward", "pause", "forward", "up-next", "tracks", "close"]);
+        await remote(page, LEFT);
+        const focusedLook = { fill: "rgb(255, 255, 255)", ink: "rgb(0, 0, 0)", stroke: "rgba(0, 0, 0, 0)" };
+        assert.deepEqual(await capsule("tracks"), { ...unfocused, ...focusedLook, text: "Playback Menu" });
+        await remote(page, LEFT);
+        assert.deepEqual(await capsule("up-next"), { ...unfocused, ...focusedLook, text: "Next Up" });
         await show(page, { ...playing(TRACKS), episodes: false });
-        assert.deepEqual(await box(), { display: "none", width: 0 }, "hidden: no empty ring");
-        assert.equal(await lead(), 0, "hidden: the options button starts the group");
+        assert.deepEqual(await page.locator('[data-focus="up-next"]').evaluate(node => ({ display: getComputedStyle(node).display, width: node.getBoundingClientRect().width })), { display: "none", width: 0 }, "hidden: no empty capsule");
+        assert.equal(await menuInset(), 0, "hidden: Playback Menu starts the group");
     } finally { await page.close(); }
 });
 
-test("Show Up Next is in the transport and its panel names the next episode", async () => {
+test("Next Up is in the transport and its panel names the next episode", async () => {
     const { page } = await open();
     try {
         const view = playing(TRACKS);
@@ -746,7 +779,7 @@ test("Show Up Next is in the transport and its panel names the next episode", as
         await remote(page, RIGHT);
         await remote(page, RIGHT);
         assert.equal(await focused(page), "up-next");
-        assert.equal(await page.getByRole("button", { name: "Show Up Next" }).count(), 1);
+        assert.equal(await page.getByRole("button", { name: "Next Up", exact: true }).count(), 1);
         await remote(page, ENTER);
         assert.deepEqual(await commands(page), ["showUpNext"]);
         await show(page, { ...view, episodes: true, upNext: { next: undefined, deck: [], countdown: undefined, status: "Up Next", loading: true } });
@@ -1235,7 +1268,7 @@ test("Info panel measured placement and Up Down Menu focus", async () => {
     const { page } = await open();
     try {
         await show(page, playing(TRACKS));
-        await page.getByRole("button", { name: "Info and options", exact: true }).click();
+        await page.getByRole("button", { name: "Playback Menu", exact: true }).click();
         assert.equal(await focused(page), "tab-info");
         await remote(page, DOWN);
         assert.equal(await focused(page), "info");
@@ -3242,7 +3275,7 @@ test("the scrubber steps, scrubs and seeks like the Apple TV remote", async () =
         await press(page, RIGHT);
         await press(page, RIGHT);
         assert.equal(await focused(page), "tracks");
-        assert.equal(await page.getByRole("button", { name: "Info and options", exact: true }).count(), 1);
+        assert.equal(await page.getByRole("button", { name: "Playback Menu", exact: true }).count(), 1);
         await press(page, ENTER);
         assert.equal(await menuShown(page), true);
         assert.deepEqual(await page.locator(".player-tab:not([hidden])").allTextContents(), ["Info", "Stats", "Video", "Audio", "Subtitles"]);
@@ -3765,10 +3798,10 @@ test("Down opens audio and subtitles with focus on the current track; the menu k
     try {
         await show(page, playing(TRACKS));
         assert.equal(await page.locator(".player-hint").count(), 0);
-        // Old accessible name was "Audio and subtitles". Apple's options control is "Info and options".
-        assert.equal(await page.getByRole("button", { name: "Info and options", exact: true }).count(), 1);
+        // Apple's options control is "Playback Menu" (silo-apple 4d661fe1).
+        assert.equal(await page.getByRole("button", { name: "Playback Menu", exact: true }).count(), 1);
         assert.equal(await menuShown(page), false);
-        await page.getByRole("button", { name: "Info and options", exact: true }).click();
+        await page.getByRole("button", { name: "Playback Menu", exact: true }).click();
         assert.equal(await menuShown(page), true);
         await remote(page, BACK);
         assert.equal(await menuShown(page), false);
