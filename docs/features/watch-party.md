@@ -53,6 +53,7 @@ Start a party, the vote button, Rejoin recent, and Join party are disabled while
 Check again is disabled while a check runs.
 A disabled button takes no focus: it leaves the focus order, and the page opens on Rejoin recent (or Continue here after another device took over), else Start a party, else Check again, else the code field.
 While a create, join, rejoin or check runs, the pressed button keeps focus even though it is disabled, and Up and Down pass over every disabled button.
+A page drawn while one runs, such as after the room closes during End party or on reopening Watch Party, opens on Rejoin recent or Start a party in the same way, not on the code field.
 Apple TV also keeps focus on Rejoin until the room opens and never focuses the code field; on the Samsung TV a focused code field would open the keyboard.
 A refused request leaves focus on that button; a check that removes Check again moves focus to the opening target above.
 Done on the Tizen keyboard moves focus from the code field to Join party.
