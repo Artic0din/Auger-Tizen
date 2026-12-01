@@ -5,6 +5,7 @@ import { ApiError } from "../../src/api/errors.ts";
 import { NativeHttp, SubtitleTruncated } from "../../src/api/http.ts";
 import { operations } from "../../src/api/operations.ts";
 import { isPermittedUrl, parseServerUrl, plainHttpFallbacks } from "../../src/api/serverUrl.ts";
+import { deviceHeaders } from "../../src/session/deviceIdentity.ts";
 import { ManualClock } from "./support/clock.ts";
 import { FakeSilo, fixture } from "./support/fakeSilo.ts";
 
@@ -310,4 +311,60 @@ test("a playlist check reads only the head, stays on permitted origins and sends
     assert.match(head ?? "", /^#EXT-X-DEFINE/);
     assert.ok(pulled <= 3, `a long playlist is not read to its end (${pulled} reads)`);
     await assert.rejects(reader.playlistHeads("http://silo.example.test/api/v2/stream/s", new AbortController().signal), /Invalid playlist URL/);
+});
+
+test("device headers name the client as Auger and carry a clean, bounded app version (#1063)", () => {
+    assert.deepEqual(deviceHeaders("abababab", "Living room TV", "tizen", "0.26.3"),
+        { id: "abababab", name: "Living room TV", platform: "tizen", clientName: "Auger", clientVersion: "0.26.3" });
+    assert.deepEqual(deviceHeaders("abababab", "Living room TV", "tizen"), { id: "abababab", name: "Living room TV", platform: "tizen", clientName: "Auger" });
+    assert.equal("clientVersion" in deviceHeaders("abababab", "TV", "tizen", " é\n "), false, "a blank version is left out, not sent empty");
+    const long = deviceHeaders("abababab", "TV", "tizen", ` 0.26.3é${"9".repeat(80)}`, `Au\nger${"x".repeat(200)}`);
+    assert.equal(long.clientVersion, `0.26.3${"9".repeat(58)}`);
+    assert.equal(long.clientName, `Auger${"x".repeat(123)}`);
+    assert.equal(deviceHeaders("abababab", "TV", "tizen", `0.26.3${" ".repeat(70)}x`, `Auger${" ".repeat(125)}x`).clientName, "Auger");
+    assert.equal(deviceHeaders("abababab", "TV", "tizen", `0.26.3${" ".repeat(70)}x`).clientVersion, "0.26.3");
+    assert.equal(deviceHeaders("abababab", "TV", "tizen", "1", " é ").clientName, "Auger");
+});
+
+for (const clientVersion of ["0.26.3", "", "   ", " é ", undefined]) test(`API requests ${clientVersion?.trim() && clientVersion !== " é " ? "send" : "leave out"} the client version header when it is ${clientVersion === undefined ? "absent" : JSON.stringify(clientVersion)} (#1063)`, async () => {
+    const { clock, fake, http } = setup();
+    const identified = new NativeHttp(http.base, { ...device, ...(clientVersion === undefined ? {} : { clientVersion }) }, fake.fetch, clock);
+    await identified.send(operations.systemInfo());
+    await identified.fetchResource(`${http.base.apiRoot}/system/info`, { bearer: "token" });
+    assert.equal(fake.requests.length, 2);
+    const expectedVersion = clientVersion === "0.26.3" ? "0.26.3" : undefined;
+    for (const request of fake.requests) {
+        assert.equal(request.headers["x-silo-client"], "Auger");
+        assert.equal(request.headers["x-silo-client-version"], expectedVersion);
+        assert.equal(request.headers["x-silo-client-build"], undefined);
+        assert.equal(request.headers["x-silo-client-channel"], undefined);
+    }
+});
+
+test("NativeHttp sanitizes and clamps direct DeviceHeaders client values (#1063)", async () => {
+    const { clock, fake, http } = setup();
+    const dirty = new NativeHttp(http.base, {
+        ...device,
+        clientName: ` Auger™${"x".repeat(200)}`,
+        clientVersion: ` 0.26.3™${"9".repeat(80)}`,
+    }, fake.fetch, clock);
+    await dirty.send(operations.systemInfo());
+    assert.equal(fake.requests[0]?.headers["x-silo-client"], `Auger${"x".repeat(123)}`);
+    assert.equal(fake.requests[0]?.headers["x-silo-client-version"], `0.26.3${"9".repeat(58)}`);
+});
+
+test("subtitle and playlist reads never carry client identity headers (#1063)", async () => {
+    const { clock, http } = setup();
+    const sent: Record<string, string>[] = [];
+    const record = (_url: string, init: RequestInit): Promise<Response> => {
+        const headers: Record<string, string> = {};
+        new Headers(init.headers).forEach((value, key) => { headers[key] = value; });
+        sent.push(headers);
+        return Promise.resolve(new Response("WEBVTT\n#EXTM3U\n", { status: 200 }));
+    };
+    const reader = new NativeHttp(http.base, { ...device, clientName: "Auger", clientVersion: "0.26.3" }, record, clock);
+    await reader.subtitleText(`${http.base.baseUrl}/api/v2/stream/s/subtitles/9.vtt`, new AbortController().signal);
+    await reader.playlistHeads(`${http.base.baseUrl}/api/v2/stream/s?st=1`, new AbortController().signal);
+    assert.equal(sent.length, 2);
+    for (const headers of sent) assert.deepEqual(Object.keys(headers).filter(name => name.startsWith("x-silo-client")), []);
 });

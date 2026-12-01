@@ -14,7 +14,7 @@ export interface Harness {
 }
 
 export async function connected(
-    options: { keyManager?: FakeKeyManager | null | undefined; storage?: MemoryPublicStorage; clock?: ManualClock; fake?: FakeSilo; randomBytes?: (bytes: Uint8Array) => void } = {},
+    options: { keyManager?: FakeKeyManager | null | undefined; storage?: MemoryPublicStorage; clock?: ManualClock; fake?: FakeSilo; randomBytes?: (bytes: Uint8Array) => void; clientVersion?: string } = {},
 ): Promise<Harness> {
     const clock = options.clock ?? new ManualClock();
     const fake = options.fake ?? new FakeSilo(clock);
@@ -28,6 +28,7 @@ export async function connected(
         deviceName: "Living room TV",
         devicePlatform: "tizen",
         clock,
+        ...(options.clientVersion === undefined ? {} : { clientVersion: options.clientVersion }),
     });
     assert.equal(result.status, "connected");
     if (result.status !== "connected") {

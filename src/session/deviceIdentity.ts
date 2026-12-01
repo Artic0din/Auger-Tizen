@@ -1,7 +1,13 @@
 // The install's public device identity. It is not a secret: the server records it for
 // display and audit and authorizes nothing on it, so it may live in ordinary web storage.
 
-import type { DeviceHeaders } from "../api/http.ts";
+import {
+    CLIENT_NAME_MAX,
+    CLIENT_VERSION_MAX,
+    DEFAULT_CLIENT_NAME,
+    type DeviceHeaders,
+    sanitizeHeaderText,
+} from "../api/http.ts";
 
 /** Non-secret key/value storage (localStorage). Never holds tokens. */
 export interface PublicStorage {
@@ -49,16 +55,13 @@ export function loadDeviceId(storage: PublicStorage | undefined, random: RandomB
     return id;
 }
 
-/** Header values must be Latin-1 for fetch; keep printable ASCII and the server's lengths. */
-function headerText(value: string, max: number, fallback: string): string {
-    const cleaned = value.replace(/[^\x20-\x7e]/g, "").trim().slice(0, max);
-    return cleaned === "" ? fallback : cleaned;
-}
-
-export function deviceHeaders(id: string, name: string, platform: string): DeviceHeaders {
+export function deviceHeaders(id: string, name: string, platform: string, clientVersion?: string, clientName = DEFAULT_CLIENT_NAME): DeviceHeaders {
+    const version = sanitizeHeaderText(clientVersion ?? "", CLIENT_VERSION_MAX, "");
     return {
         id,
-        name: headerText(name, NAME_MAX, "Samsung TV"),
-        platform: headerText(platform, PLATFORM_MAX, "tizen"),
+        name: sanitizeHeaderText(name, NAME_MAX, "Samsung TV"),
+        platform: sanitizeHeaderText(platform, PLATFORM_MAX, "tizen"),
+        clientName: sanitizeHeaderText(clientName, CLIENT_NAME_MAX, DEFAULT_CLIENT_NAME),
+        ...(version === "" ? {} : { clientVersion: version }),
     };
 }

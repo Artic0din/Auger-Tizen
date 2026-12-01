@@ -2586,6 +2586,26 @@ test("the production entry uses platform ports and stops at the native sign-in s
     }
 });
 
+test("the production entry names Auger and the package version on every API request (#1063)", async () => {
+    const version = /<widget\b[^>]*\bversion="([^"]+)"/.exec(readFileSync(new URL("../../app/config.xml", import.meta.url), "utf8"))?.[1];
+    assert.ok(version !== undefined && version !== "");
+    const tv = await openTv(browser, { app: "application", production: true });
+    try {
+        await tv.page.locator('[data-screen="entry"]').waitFor();
+        await tv.page.fill("#signin-address", "silo.example.test");
+        await tv.page.getByRole("button", { name: "Connect", exact: true }).click();
+        await tv.page.locator('[data-screen="code"]').waitFor();
+        assert.ok(tv.fake.requests.length > 0);
+        for (const request of tv.fake.requests) {
+            assert.equal(request.headers["x-silo-client"], "Auger", `${request.method} ${request.path}`);
+            assert.equal(request.headers["x-silo-client-version"], version, `${request.method} ${request.path}`);
+        }
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
 test("a secure-platform startup failure has a focused retry and can recover", async () => {
     const tv = await openTv(browser, { app: "application", production: true });
     try {
