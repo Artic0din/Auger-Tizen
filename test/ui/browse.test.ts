@@ -564,7 +564,7 @@ browseTest("Search spatial People entry chooses the title column at or past that
     assert.equal(upFromFirst.scroll, 0, "Up from the first title row returns to the top");
     assert.ok((upFromFirst.fieldTop ?? -1) >= 0 && (upFromFirst.fieldBottom ?? 0) > 40, `the keyboard stays visible, got ${upFromFirst.fieldTop}`);
     assert.ok((upFromFirst.pillsTop ?? -1) >= 0 && (upFromFirst.pillsBottom ?? 0) <= 1080, `the filter pills stay visible, got ${upFromFirst.pillsTop}`);
-    assert.ok(Math.abs((upFromFirst.ringTop ?? 0) - 495) < 40, `Up from the first title row rests the ring near 495, got ${upFromFirst.ringTop}`);
+    assert.ok(Math.abs((upFromFirst.ringTop ?? 0) - 391) < 1, `Up from the first title row rests the ring on the People row at 391, got ${upFromFirst.ringTop}`);
     await tv.page.locator('[data-focus="movie:m0002"]').focus();
     await press(tv, "ArrowDown", "ArrowDown");
     assert.equal(await tv.focused(), "movie:950");
@@ -743,8 +743,8 @@ browseTest("Search field and no-results spacing use the native presentation", as
     assert.equal(prompt?.y, 438, "true empty state keeps its existing position");
     await tv.page.fill("#browse-search", "bbbbbb"); await tv.remote(IME_DONE);
     await shows(tv, "No results");
-    assert.equal(await tv.page.locator('.search-empty .search-state-icon').evaluate(node => node.getBoundingClientRect().top), 568);
-    assert.equal(await tv.page.locator('.search-empty .search-state-title').evaluate(node => node.getBoundingClientRect().top), 628);
+    assert.equal(await tv.page.locator('.search-empty .search-state-icon').evaluate(node => node.getBoundingClientRect().top), 424);
+    assert.equal(await tv.page.locator('.search-empty .search-state-title').evaluate(node => node.getBoundingClientRect().top), 484);
 });
 
 for (const reduced of [false, true]) {
@@ -884,7 +884,7 @@ browseTest("Search keeps the field, filters and first results row above the Sams
     assert.equal(open.scroll, 0);
     // While the keyboard closes the S95C reports 1079 for about 0.75 s (#536); that is not the keyboard.
     await samsungKeyboard(tv, 1079);
-    assert.equal((await searchGeometry(tv)).filters, 354, "a 1 px shortfall keeps Apple's layout");
+    assert.equal((await searchGeometry(tv)).filters, 210, "a 1 px shortfall keeps Apple's layout");
     await samsungKeyboard(tv, true);
     assert.equal((await searchGeometry(tv)).filters, 146);
     // Back with the keyboard up reaches the page as the IME's Cancel: it closes the keyboard and never leaves Search.
@@ -893,7 +893,7 @@ browseTest("Search keeps the field, filters and first results row above the Sams
     assert.equal(await tv.focused(), "query");
     await samsungKeyboard(tv, false);
     const closed = await searchGeometry(tv);
-    assert.equal(closed.filters, 354, "with the keyboard closed Apple's layout returns");
+    assert.equal(closed.filters, 210, "with the keyboard closed Apple's layout returns");
     assert.deepEqual(closed.chips.map(chip => chip.height), [68, 68, 68]);
     assert.ok((closed.chips[0]?.left ?? 0) > 580, "Apple's centred pill");
     // A keyboard that shrinks the layout viewport too (Kody on #536) still gets the keyboard-up header.
@@ -901,7 +901,7 @@ browseTest("Search keeps the field, filters and first results row above the Sams
     await tv.page.setViewportSize({ width: 1920, height: SAMSUNG_KEYBOARD_TOP });
     await tv.eventually(async () => (await searchGeometry(tv)).filters === 146, "both viewports at 568");
     await tv.page.setViewportSize({ width: 1920, height: 1080 });
-    await tv.eventually(async () => (await searchGeometry(tv)).filters === 354, "both viewports back at 1080");
+    await tv.eventually(async () => (await searchGeometry(tv)).filters === 210, "both viewports back at 1080");
 }, { catalog: new SearchEdgeCatalog() });
 
 class TitlesOnlyCatalog extends FakeRequests {
