@@ -361,6 +361,16 @@ test("Home Options read the profile's settings, write each change at the profile
         await tv.remote(10009);
         await panel.waitFor({ state: "detached" });
         assert.equal(await focusedKey(tv), "options");
+        await tv.page.keyboard.press("ArrowRight");
+        assert.equal(await focusedKey(tv), "done");
+        await tv.page.keyboard.press("Enter");
+        await tv.page.locator('[data-focus="customize-rows:home"]').waitFor();
+        const reads = () => tv.fake.requests.filter(request => request.path.startsWith("/home/sections")).length;
+        const before = reads();
+        await tv.remote(10009);
+        await tv.remote(10009);
+        await tv.page.locator('[data-view="home"]').waitFor();
+        await tv.eventually(async () => reads() > before, "Home reads its rows again after a Home Options change");
         assert.deepEqual(tv.console, []);
     } finally { await tv.page.context().close(); }
 });

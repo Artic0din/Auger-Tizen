@@ -236,7 +236,8 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
     const homePreferences: HomePreferences = {
         value: key => state.effective.get(key)?.value,
         canEdit: key => state.loaded && !blocked(key) && state.definitions.some(def => def.key === key),
-        save: (key, value) => { void state.save(key, value); },
+        // HomePreferencesModel.refreshScope(.home): Home's rows depend on these, so leaving Settings reads them again.
+        save: (key, value) => { rowsChanged = true; void state.save(key, value); },
         get error() { return state.error; },
         retry: () => { void state.retry(); },
     };
