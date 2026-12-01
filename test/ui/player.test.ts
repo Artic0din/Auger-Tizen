@@ -1492,7 +1492,7 @@ test("Up Next puts Play Now and the ring on one row, Keep Watching and Close on 
         assert.equal(layout.secondRow[0], layout.secondRow[1], "Keep Watching and Close share a row");
         assert.ok(layout.secondRow[0]! > layout.firstRow[0]!, "the second row sits below the first");
         assert.deepEqual(layout.icons, [true, true, true]);
-        assert.deepEqual(layout.labels, ["Play Now", "Keep Watching", "Close"], "the symbols add no text");
+        assert.deepEqual(layout.labels, ["Play Next Up", "Keep Watching", "Exit Playback"], "the symbols add no text");
         await show(page, { phase: "error", title: "The Movie", error: { kind: "network" }, retryable: true });
         assert.equal(await page.locator('[data-focus="back"] svg').count(), 0, "the error page's Go Back has no symbol");
     } finally { await page.close(); }
@@ -1655,9 +1655,9 @@ test("finished-card countdown has no Cancel autoplay button, walks Close and Aut
     try {
         await show(page, view);
         assert.equal(await page.locator('[data-focus="cancel-autoplay"]').count(), 0, "Apple TV has no Cancel autoplay button");
-        assert.equal(await page.locator('[data-focus="play-next"]').innerText(), "Play Now");
+        assert.equal(await page.locator('[data-focus="play-next"]').innerText(), "Play Next Up");
         assert.equal(await page.locator(".player-countdown").getAttribute("aria-label"), "Playing next in 10 seconds", "the ring speaks Apple's upNext.playingNextIn");
-        assert.equal(await page.locator('[data-focus="back"]').innerText(), "Close", "Apple's upNext.close");
+        assert.equal(await page.locator('[data-focus="back"]').innerText(), "Exit Playback", "Apple's upNext.close");
         await remote(page, DOWN);
         assert.equal(await focused(page), "back");
         await show(page, { ...view, countdown: 9 });

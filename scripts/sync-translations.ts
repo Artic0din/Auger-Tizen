@@ -54,7 +54,7 @@ export const APP_NAME_KEYS: readonly string[] = [
 const UPSTREAM_APP_NAME = /Silo/g;
 const APP_NAME = "Auger";
 
-/** Silo as the server's or account's name, which keeps Silo. No listed message says this at 857d5235; one that starts to is reviewed. */
+/** Silo as the server's or account's name, which keeps Silo. No listed message says this at 9342cbde; one that starts to is reviewed. */
 // Whole words: "Silo accounts for" or "Silo servers" as verbs are the app.
 const SERVER_NAME = /\bSilo(?:['’]s)?[\s-]+(?:server|account)\b/i;
 
