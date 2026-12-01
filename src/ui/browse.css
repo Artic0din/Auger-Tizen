@@ -2512,3 +2512,33 @@ button.watch-party-seat-invite { box-sizing: content-box; padding: 0; margin: 0;
 }
 /* TVActionPopoverButtonStyle (TVActionPopoverMenu.swift:128): opacity 0.94, snapped. */
 .details-track-popover .browse-button[data-pressed] { opacity: .94; }
+/* TVRatingActionButton (silo-apple c4cbdeb4): the star circle, the editing pill it widens into, and the hint line,
+   which hangs 12px under the row without taking layout space. */
+.details-editorial .browse-actions { position: relative; }
+.details-rating .details-rating-star { width: 34px; height: 34px; margin: 2px; fill: none; stroke: #fff; stroke-width: 2; stroke-linejoin: round; transition: fill .18s ease-in-out, stroke .18s ease-in-out; }
+.details-rating.is-rated .details-rating-star { fill: var(--silo-rating-star); stroke: var(--silo-rating-star); }
+.details-rating.is-nudged .details-rating-star { stroke: var(--silo-rating-star); }
+.details-rating:focus .details-rating-star { stroke: var(--silo-rating-ink); }
+.details-rating.is-rated:focus .details-rating-star { fill: var(--silo-rating-ink); }
+.browse .details-editorial .details-rating.is-nudged:not(:focus) { box-shadow: 0 0 0 2px var(--silo-rating-star); }
+.details-editorial .details-circle.details-rating.is-editing { gap: 9px; padding: 0; padding-inline: 21px 27px; background: #fff; color: #000; }
+.details-editorial .details-circle.details-rating.is-editing:is(:active, [data-pressed]) { transform: none; }
+.details-rating-caption { padding-inline: 6px 9px; font-size: 18px; font-weight: 700; letter-spacing: 1.8px; color: rgba(0, 0, 0, .55); white-space: nowrap; }
+.details-rating .details-rating-chevron { width: 24px; height: 24px; fill: none; stroke: rgba(0, 0, 0, .85); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; transition: stroke .12s ease-out; }
+.details-rating .details-rating-chevron[data-enabled="false"] { stroke: rgba(0, 0, 0, .22); }
+[dir="rtl"] .details-rating .details-rating-chevron { transform: scaleX(-1); }
+.details-rating-stars { display: inline-flex; gap: 9px; }
+.details-rating-cell { position: relative; flex-shrink: 0; width: 48px; height: 48px; }
+.details-rating .details-rating-cell svg { position: absolute; inset-block-start: 0; inset-inline-start: 0; width: 48px; height: 48px; stroke-width: 1.6; stroke-linejoin: round; }
+.details-rating-outline { fill: none; stroke: rgba(0, 0, 0, .28); }
+.details-rating-fill { position: absolute; inset-block: 0; inset-inline-start: 0; width: 0; overflow: hidden; }
+.details-rating-cell[data-fill="half"] .details-rating-fill { width: 50%; }
+.details-rating-cell[data-fill="full"] .details-rating-fill { width: 100%; }
+.details-rating-filled { fill: var(--silo-rating-ink); stroke: var(--silo-rating-ink); }
+.details-rating-value { width: 51px; text-align: end; font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.details-rating-hint { position: absolute; inset-inline-start: 0; top: calc(100% + 12px); height: 34px; margin: 0; font-size: 22px; font-weight: 500; line-height: 34px; color: rgba(255, 255, 255, .8); white-space: nowrap; pointer-events: none; }
+/* TVHeroPersonalRatingEntry: "You ★ 4.5", styled like an external score with the star in the rating accent. */
+.details-editorial .details-personal-rating { display: inline-flex; flex-shrink: 0; align-items: center; gap: 8px; color: #fff; }
+.details-personal-rating-label { font-size: calc(21px * var(--silo-sf-cap-scale)); font-weight: 600; opacity: .72; }
+.details-personal-rating .details-personal-rating-star { width: 19px; height: 19px; margin-inline-end: -2px; fill: var(--silo-rating-star); stroke: var(--silo-rating-star); stroke-width: 1.6; stroke-linejoin: round; }
+@media (prefers-reduced-motion: reduce) { .details-rating :is(.details-rating-star, .details-rating-chevron) { transition: none; } }

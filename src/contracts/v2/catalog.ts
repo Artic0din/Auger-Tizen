@@ -530,6 +530,8 @@ export interface ItemDetail {
     readonly favorite?: boolean | undefined;
     readonly watchlist?: boolean | undefined;
     readonly notInterested?: boolean | undefined;
+    /** The active profile's own rating, 1 to 10 (stars times two); absent when unrated. */
+    readonly userRating?: number | undefined;
     readonly extra?: DetailExtras;
     readonly id: string;
     readonly type: CardType;
@@ -619,6 +621,12 @@ function decodeWatch(value: unknown, path: string): WatchState | undefined {
     };
 }
 
+function userRating(obj: WireObject, path: string): number {
+    const rating = integer(obj, "user_rating", path);
+    if (rating < 1 || rating > 10) throw new WireError(`${path}.user_rating`, "an integer from 1 to 10");
+    return rating;
+}
+
 export function decodeItemDetail(value: unknown): ItemDetail {
     const path = "item_detail";
     const obj = object(value, path);
@@ -629,6 +637,7 @@ export function decodeItemDetail(value: unknown): ItemDetail {
         advisorySource: optionalString(obj, "advisory_source", path),
         played: obj.user_state === undefined ? watch?.played : boolean(object(obj.user_state, `${path}.user_state`), "played", `${path}.user_state`),
         ...listMembership(obj, path),
+        ...(obj.user_rating === undefined ? {} : { userRating: userRating(obj, path) }),
         extra: decodeDetailExtras(value),
         extras: decodeExtras(obj),
         videos: decodeVideos(obj),

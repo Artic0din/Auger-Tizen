@@ -7,6 +7,12 @@ import { defaultFiles } from "./fakePlayback.ts";
 /** Detail-only synthetic extension; leaves library discovery fixtures untouched. */
 export class FakeDetails extends FakeCatalog {
     private readonly personalByProfile = new Map<string, Set<string>>();
+    private readonly ratings = new Map<string, number>();
+    rating(id: string, profile = "p-owner"): number | undefined { return this.ratings.get(JSON.stringify([profile, id])); }
+    setRating(id: string, score: number | undefined, profile = "p-owner"): void {
+        if (score === undefined) this.ratings.delete(JSON.stringify([profile, id]));
+        else this.ratings.set(JSON.stringify([profile, id]), score);
+    }
     get favorite(): boolean { return this.personalMembers("p-owner", "favorites").has("movie:m0001"); }
     set favorite(value: boolean) { this.setMember("p-owner", "favorites", "movie:m0001", value); }
     get watchlist(): boolean { return this.personalMembers("p-owner", "watchlist").has("movie:m0001"); }
@@ -97,6 +103,16 @@ export class FakeDetails extends FakeCatalog {
         if (url.pathname.startsWith("/recommendations/similar/")) {
             return { status: 200, body: { items: this.empty ? [] : Array.from({ length: 30 }, (_, index) => url.pathname.endsWith("series%3As1") && index < 2 ? ({ content_id: `series:s1-S${index + 1}`, type: "season", series_id: "series:s1", season_number: index + 1, title: `Harbor Lights · Season ${index + 1}` }) : ({ content_id: `movie:m${String(index + 2).padStart(4, "0")}`, type: "movie", title: `Movie ${String(index + 2).padStart(4, "0")}`, poster_url: `/art/movie-${index + 2}.svg` })) } };
         }
+        const rated = /^\/ratings\/([^/]+)$/.exec(url.pathname);
+        if (rated !== null && (method === "PUT" || method === "DELETE")) {
+            this.mutations.push(method === "PUT" ? `${method} ${url.pathname} ${JSON.stringify(body ?? {})}` : `${method} ${url.pathname}`);
+            if (this.mutationFailure !== undefined) { const failure = this.mutationFailure; this.mutationFailure = undefined; return failure; }
+            // RatingSet is a closed schema: exactly one integer `rating` from 1 to 10.
+            const score = body?.rating;
+            if (method === "PUT" && (Object.keys(body ?? {}).length !== 1 || typeof score !== "number" || !Number.isInteger(score) || score < 1 || score > 10)) return problem(422, "validation_failed", "rating must be an integer from 1 to 10");
+            this.setRating(decodeURIComponent(rated[1] ?? ""), method === "PUT" ? Number(score) : undefined, profileId);
+            return { status: 204 };
+        }
         const personal = /^\/(watchlist|favorites|watched)\/([^/]+)(\/membership)?$/.exec(url.pathname);
         if (personal !== null) {
             const kind = personal[1];
@@ -140,7 +156,8 @@ export class FakeDetails extends FakeCatalog {
                     return { ...file, ...(audio === undefined ? {} : { audio_tracks: audio }) };
                 }) } : {}),
                 ...(id === "series:s1" ? { extras: this.extras, videos: this.videos } : {}),
-                user_state: { played, is_favorite: this.personalMembers(profileId, "favorites").has(id), in_watchlist: this.personalMembers(profileId, "watchlist").has(id) }, user_data: this.neverPlayed.has(id) && !played ? undefined : { ...object(body.user_data, "user_data"), played } };
+                user_state: { played, is_favorite: this.personalMembers(profileId, "favorites").has(id), in_watchlist: this.personalMembers(profileId, "watchlist").has(id) }, user_data: this.neverPlayed.has(id) && !played ? undefined : { ...object(body.user_data, "user_data"), played },
+                ...(this.rating(id, profileId) === undefined ? {} : { user_rating: this.rating(id, profileId) }) };
         }
         if (url.pathname === "/catalog/items/movie%3Am0001" && reply?.status === 200 && typeof reply.body === "object" && reply.body !== null) {
             return { status: 200, body: { ...reply.body,
