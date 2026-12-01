@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.25.1] - 2026-12-01
+
+### Fixes
+
+- **Details**: Keep a reopened title on the rating still being written ([#1045](https://github.com/Artic0din/Auger-Tizen/pull/1045), [`57ce982e`](https://github.com/Artic0din/Auger-Tizen/commit/57ce982e))
+
 ## [0.25.0] - 2026-12-01
 
 ### Features
