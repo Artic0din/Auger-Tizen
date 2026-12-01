@@ -4,7 +4,8 @@
 // can exhaust a Mac's CPU and memory. A lock directory in /tmp makes a second suite wait
 // for the first. A lock left by a process that no longer runs is taken over.
 //
-// Usage: node scripts/run-ui-tests.ts [node --test options]
+// Usage: node scripts/run-ui-tests.ts [node --test options] [spec files]
+// With no spec file named, it runs every test/ui/*.test.ts.
 // CI runs its shards with node --test directly, one suite per runner, so it does not take the lock.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -53,10 +54,11 @@ export function tryLock(lock: string, pid = process.pid, cwd = process.cwd()): {
   return undefined;
 }
 
-/** The node argv for a suite run with the caller's arguments. */
+/** The node argv for a suite run with the caller's arguments: the named spec files, or every spec when none is named. */
 export function nodeTestArgs(args: readonly string[]): string[] {
+  const namesSpecs = args.some((arg) => !arg.startsWith("-") && arg.endsWith(".ts"));
   // Options must come before the file pattern; node --test ignores ones placed after it.
-  return ["--test", "--test-concurrency=2", "--test-timeout=60000", ...args, "test/ui/*.test.ts"];
+  return ["--test", "--test-concurrency=2", "--test-timeout=60000", ...args, ...(namesSpecs ? [] : ["test/ui/*.test.ts"])];
 }
 
 async function main(): Promise<void> {
