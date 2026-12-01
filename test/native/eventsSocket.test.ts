@@ -1,0 +1,222 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { eventsOperations } from "../../src/api/eventsOperations.ts";
+import { operations } from "../../src/api/operations.ts";
+import {
+    decodeEventsServerFrame,
+    decodeEventsSocketTicket,
+    encodeEventsSubscribe,
+    EVENTS_CLOSE_ACCESS_CHANGED,
+    EVENTS_CLOSE_AUTHORITY_UNAVAILABLE,
+    EVENTS_CLOSE_CREDENTIAL_INVALID,
+    EVENTS_CLOSE_LIFETIME_ENDED,
+    EVENTS_SOCKET_PROTOCOL,
+    EVENTS_TICKET_PREFIX,
+    eventsSocketHandshake,
+    HOME_EVENTS_CHANNELS,
+} from "../../src/contracts/v2/events.ts";
+import { WireError } from "../../src/contracts/v2/wire.ts";
+
+test("events socket constants match the /api/v2 realtime protocol", () => {
+    assert.equal(EVENTS_SOCKET_PROTOCOL, "silo.events.v2");
+    assert.equal(EVENTS_TICKET_PREFIX, "silo.ticket.");
+    assert.deepEqual(HOME_EVENTS_CHANNELS, ["user_state", "catalog"]);
+    assert.deepEqual(
+        [
+            EVENTS_CLOSE_ACCESS_CHANGED,
+            EVENTS_CLOSE_CREDENTIAL_INVALID,
+            EVENTS_CLOSE_LIFETIME_ENDED,
+            EVENTS_CLOSE_AUTHORITY_UNAVAILABLE,
+        ],
+        [4001, 4002, 4003, 4004],
+    );
+});
+
+test("decodeEventsSocketTicket accepts valid silo.events.v2 tickets within bounds", () => {
+    assert.deepEqual(
+        decodeEventsSocketTicket({
+            ticket: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            expires_in: 30,
+            max_connection_seconds: 300,
+            protocol: "silo.events.v2",
+        }),
+        {
+            ticket: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            expiresIn: 30,
+            maxConnectionSeconds: 300,
+            protocol: "silo.events.v2",
+        },
+    );
+    assert.deepEqual(
+        decodeEventsSocketTicket({
+            ticket: "a-B_9",
+            expires_in: 1,
+            max_connection_seconds: 1,
+            protocol: "silo.events.v2",
+        }),
+        {
+            ticket: "a-B_9",
+            expiresIn: 1,
+            maxConnectionSeconds: 1,
+            protocol: "silo.events.v2",
+        },
+    );
+});
+
+test("decodeEventsSocketTicket rejects malformed, out-of-range, or unsafe tickets without echoing values", () => {
+    const secret = "secret token with spaces";
+    assert.throws(
+        () => decodeEventsSocketTicket({
+            ticket: secret,
+            expires_in: 30,
+            max_connection_seconds: 300,
+            protocol: "silo.events.v2",
+        }),
+        (error: unknown) => error instanceof WireError && !error.message.includes(secret),
+    );
+    for (const bad of [
+        null,
+        [],
+        "ticket",
+        { ticket: "tk_1", expires_in: 30, max_connection_seconds: 300, protocol: "silo.events.v1" },
+        { ticket: "tk_1", expires_in: 30, max_connection_seconds: 300 },
+        { ticket: "", expires_in: 30, max_connection_seconds: 300, protocol: "silo.events.v2" },
+        { ticket: "tk/1", expires_in: 30, max_connection_seconds: 300, protocol: "silo.events.v2" },
+        { ticket: "tk.1", expires_in: 30, max_connection_seconds: 300, protocol: "silo.events.v2" },
+        { ticket: "tk=1", expires_in: 30, max_connection_seconds: 300, protocol: "silo.events.v2" },
+        { ticket: "tk_1", expires_in: 0, max_connection_seconds: 300, protocol: "silo.events.v2" },
+        { ticket: "tk_1", expires_in: 31, max_connection_seconds: 300, protocol: "silo.events.v2" },
+        { ticket: "tk_1", expires_in: 1.5, max_connection_seconds: 300, protocol: "silo.events.v2" },
+        { ticket: "tk_1", expires_in: 30, max_connection_seconds: 0, protocol: "silo.events.v2" },
+        { ticket: "tk_1", expires_in: 30, max_connection_seconds: 301, protocol: "silo.events.v2" },
+        { ticket: "tk_1", expires_in: 30, max_connection_seconds: 10.5, protocol: "silo.events.v2" },
+    ]) {
+        assert.throws(() => decodeEventsSocketTicket(bad), WireError, JSON.stringify(bad));
+    }
+});
+
+test("eventsSocketHandshake converts apiRoot to ws/wss with subprotocols only and preserves proxy path", () => {
+    const ticket = {
+        ticket: "tk_live_1",
+        expiresIn: 30,
+        maxConnectionSeconds: 300,
+        protocol: "silo.events.v2" as const,
+    };
+    const httpsHandshake = eventsSocketHandshake("https://silo.example/api/v2", ticket);
+    assert.deepEqual(httpsHandshake, {
+        url: "wss://silo.example/api/v2/events/ws?channels=user_state,catalog",
+        protocols: ["silo.events.v2", "silo.ticket.tk_live_1"],
+    });
+    assert.equal(httpsHandshake.url.includes("tk_live_1"), false);
+    assert.equal(httpsHandshake.url.includes("token="), false);
+    assert.equal(httpsHandshake.url.includes("ticket="), false);
+
+    const httpProxyHandshake = eventsSocketHandshake("http://192.168.1.50:8090/silo/api/v2/", ticket);
+    assert.deepEqual(httpProxyHandshake, {
+        url: "ws://192.168.1.50:8090/silo/api/v2/events/ws?channels=user_state,catalog",
+        protocols: ["silo.events.v2", "silo.ticket.tk_live_1"],
+    });
+
+    assert.throws(() => eventsSocketHandshake("wss://silo.example/api/v2", ticket), RangeError);
+    assert.throws(() => eventsSocketHandshake("https://user:pass@silo.example/api/v2", ticket), RangeError);
+    assert.throws(() => eventsSocketHandshake("https://silo.example/api/v2?token=x", ticket), RangeError);
+    assert.throws(() => eventsSocketHandshake("https://silo.example/api/v2#frag", ticket), RangeError);
+    assert.throws(() => eventsSocketHandshake("https://silo.example/api/v2", ticket, []), RangeError);
+});
+
+test("encodeEventsSubscribe encodes the subscribe frame for requested channels", () => {
+    assert.deepEqual(
+        JSON.parse(encodeEventsSubscribe()),
+        { type: "subscribe", channels: ["user_state", "catalog"] },
+    );
+});
+
+test("decodeEventsServerFrame decodes hello, subscribed, user_state, catalog, access_changed and ignores invalid frames safely", () => {
+    assert.deepEqual(
+        decodeEventsServerFrame(JSON.stringify({
+            type: "hello",
+            schema_version: 2,
+            connection_id: "c1",
+            available_channels: ["user_state", "catalog"],
+            required_action: "subscribe",
+        })),
+        { type: "hello", requiredAction: "subscribe" },
+    );
+    assert.deepEqual(
+        decodeEventsServerFrame(JSON.stringify({ type: "hello", required_action: "none" })),
+        { type: "hello", requiredAction: "none" },
+    );
+    assert.deepEqual(
+        decodeEventsServerFrame(JSON.stringify({ type: "subscribed", channels: ["user_state", "catalog", 42] })),
+        { type: "subscribed", channels: ["user_state", "catalog"] },
+    );
+    assert.deepEqual(
+        decodeEventsServerFrame(JSON.stringify({ type: "access_changed" })),
+        { type: "access_changed" },
+    );
+    assert.deepEqual(
+        decodeEventsServerFrame(JSON.stringify({
+            type: "event",
+            channel: "user_state",
+            event: "user_state.changed",
+            event_id: "01J",
+            timestamp: "2026-11-19T23:42:54Z",
+            data: {
+                profile_id: "p-owner",
+                content_id: "episode-1",
+                series_id: "series-1",
+                change: "progress",
+                playback_stopped: true,
+            },
+        })),
+        {
+            type: "user_state_changed",
+            profileId: "p-owner",
+            contentId: "episode-1",
+            seriesId: "series-1",
+            change: "progress",
+            playbackStopped: true,
+        },
+    );
+    for (const eventName of ["catalog.item.changed", "catalog.library.changed", "library.item_added", "metadata.updated"]) {
+        assert.deepEqual(
+            decodeEventsServerFrame(JSON.stringify({
+                type: "event",
+                channel: "catalog",
+                event: eventName,
+                data: { library_id: "3", content_id: "movie-1", change: "added" },
+            })),
+            { type: "catalog_changed", event: eventName },
+        );
+    }
+
+    for (const ignored of [
+        "",
+        "not json{",
+        "null",
+        "[]",
+        "42",
+        JSON.stringify({}),
+        JSON.stringify({ type: 123 }),
+        JSON.stringify({ type: "snapshot", channel: "user_state", data: null }),
+        JSON.stringify({ type: "error", code: "rate_limited", message: "slow down" }),
+        JSON.stringify({ type: "unknown_future_frame" }),
+        JSON.stringify({ type: "event", channel: "notifications", event: "notification.created", data: {} }),
+        JSON.stringify({ type: "event", channel: "user_state", event: "user_state.other", data: { profile_id: "p-owner" } }),
+        JSON.stringify({ type: "event", channel: "user_state", event: "user_state.changed" }),
+        JSON.stringify({ type: "event", channel: "user_state", event: "user_state.changed", data: {} }),
+        JSON.stringify({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "" } }),
+        JSON.stringify({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: 123 } }),
+    ]) {
+        assert.deepEqual(decodeEventsServerFrame(ignored), { type: "ignored" }, ignored);
+    }
+});
+
+test("eventsSocketTicket operation targets POST /events/ws-ticket with no transport retry", () => {
+    const spec = eventsOperations.eventsSocketTicket();
+    assert.equal(spec.method, "POST");
+    assert.equal(spec.path, "/events/ws-ticket");
+    assert.equal(spec.retry, "never");
+    assert.equal(spec.decode, decodeEventsSocketTicket);
+    assert.equal(typeof operations.eventsSocketTicket, "function");
+});

@@ -1,0 +1,678 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ApiError } from "../../src/api/errors.ts";
+import type { RoomWebSocket } from "../../src/ui/watchPartySocket.ts";
+import { HomeRealtimeCoordinator, type HomeRealtimeRefreshRequest, type HomeRealtimeSession } from "../../src/ui/homeRealtime.ts";
+import { type AuthorityChange, type AuthorityListener } from "../../src/session/session.ts";
+import { ManualClock, settle } from "./support/clock.ts";
+import { connected, signIn } from "./support/harness.ts";
+
+class FakeEventsSocket implements RoomWebSocket {
+    protocol = "";
+    binaryType: BinaryType = "blob";
+    onopen: ((event: Event) => void) | null = null;
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onclose: ((event: CloseEvent) => void) | null = null;
+    onerror: ((event: Event) => void) | null = null;
+    readonly sent: Record<string, unknown>[] = [];
+    closedWith: { code: number | undefined; reason: string | undefined } | undefined;
+    readonly url: string;
+    readonly protocols: string[];
+    sendShouldThrow = false;
+
+    constructor(url: string, protocols: string[]) {
+        this.url = url;
+        this.protocols = protocols;
+    }
+
+    send(data: string): void {
+        if (this.sendShouldThrow) throw new Error("send failed");
+        this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    }
+
+    close(code?: number, reason?: string): void {
+        if (code !== undefined && code !== 1000 && (code < 3000 || code > 4999)) {
+            throw new DOMException("Invalid close code", "InvalidAccessError");
+        }
+        this.closedWith = { code, reason };
+    }
+
+    open(protocol = "silo.events.v2"): void {
+        this.protocol = protocol;
+        this.onopen?.(new Event("open"));
+    }
+
+    frame(value: unknown): void {
+        const data = typeof value === "string" ? value : JSON.stringify(value);
+        this.onmessage?.(new MessageEvent("message", { data }));
+    }
+
+    binaryFrame(value: unknown): void {
+        const text = typeof value === "string" ? value : JSON.stringify(value);
+        const bytes = new TextEncoder().encode(text).buffer;
+        this.onmessage?.(new MessageEvent("message", { data: bytes }));
+    }
+
+    closeFromServer(code = 1006, reason = ""): void {
+        this.onclose?.(new CloseEvent("close", { code, reason }));
+    }
+
+    drop(): void {
+        this.onerror?.(new Event("error"));
+        this.closeFromServer(1006, "");
+    }
+}
+
+interface MockSessionRig {
+    readonly clock: ManualClock;
+    readonly sockets: FakeEventsSocket[];
+    readonly refreshes: { reason: string; refreshLibraries: boolean; aborted: boolean }[];
+    readonly ticketCalls: string[];
+    readonly coordinator: HomeRealtimeCoordinator;
+    readonly lastSocket: () => FakeEventsSocket;
+    setTicketHandler(handler: (signal: AbortSignal, callIndex: number) => Promise<unknown>): void;
+    setProfile(id: string | undefined, reason?: AuthorityChange["reason"]): void;
+    setDeferred(deferred: boolean): void;
+    setInitialLoaded(loaded: boolean): void;
+    setRefreshGate(gate: (() => Promise<void>) | undefined): void;
+}
+
+function createRig(options: { debounceMs?: number; initialLoaded?: boolean } = {}): MockSessionRig {
+    const clock = new ManualClock();
+    const sockets: FakeEventsSocket[] = [];
+    const refreshes: { reason: string; refreshLibraries: boolean; aborted: boolean }[] = [];
+    const ticketCalls: string[] = [];
+    const listeners = new Set<AuthorityListener>();
+    let generation = 1;
+    let activeProfileId: string | undefined = "p-owner";
+    let deferred = false;
+    let initialLoaded = options.initialLoaded ?? true;
+    let refreshGate: (() => Promise<void>) | undefined;
+    let ticketCount = 0;
+
+    let ticketHandler: (signal: AbortSignal, callIndex: number) => Promise<unknown> = async (_signal, index) => ({
+        ticket: `tk_${index}`,
+        expires_in: 30,
+        max_connection_seconds: 300,
+        protocol: "silo.events.v2",
+    });
+
+    const session: HomeRealtimeSession = {
+        http: { base: { apiRoot: "https://silo.example/api/v2" } } as unknown as HomeRealtimeSession["http"],
+        get activeProfile() {
+            return activeProfileId === undefined ? undefined : { id: activeProfileId, token: undefined };
+        },
+        get authorityGeneration() {
+            return generation;
+        },
+        onAuthorityChange(listener) {
+            listeners.add(listener);
+            return () => { listeners.delete(listener); };
+        },
+        async call(spec) {
+            ticketCalls.push(spec.path);
+            assert.equal(spec.profileScoped, true);
+            const raw = await ticketHandler(spec.signal!, ++ticketCount);
+            return spec.decode(raw);
+        },
+    };
+
+    const coordinator = new HomeRealtimeCoordinator({
+        session,
+        clock,
+        debounceMs: options.debounceMs ?? 1000,
+        isDeferred: () => deferred,
+        isInitialLoadComplete: () => initialLoaded,
+        socket: (url, protocols) => {
+            const ws = new FakeEventsSocket(url, protocols);
+            sockets.push(ws);
+            return ws;
+        },
+        refresh: async (req: HomeRealtimeRefreshRequest) => {
+            const record = { reason: req.reason, refreshLibraries: req.refreshLibraries, aborted: false };
+            refreshes.push(record);
+            req.signal.addEventListener("abort", () => { record.aborted = true; }, { once: true });
+            if (refreshGate !== undefined) {
+                await refreshGate();
+            }
+        },
+    });
+
+    return {
+        clock,
+        sockets,
+        refreshes,
+        ticketCalls,
+        coordinator,
+        lastSocket: () => {
+            const ws = sockets.at(-1);
+            assert.ok(ws, "expected a socket");
+            return ws;
+        },
+        setTicketHandler(handler) { ticketHandler = handler; },
+        setProfile(id, reason = "profile_selected") {
+            activeProfileId = id;
+            generation++;
+            for (const listener of [...listeners]) {
+                listener({ reason, generation });
+            }
+        },
+        setDeferred(value) { deferred = value; },
+        setInitialLoaded(value) { initialLoaded = value; },
+        setRefreshGate(gate) { refreshGate = gate; },
+    };
+}
+
+function problemError(status: number, id = "error", retryAfterSeconds?: number): ApiError {
+    return new ApiError({
+        kind: "problem",
+        problem: { id, title: id, status, detail: "", instance: "", errors: [] },
+        retryAfterSeconds,
+    });
+}
+
+test("connects with subprotocol ticket, subscribes, resets backoff, and triggers catch-up refresh", async () => {
+    const rig = createRig();
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await settle();
+
+    const ws = rig.lastSocket();
+    assert.equal(ws.url, "wss://silo.example/api/v2/events/ws?channels=user_state,catalog");
+    assert.deepEqual(ws.protocols, ["silo.events.v2", "silo.ticket.tk_1"]);
+
+    ws.open("silo.events.v2");
+    assert.deepEqual(ws.sent, [{ type: "subscribe", channels: ["user_state", "catalog"] }]);
+
+    ws.frame({ type: "hello", required_action: "none" });
+    assert.equal(ws.sent.length, 1, "does not duplicate subscribe after hello");
+
+    ws.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    // Duplicate subscribed frame should not trigger a second catch-up.
+    ws.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    await rig.clock.advance(999);
+    assert.equal(rig.refreshes.length, 0);
+    await rig.clock.advance(1);
+    assert.deepEqual(rig.refreshes.map(r => [r.reason, r.refreshLibraries]), [["catch_up", false]]);
+
+    rig.coordinator.stop();
+});
+
+test("skips catch-up on initial subscribed if initial Home load is still in progress, then runs catch-up on reconnect", async () => {
+    const rig = createRig({ initialLoaded: false });
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await settle();
+
+    const first = rig.lastSocket();
+    first.open();
+    first.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    await rig.clock.advance(2000);
+    assert.equal(rig.refreshes.length, 0, "initial load owns the first read");
+
+    rig.setInitialLoaded(true);
+    first.drop();
+    await rig.clock.advance(1000);
+    const second = rig.lastSocket();
+    assert.notEqual(second, first);
+    second.open();
+    second.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    await rig.clock.advance(1000);
+    assert.deepEqual(rig.refreshes.map(r => r.reason), ["catch_up"]);
+
+    rig.coordinator.stop();
+});
+
+test("refuses server selecting wrong subprotocol using normal closure 1000 and enters backoff", async () => {
+    const rig = createRig();
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await settle();
+
+    const ws = rig.lastSocket();
+    ws.open("wrong.protocol");
+    assert.equal(ws.closedWith?.code, 1000, "uses valid browser close code 1000 instead of 1002");
+    assert.equal(ws.sent.length, 0);
+    ws.frame({ type: "subscribed", channels: ["user_state"] });
+    await rig.clock.advance(999);
+    assert.equal(rig.sockets.length, 1);
+    await rig.clock.advance(1);
+    assert.equal(rig.sockets.length, 2, "retries with a fresh ticket after 1s");
+    assert.equal(rig.refreshes.length, 0);
+
+    rig.coordinator.stop();
+});
+
+test("filters user_state.changed by active profileId and ignores foreign/malformed frames", async () => {
+    const rig = createRig({ initialLoaded: false });
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await settle();
+
+    const ws = rig.lastSocket();
+    ws.open();
+    ws.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    rig.setInitialLoaded(true);
+
+    // Foreign profile, missing profile, malformed JSON, unknown events -> 0 refreshes.
+    ws.frame("{malformed json");
+    ws.frame({ type: "event", channel: "notifications", event: "notification.created", data: { profile_id: "p-owner" } });
+    ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-kid", change: "progress" } });
+    ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { change: "watched" } });
+    await rig.clock.advance(3000);
+    assert.equal(rig.refreshes.length, 0);
+
+    // Active profile triggers debounced Home refresh (including binary ArrayBuffer frame).
+    ws.binaryFrame({
+        type: "event",
+        channel: "user_state",
+        event: "user_state.changed",
+        data: { profile_id: "p-owner", content_id: "movie:m1", change: "progress", playback_stopped: true },
+    });
+    await rig.clock.advance(1000);
+    assert.deepEqual(rig.refreshes.map(r => [r.reason, r.refreshLibraries]), [["user_state", false]]);
+
+    rig.coordinator.stop();
+});
+
+test("catalog events trigger refresh with refreshLibraries=true and bursts coalesce into one refresh plus at most one follow-up", async () => {
+    const rig = createRig({ initialLoaded: false, debounceMs: 800 });
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await settle();
+
+    const ws = rig.lastSocket();
+    ws.open();
+    ws.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    rig.setInitialLoaded(true);
+
+    // Burst of user_state + catalog events within debounce window.
+    ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner", change: "progress" } });
+    await rig.clock.advance(400);
+    ws.frame({ type: "event", channel: "catalog", event: "catalog.item.changed", data: { library_id: "12", content_id: "movie:m2", change: "added" } });
+    await rig.clock.advance(400);
+    ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner", change: "progress" } });
+    await rig.clock.advance(799);
+    assert.equal(rig.refreshes.length, 0, "trailing debounce resets on each event in burst");
+
+    // Hold the first refresh in flight while more events arrive.
+    let releaseRefresh!: () => void;
+    rig.setRefreshGate(() => new Promise<void>(resolve => { releaseRefresh = resolve; }));
+
+    await rig.clock.advance(1);
+    assert.equal(rig.refreshes.length, 1);
+    assert.deepEqual([rig.refreshes[0]?.reason, rig.refreshes[0]?.refreshLibraries], ["catalog", true]);
+
+    // Multiple events arriving while refresh #1 is in flight collapse into one follow-up.
+    ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner", change: "watched" } });
+    ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner", change: "favorite" } });
+    await rig.clock.advance(1000);
+    assert.equal(rig.refreshes.length, 1, "does not race a second refresh while one is in flight");
+
+    rig.setRefreshGate(undefined);
+    releaseRefresh();
+    await settle();
+    assert.equal(rig.refreshes.length, 2, "runs exactly one follow-up refresh");
+    assert.deepEqual([rig.refreshes[1]?.reason, rig.refreshes[1]?.refreshLibraries], ["user_state", false]);
+
+    rig.coordinator.stop();
+});
+
+test("rotates cleanly on max_connection_seconds and close code 4003 without backoff, never reusing tickets", async () => {
+    const rig = createRig({ initialLoaded: false });
+    rig.setTicketHandler(async (_signal, index) => ({
+        ticket: `tk_${index}`,
+        expires_in: 30,
+        max_connection_seconds: 120,
+        protocol: "silo.events.v2",
+    }));
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await settle();
+
+    const first = rig.lastSocket();
+    first.open();
+    first.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+
+    await rig.clock.advance(120_000);
+    assert.equal(first.closedWith?.code, 1000);
+    assert.equal(rig.sockets.length, 2, "reconnects immediately at lifetime ceiling");
+    const second = rig.lastSocket();
+    assert.deepEqual(second.protocols, ["silo.events.v2", "silo.ticket.tk_2"]);
+
+    second.open();
+    second.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    second.closeFromServer(4003, "lifetime_ended");
+    await settle();
+    assert.equal(rig.sockets.length, 3, "4003 rotates immediately without backoff");
+    assert.deepEqual(rig.lastSocket().protocols, ["silo.events.v2", "silo.ticket.tk_3"]);
+
+    rig.coordinator.stop();
+});
+
+test("discards a ticket if minting took longer than expires_in and backs off without dialing", async () => {
+    const rig = createRig();
+    rig.setTicketHandler(async (signal, index) => {
+        if (index === 1) {
+            await new Promise<void>(resolve => {
+                const cancel = rig.clock.schedule(resolve, 6000);
+                signal.addEventListener("abort", () => { cancel(); resolve(); }, { once: true });
+            });
+            return { ticket: "expired_tk", expires_in: 5, max_connection_seconds: 300, protocol: "silo.events.v2" };
+        }
+        return { ticket: "fresh_tk", expires_in: 30, max_connection_seconds: 300, protocol: "silo.events.v2" };
+    });
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await rig.clock.advance(6000);
+    assert.equal(rig.sockets.length, 0, "expired ticket was never dialed");
+
+    await rig.clock.advance(1000);
+    assert.equal(rig.sockets.length, 1);
+    assert.deepEqual(rig.lastSocket().protocols, ["silo.events.v2", "silo.ticket.fresh_tk"]);
+
+    rig.coordinator.stop();
+});
+
+test("handles access_changed frame and 4001 close with immediate refresh + immediate fresh-ticket reconnect (deduplicated)", async () => {
+    const rig = createRig({ initialLoaded: false });
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await settle();
+
+    // Frame followed by 4001 -> single refresh + immediate reconnect.
+    const first = rig.lastSocket();
+    first.open();
+    first.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    first.frame({ type: "access_changed" });
+    first.closeFromServer(4001, "access_changed");
+    await settle();
+
+    assert.equal(rig.refreshes.length, 1);
+    assert.deepEqual([rig.refreshes[0]?.reason, rig.refreshes[0]?.refreshLibraries], ["access_changed", true]);
+    assert.equal(rig.sockets.length, 2);
+    assert.deepEqual(rig.lastSocket().protocols, ["silo.events.v2", "silo.ticket.tk_2"]);
+
+    // 4001 close without preceding frame -> also refreshes immediately + reconnects immediately.
+    const second = rig.lastSocket();
+    second.open();
+    second.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    second.closeFromServer(4001, "access_changed");
+    await settle();
+
+    assert.equal(rig.refreshes.length, 2);
+    assert.deepEqual([rig.refreshes[1]?.reason, rig.refreshes[1]?.refreshLibraries], ["access_changed", true]);
+    assert.equal(rig.sockets.length, 3);
+
+    rig.coordinator.stop();
+});
+
+test("stops on 4002 credential_invalid and permanent HTTP refusals (404/403/401); backs off exponentially on 4004, 1006, and 503 with capped Retry-After", async () => {
+    // 4002 stops reconnecting.
+    {
+        const rig = createRig();
+        rig.coordinator.setVisible(true);
+        rig.coordinator.setHomeActive(true);
+        await settle();
+        rig.lastSocket().open();
+        rig.lastSocket().closeFromServer(4002, "credential_invalid");
+        await rig.clock.advance(120_000);
+        assert.equal(rig.sockets.length, 1);
+        assert.equal(rig.ticketCalls.length, 1);
+        rig.coordinator.stop();
+    }
+
+    // 404 / 403 / 401 on ws-ticket degrade silently without retrying.
+    for (const status of [404, 405, 501, 403, 401]) {
+        const rig = createRig();
+        rig.setTicketHandler(async () => { throw problemError(status); });
+        rig.coordinator.setVisible(true);
+        rig.coordinator.setHomeActive(true);
+        await rig.clock.advance(120_000);
+        assert.equal(rig.ticketCalls.length, 1, `HTTP ${status} degrades silently`);
+        assert.equal(rig.sockets.length, 0);
+        rig.coordinator.stop();
+    }
+
+    // 4004 and transport failures back off 1s, 2s, 4s, 8s, 16s, 30s and honor Retry-After capped at 60s.
+    {
+        const rig = createRig();
+        let attempt = 0;
+        rig.setTicketHandler(async (_signal, index) => {
+            attempt = index;
+            if (index === 1) throw problemError(503, "dependency_unavailable", 120); // capped at 60s
+            return { ticket: `tk_${index}`, expires_in: 30, max_connection_seconds: 300, protocol: "silo.events.v2" };
+        });
+        rig.coordinator.setVisible(true);
+        rig.coordinator.setHomeActive(true);
+        await settle();
+        assert.equal(attempt, 1);
+        await rig.clock.advance(59_999);
+        assert.equal(attempt, 1, "honors Retry-After capped at 60s");
+        await rig.clock.advance(1);
+        assert.equal(rig.sockets.length, 1);
+
+        // Next failure after a healthy subscribed resets to 1s -> 2s -> 4s -> 8s -> 16s -> 30s.
+        rig.lastSocket().open();
+        rig.lastSocket().frame({ type: "subscribed", channels: ["user_state"] });
+        await rig.clock.advance(1000); // drain catch-up
+        rig.lastSocket().closeFromServer(4004, "authority_unavailable");
+        await settle();
+        for (const delay of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
+            const countBefore: number = rig.sockets.length;
+            await rig.clock.advance(delay - 1);
+            assert.equal(rig.sockets.length, countBefore, `waits full ${delay}ms`);
+            await rig.clock.advance(1);
+            assert.equal(rig.sockets.length, countBefore + 1, `reconnects after ${delay}ms`);
+            rig.lastSocket().drop();
+            await settle();
+        }
+        rig.coordinator.stop();
+    }
+});
+
+test("tears down on leaving Home or backgrounding, cancels timers, and triggers catch-up on visibility return even when socket unsupported", async () => {
+    const rig = createRig();
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await settle();
+
+    const first = rig.lastSocket();
+    first.open();
+    first.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    await rig.clock.advance(1000);
+    assert.equal(rig.refreshes.length, 1);
+
+    // Pending event debounce timer cancelled when backgrounding.
+    first.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner", change: "progress" } });
+    rig.coordinator.setVisible(false);
+    assert.equal(first.closedWith?.code, 1000);
+    await rig.clock.advance(5000);
+    assert.equal(rig.refreshes.length, 1, "cancelled pending timer on hidden");
+
+    // Returning to visible reconnects AND runs catch-up.
+    rig.coordinator.setVisible(true);
+    await settle();
+    assert.equal(rig.sockets.length, 2);
+    await rig.clock.advance(1000);
+    assert.equal(rig.refreshes.length, 2);
+    assert.deepEqual([rig.refreshes[1]?.reason, rig.refreshes[1]?.refreshLibraries], ["catch_up", true]);
+
+    // Leaving Home closes socket and prevents reconnects.
+    rig.lastSocket().open();
+    rig.coordinator.setHomeActive(false);
+    assert.equal(rig.lastSocket().closedWith?.code, 1000);
+    await rig.clock.advance(60_000);
+    assert.equal(rig.sockets.length, 2);
+
+    // Even when server does not offer events socket (404), returning visible on Home still schedules catch-up.
+    const fallbackRig = createRig();
+    fallbackRig.setTicketHandler(async () => { throw problemError(404); });
+    fallbackRig.coordinator.setVisible(true);
+    fallbackRig.coordinator.setHomeActive(true);
+    await settle();
+    assert.equal(fallbackRig.sockets.length, 0);
+    fallbackRig.coordinator.setVisible(false);
+    fallbackRig.coordinator.setVisible(true);
+    await fallbackRig.clock.advance(1000);
+    assert.deepEqual(fallbackRig.refreshes.map(r => [r.reason, r.refreshLibraries]), [["catch_up", true]]);
+
+    rig.coordinator.stop();
+    fallbackRig.coordinator.stop();
+});
+
+test("defers refresh while an overlay is open and flushes once dismissed", async () => {
+    const rig = createRig({ initialLoaded: false });
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await settle();
+
+    const ws = rig.lastSocket();
+    ws.open();
+    ws.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    rig.setInitialLoaded(true);
+
+    rig.setDeferred(true);
+    ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner", change: "watched" } });
+    ws.frame({ type: "event", channel: "catalog", event: "catalog.item.changed", data: { content_id: "m1", change: "added" } });
+    await rig.clock.advance(2000);
+    assert.equal(rig.refreshes.length, 0, "does not render underneath open overlay");
+
+    rig.setDeferred(false);
+    rig.coordinator.notifyOverlayClosed();
+    await settle();
+    assert.deepEqual(rig.refreshes.map(r => [r.reason, r.refreshLibraries]), [["catalog", true]]);
+
+    rig.coordinator.stop();
+});
+
+test("preserves pending high-priority catalog trigger if overlay opens before lower-priority user_state arrives", async () => {
+    const rig = createRig({ initialLoaded: false });
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await settle();
+
+    const ws = rig.lastSocket();
+    ws.open();
+    ws.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    rig.setInitialLoaded(true);
+
+    // Start debounced catalog event, then open overlay before it fires and receive user_state.changed.
+    ws.frame({ type: "event", channel: "catalog", event: "catalog.item.changed", data: {} });
+    await rig.clock.advance(500);
+    rig.setDeferred(true);
+    ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+    await rig.clock.advance(2000);
+    assert.equal(rig.refreshes.length, 0);
+
+    rig.setDeferred(false);
+    rig.coordinator.notifyOverlayClosed();
+    await settle();
+    assert.deepEqual(rig.refreshes.map(r => [r.reason, r.refreshLibraries]), [["catalog", true]]);
+
+    rig.coordinator.stop();
+});
+
+test("clearPendingRefresh aborts an in-flight refresh and suppresses queued follow-ups", async () => {
+    const rig = createRig({ initialLoaded: false });
+    let releaseRefresh: () => void = () => undefined;
+    rig.setRefreshGate(() => new Promise<void>(resolve => { releaseRefresh = resolve; }));
+
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await settle();
+
+    const ws = rig.lastSocket();
+    ws.open();
+    ws.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    rig.setInitialLoaded(true);
+
+    ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+    await rig.clock.advance(1000);
+    assert.equal(rig.refreshes.length, 1);
+    assert.equal(rig.refreshes[0]?.aborted, false);
+
+    // Queue a follow-up while in flight, then clearPendingRefresh (as Settings does on layout change).
+    ws.frame({ type: "event", channel: "catalog", event: "catalog.item.changed", data: {} });
+    rig.coordinator.clearPendingRefresh();
+    assert.equal(rig.refreshes[0]?.aborted, true);
+
+    releaseRefresh();
+    await settle();
+    await rig.clock.advance(2000);
+    assert.equal(rig.refreshes.length, 1, "queued follow-up does not run after clearPendingRefresh");
+
+    rig.coordinator.stop();
+});
+
+test("real NativeSession Authority changes abort mints, close socket, and discard late frames", async () => {
+    const h = await connected();
+    await signIn(h);
+    const profiles = await h.core.profiles.list();
+    const owner = profiles.find(p => p.id === "p-owner");
+    const kid = profiles.find(p => p.id === "p-kid");
+    assert.ok(owner && kid);
+    assert.equal(h.core.profiles.select(owner).status, "selected");
+
+    const mintSignals: AbortSignal[] = [];
+    h.fake.extraRoutes.push((method, path) => {
+        if (method === "POST" && path === "/events/ws-ticket") {
+            return {
+                status: 200,
+                body: { ticket: "tk_real_1", expires_in: 30, max_connection_seconds: 300, protocol: "silo.events.v2" },
+            };
+        }
+        return undefined;
+    });
+
+    const sockets: FakeEventsSocket[] = [];
+    const refreshes: string[] = [];
+    const coordinator = new HomeRealtimeCoordinator({
+        session: h.core.session,
+        clock: h.clock,
+        socket: (url, protocols) => {
+            const ws = new FakeEventsSocket(url, protocols);
+            sockets.push(ws);
+            return ws;
+        },
+        refresh: async req => { refreshes.push(req.reason); },
+    });
+
+    const hold = h.fake.hold("/events/ws-ticket", true);
+    const origCall = h.core.session.call.bind(h.core.session);
+    h.core.session.call = (spec => {
+        if (spec.path === "/events/ws-ticket" && spec.signal !== undefined) mintSignals.push(spec.signal);
+        return origCall(spec);
+    }) as typeof h.core.session.call;
+
+    coordinator.setVisible(true);
+    coordinator.setHomeActive(true);
+    await settle();
+    assert.equal(mintSignals.length, 1);
+    assert.equal(mintSignals[0]?.aborted, false);
+
+    // Switching profile aborts the in-flight ticket mint and starts cleanly under the new authority.
+    h.core.session.setProfile({ id: "p-other", token: undefined }, "profile_selected");
+    assert.equal(mintSignals[0]?.aborted, true);
+    assert.equal(mintSignals.length, 2);
+    assert.equal(mintSignals[1]?.aborted, false);
+    hold.release();
+    await settle();
+
+    assert.equal(sockets.length, 1);
+    const activeSocket = sockets[0]!;
+    activeSocket.open();
+    activeSocket.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    await h.clock.advance(1000);
+    assert.deepEqual(refreshes, ["catch_up"]);
+
+    // Sign-out / profile revocation closes the open socket and discards any late frame sent on it.
+    await h.core.session.logout();
+    assert.equal(activeSocket.closedWith?.code, 1000);
+    activeSocket.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-other", change: "watched" } });
+    await h.clock.advance(2000);
+    assert.deepEqual(refreshes, ["catch_up"], "late frames after authority change trigger zero refreshes");
+
+    coordinator.stop();
+    assert.equal(h.clock.scheduled, 0, "no lingering timers after stop");
+});

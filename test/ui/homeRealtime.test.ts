@@ -1,0 +1,802 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import type { Browser, WebSocketRoute } from "playwright";
+import { HIDDEN_KEY } from "../../src/contracts/v2/settings.ts";
+import { FakeCatalog } from "../native/support/fakeCatalog.ts";
+import { FakeHome } from "../native/support/fakeHome.ts";
+import { FakePlayback } from "../native/support/fakePlayback.ts";
+import { FakeSettings } from "../native/support/fakeSettings.ts";
+import { problem, type Reply } from "../native/support/fakeSilo.ts";
+import { leavePlayer } from "./support/leavePlayer.ts";
+import {
+    afterPaint,
+    homeDetailsRead,
+    launchBrowser,
+    openTv,
+    pauseTvClock,
+    type Tv,
+} from "./support/tv.ts";
+
+const SELECT_HOLD_MS = 650;
+const BACK = 10009;
+const ENTER = 13;
+
+interface TrackedSocket {
+    readonly route: WebSocketRoute;
+    readonly url: string;
+    readonly protocols: readonly string[];
+    readonly sent: Record<string, unknown>[];
+    closed: boolean;
+    closeCode: number | undefined;
+    closeReason: string | undefined;
+}
+
+class FakeEventsServer {
+    readonly ticketRequests: { readonly profileId: string | undefined }[] = [];
+    readonly sockets: TrackedSocket[] = [];
+    private readonly scriptedTickets: Reply[] = [];
+    private ticketSeq = 0;
+
+    scriptTicket(...replies: Reply[]): void {
+        this.scriptedTickets.push(...replies);
+    }
+
+    lastSocket(): TrackedSocket {
+        const ws = this.sockets.at(-1);
+        assert.ok(ws !== undefined, "expected an events WebSocket connection");
+        return ws;
+    }
+
+    async attach(tv: Tv): Promise<void> {
+        tv.fake.extraRoutes.push((method, path, headers) => {
+            if (method === "POST" && path === "/events/ws-ticket") {
+                this.ticketRequests.push({ profileId: headers["x-profile-id"] });
+                const scripted = this.scriptedTickets.shift();
+                if (scripted !== undefined) return scripted;
+                this.ticketSeq++;
+                return {
+                    status: 200,
+                    body: {
+                        ticket: `tk_${this.ticketSeq}`,
+                        expires_in: 30,
+                        max_connection_seconds: 300,
+                        protocol: "silo.events.v2",
+                    },
+                };
+            }
+            return undefined;
+        });
+
+        await tv.page.routeWebSocket(/\/api\/v2\/events\/ws\b/, route => {
+            const socket: TrackedSocket = {
+                route,
+                url: route.url(),
+                protocols: route.protocols(),
+                sent: [],
+                closed: false,
+                closeCode: undefined,
+                closeReason: undefined,
+            };
+            this.sockets.push(socket);
+            route.onMessage(raw => {
+                try {
+                    const parsed: unknown = JSON.parse(String(raw));
+                    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+                        socket.sent.push(parsed as Record<string, unknown>);
+                    }
+                } catch {
+                    // Ignore malformed client frames.
+                }
+            });
+            route.onClose((code, reason) => {
+                socket.closed = true;
+                socket.closeCode = code;
+                socket.closeReason = reason;
+            });
+        });
+    }
+
+    async acceptSubscribe(tv: Tv, socketIndex = this.sockets.length - 1): Promise<TrackedSocket> {
+        await tv.eventually(
+            async () => (this.sockets[socketIndex]?.sent.length ?? 0) > 0,
+            "events socket subscribe frame",
+        );
+        const socket = this.sockets[socketIndex];
+        assert.ok(socket !== undefined);
+        socket.route.send(JSON.stringify({ type: "hello", required_action: "none" }));
+        socket.route.send(JSON.stringify({ type: "subscribed", channels: ["user_state", "catalog"] }));
+        await deliver(tv);
+        return socket;
+    }
+
+    async send(tv: Tv, frame: unknown, socketIndex = this.sockets.length - 1): Promise<void> {
+        const socket = this.sockets[socketIndex];
+        assert.ok(socket !== undefined && !socket.closed, "expected open events socket");
+        socket.route.send(typeof frame === "string" ? frame : JSON.stringify(frame));
+        await deliver(tv);
+    }
+
+    async close(tv: Tv, code = 1000, reason = "", socketIndex = this.sockets.length - 1): Promise<void> {
+        const socket = this.sockets[socketIndex];
+        assert.ok(socket !== undefined, "expected events socket to close");
+        await socket.route.close({ code, reason });
+        await deliver(tv);
+    }
+}
+
+async function deliver(tv: Tv): Promise<void> {
+    // Drain Playwright IPC + browser macrotasks via MessageChannel (never uses page timers or fixed sleeps).
+    await tv.page.evaluate(() => new Promise<void>(resolve => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => resolve();
+        channel.port2.postMessage(null);
+    }));
+    await tv.page.evaluate(() => new Promise<void>(resolve => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => resolve();
+        channel.port2.postMessage(null);
+    }));
+}
+
+let browser: Browser;
+before(async () => { browser = await launchBrowser(); });
+after(async () => { await browser.close(); });
+
+const homeReads = (tv: Tv): number =>
+    tv.fake.requests.filter(r => r.path.split("?")[0] === "/home/sections").length;
+
+const libraryReads = (tv: Tv): number =>
+    tv.fake.requests.filter(r => r.path === "/user/libraries").length;
+
+async function homeCardKeys(tv: Tv, section = "resume/opaque"): Promise<string[]> {
+    return await tv.page
+        .locator(`[data-view="home"] [data-section="${section}"] .browse-card:not(.skyline-explore)`)
+        .evaluateAll(nodes => nodes.map(node => node.getAttribute("data-focus") ?? ""));
+}
+
+async function signInBrowse(tv: Tv, catalog: FakeHome, events: FakeEventsServer): Promise<FakeSettings> {
+    tv.fake.catalog = catalog;
+    const settings = new FakeSettings(tv.fake);
+    await events.attach(tv);
+    await tv.page.emulateMedia({ reducedMotion: "reduce" });
+    await tv.page.evaluate(() => window.browseHarness.connect());
+    await tv.eventually(async () => tv.fake.devices.size > 0, "device code");
+    tv.fake.approve([...tv.fake.devices.keys()][0] ?? "");
+    await tv.jump(5000);
+    await tv.eventually(
+        async () => await tv.page.evaluate(() => window.browseHarness.loginPhase) === "signed_in",
+        "signed in",
+    );
+    await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
+    await tv.page.evaluate(() => window.browseHarness.mount());
+    await tv.page.locator('[data-view="home"] [data-section]').first().waitFor();
+    await homeDetailsRead(tv);
+    await tv.eventually(async () => tv.pendingReplies <= tv.fake.heldReplies, "initial Home answers");
+    await afterPaint(tv);
+    return settings;
+}
+
+async function settleInitialSubscribe(tv: Tv, events: FakeEventsServer, socketIndex = 0): Promise<TrackedSocket> {
+    const readsBefore = homeReads(tv);
+    const ws = await events.acceptSubscribe(tv, socketIndex);
+    await tv.jump(1200);
+    await tv.eventually(
+        async () => homeReads(tv) >= readsBefore + 1 && tv.pendingReplies <= tv.fake.heldReplies,
+        "initial subscribed catch-up settled",
+    );
+    await afterPaint(tv);
+    return ws;
+}
+
+async function approveAppSignIn(tv: Tv, code: string): Promise<void> {
+    tv.fake.approve(code);
+    await tv.jump(5000);
+    await tv.page.locator('[data-screen="approved"], [data-screen="notice"], [data-screen="profiles"]').first().waitFor();
+    if (await tv.screen() === "approved") await tv.jump(1000);
+    await tv.page.locator('[data-screen="notice"], [data-screen="profiles"]').first().waitFor();
+    if (await tv.screen() === "notice") await tv.page.getByRole("button", { name: "Continue", exact: true }).click();
+    await tv.page.locator('[data-screen="profiles"]').waitFor();
+}
+
+async function signInApp(tv: Tv, events: FakeEventsServer): Promise<{ catalog: FakeCatalog; playback: FakePlayback }> {
+    const catalog = new FakeCatalog();
+    catalog.fileIds.set("movie:m0001", "42");
+    tv.fake.catalog = catalog;
+    new FakeSettings(tv.fake);
+    const playback = new FakePlayback(tv.fake);
+    playback.items.set("movie:m0001", ["42"]);
+    await events.attach(tv);
+    await tv.page.emulateMedia({ reducedMotion: "reduce" });
+    await tv.page.fill("#signin-address", "silo.example.test");
+    await tv.page.getByRole("button", { name: "Connect", exact: true }).click();
+    await tv.page.locator('[data-screen="code"]').waitFor();
+    const code = [...tv.fake.devices.keys()].pop();
+    assert.ok(code !== undefined);
+    await approveAppSignIn(tv, code);
+    await tv.page.locator('[data-focus="profile:p-owner"]').click();
+    await tv.page.locator('[data-focus="ask-every-launch"]').click();
+    await tv.page.locator('[data-view="home"] [data-focus="movie:m0001"]').first().waitFor();
+    await homeDetailsRead(tv);
+    await tv.eventually(async () => tv.pendingReplies <= tv.fake.heldReplies, "app initial Home");
+    await afterPaint(tv);
+    return { catalog, playback };
+}
+
+test("subprotocol handshake, subscribe, and active-profile user_state.changed refresh Continue Watching in place without spinner", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        const ws = await settleInitialSubscribe(tv, events);
+        assert.equal(events.ticketRequests[0]?.profileId, "p-owner");
+        assert.equal(ws.url, "wss://silo.example.test/api/v2/events/ws?channels=user_state,catalog");
+        assert.equal(ws.url.includes("tk_1"), false, "ticket must never appear in WebSocket URL");
+        assert.deepEqual(ws.protocols, ["silo.events.v2", "silo.ticket.tk_1"]);
+        assert.deepEqual(ws.sent, [{ type: "subscribe", channels: ["user_state", "catalog"] }]);
+
+        const homeBefore = homeReads(tv);
+        const libsBefore = libraryReads(tv);
+        const ownerHome = catalog.households.get("p-owner");
+        assert.ok(ownerHome !== undefined);
+        const cw = ownerHome.sections.find(s => s.id === "resume/opaque");
+        assert.ok(cw !== undefined);
+        cw.items = ["movie:m0003", ...cw.items];
+
+        await pauseTvClock(tv);
+        let sawSpinner = false;
+        await tv.page.evaluate(() => {
+            const obs = new MutationObserver(() => {
+                if (document.querySelector(".home-loading") !== null) {
+                    Reflect.set(window, "__sawSpinner", true);
+                }
+            });
+            obs.observe(document.body, { childList: true, subtree: true });
+            Reflect.set(window, "__spinnerObs", obs);
+        });
+
+        await events.send(tv, {
+            type: "event",
+            channel: "user_state",
+            event: "user_state.changed",
+            data: { profile_id: "p-owner", content_id: "movie:m0003", change: "progress" },
+        });
+        await tv.jump(999);
+        assert.equal(homeReads(tv), homeBefore, "trailing debounce holds until 1000 ms");
+
+        await tv.jump(1);
+        await tv.eventually(async () => homeReads(tv) === homeBefore + 1 && tv.pendingReplies === 0, "user_state refresh landed");
+        await tv.jump(16);
+        assert.equal(libraryReads(tv), libsBefore, "user_state.changed does not reread libraries");
+
+        sawSpinner = await tv.page.evaluate(() => Boolean(Reflect.get(window, "__sawSpinner")));
+        assert.equal(sawSpinner, false, "quiet refresh must never mount loading spinner");
+
+        const updatedCards = await homeCardKeys(tv, "resume/opaque");
+        assert.equal(updatedCards[0], "movie:m0003");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("ignores foreign profile user_state events and malformed/unknown frames", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+
+        const before = homeReads(tv);
+        await events.send(tv, "{not valid json");
+        await events.send(tv, { type: "event", channel: "notifications", event: "notification.created", data: { profile_id: "p-owner" } });
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { change: "progress" } });
+        await events.send(tv, {
+            type: "event",
+            channel: "user_state",
+            event: "user_state.changed",
+            data: { profile_id: "p-kid", content_id: "movie:k1", change: "watched" },
+        });
+
+        await tv.jump(2500);
+        await tv.eventually(async () => tv.pendingReplies <= tv.fake.heldReplies, "no pending reads");
+        assert.equal(homeReads(tv), before, "foreign profile and unknown frames never refresh Home");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("catalog channel event invalidates cache and renders newly added library items in place", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+
+        // Pre-visit Movies tab so it stays retained on browseStack, then return Home.
+        await tv.page.locator('[data-focus="movies"]').click();
+        await tv.page.locator('[data-view="library:12"] .browse-card').first().waitFor();
+        await tv.page.locator('[data-focus="home"]').click();
+        await tv.page.locator('[data-view="home"] [data-section]').first().waitFor();
+        await settleInitialSubscribe(tv, events, 1);
+
+        catalog.add({ id: "movie:m9999", type: "movie", title: "Brand New Movie", libraryId: "12", year: 2026 });
+        const ownerHome = catalog.households.get("p-owner");
+        assert.ok(ownerHome !== undefined);
+        const recent = ownerHome.sections.find(s => s.id === "recent/12");
+        assert.ok(recent !== undefined);
+        recent.items = ["movie:m9999", ...recent.items];
+
+        const homeBefore = homeReads(tv);
+        const libsBefore = libraryReads(tv);
+        const movieReadsBefore = tv.fake.requests.filter(r => r.path.startsWith("/library/12/")).length;
+        await events.send(tv, {
+            type: "event",
+            channel: "catalog",
+            event: "catalog.item.changed",
+            data: { library_id: "12" },
+        });
+        await tv.jump(1000);
+        await tv.eventually(
+            async () => homeReads(tv) === homeBefore + 1 && libraryReads(tv) === libsBefore + 1 && tv.pendingReplies === 0,
+            "catalog refresh landed",
+        );
+        await afterPaint(tv);
+
+        const recentCards = await homeCardKeys(tv, "recent/12");
+        assert.equal(recentCards[0], "movie:m9999");
+
+        // Returning to retained Movies tab sees it marked stale and refetches instead of keeping stale data.
+        await tv.page.locator('[data-focus="movies"]').click();
+        await tv.eventually(
+            async () => tv.fake.requests.filter(r => r.path.startsWith("/library/12/")).length > movieReadsBefore && tv.pendingReplies === 0,
+            "retained Movies tab refetches after catalog invalidation",
+        );
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("coalesces bursts behind debounce and runs one follow-up for events arriving mid-flight", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+
+        await pauseTvClock(tv);
+        const hold = tv.fake.hold("/home/sections", true);
+        const homeBefore = homeReads(tv);
+
+        for (let i = 0; i < 4; i++) {
+            await events.send(tv, {
+                type: "event",
+                channel: "user_state",
+                event: "user_state.changed",
+                data: { profile_id: "p-owner", content_id: `movie:m000${i + 1}`, change: "progress" },
+            });
+            await tv.jump(200);
+        }
+        assert.equal(homeReads(tv), homeBefore, "rapid burst stays within sliding trailing debounce");
+
+        await tv.jump(800);
+        await tv.eventually(async () => homeReads(tv) === homeBefore + 1, "coalesced burst started single refresh");
+
+        // Burst two events while that refresh is held in flight.
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        hold.release();
+
+        await tv.eventually(async () => homeReads(tv) === homeBefore + 2 && tv.pendingReplies === 0, "single follow-up after in-flight");
+        await tv.jump(2000);
+        assert.equal(homeReads(tv), homeBefore + 2, "no extra refresh after follow-up");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("preserves card focus, nav focus, open top-bar menu, scroll offsets, and falls back when focused card disappears", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+
+        // 1. Focus a scrolled card and verify {zone, key} + scrollTop/scrollLeft survive in-place update.
+        const secondRowCard = '[data-section="recent/12"] [data-focus="movie:m0006"]';
+        await tv.page.locator(secondRowCard).focus();
+        await tv.page.evaluate(() => {
+            const scroller = document.querySelector<HTMLElement>(".browse > .skyline-content, .browse");
+            const row = document.querySelector<HTMLElement>('[data-section="recent/12"] .browse-row');
+            if (scroller !== null) scroller.scrollTop = 180;
+            if (row !== null) row.scrollLeft = 240;
+        });
+        const scrollBefore = await tv.page.evaluate(() => ({
+            top: document.querySelector<HTMLElement>(".browse > .skyline-content, .browse")?.scrollTop ?? 0,
+            left: document.querySelector<HTMLElement>('[data-section="recent/12"] .browse-row')?.scrollLeft ?? 0,
+        }));
+
+        const ownerHome = catalog.households.get("p-owner");
+        assert.ok(ownerHome !== undefined);
+        const cw = ownerHome.sections.find(s => s.id === "resume/opaque");
+        assert.ok(cw !== undefined);
+        cw.items = ["movie:m0002", ...cw.items];
+
+        const before1 = homeReads(tv);
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await tv.jump(1000);
+        await tv.eventually(async () => homeReads(tv) === before1 + 1 && tv.pendingReplies === 0, "scroll/focus refresh");
+        await afterPaint(tv);
+
+        assert.equal(await tv.focused(), "movie:m0006");
+        assert.equal((await homeCardKeys(tv, "resume/opaque"))[0], "movie:m0002");
+        const scrollAfter = await tv.page.evaluate(() => ({
+            top: document.querySelector<HTMLElement>(".browse > .skyline-content, .browse")?.scrollTop ?? 0,
+            left: document.querySelector<HTMLElement>('[data-section="recent/12"] .browse-row')?.scrollLeft ?? 0,
+        }));
+        assert.deepEqual(scrollAfter, scrollBefore);
+
+        // 2. Focus top navigation bar & open Profiles menu: menu stays open & focused across refresh.
+        await tv.page.locator('[data-focus="profiles"]').click();
+        await tv.page.locator('.skyline-selector [data-focus="settings"]').waitFor();
+        await tv.page.locator('.skyline-selector [data-focus="settings"]').focus();
+        assert.equal(await tv.focused(), "settings");
+
+        cw.items = ["movie:m0003", ...cw.items];
+        const before2 = homeReads(tv);
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await tv.jump(1000);
+        await tv.eventually(async () => homeReads(tv) === before2 + 1 && tv.pendingReplies === 0, "open menu refresh");
+        await afterPaint(tv);
+
+        assert.equal(await tv.focused(), "settings", "open top-bar menu keeps focus across Home refresh");
+        assert.equal(await tv.page.locator('.skyline-selector [role="menuitem"]').first().isVisible(), true);
+        assert.equal((await homeCardKeys(tv, "resume/opaque"))[0], "movie:m0003");
+        await tv.remote(BACK);
+        assert.equal(await tv.focused(), "profiles");
+
+        // 3. Focused card removed from Continue Watching falls back to neighboring card, then next row when empty.
+        await tv.page.locator('[data-section="resume/opaque"] [data-focus="movie:m0003"]').focus();
+        assert.equal(await tv.focused(), "movie:m0003");
+        cw.items = ["movie:m0001"];
+
+        const before3 = homeReads(tv);
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await tv.jump(1000);
+        await tv.eventually(async () => homeReads(tv) === before3 + 1 && tv.pendingReplies === 0, "neighbor fallback refresh");
+        await afterPaint(tv);
+        assert.equal(await tv.focused(), "movie:m0001", "falls back to remaining neighbor in row");
+
+        // Remove entire Continue Watching row while its last card is focused.
+        ownerHome.sections = ownerHome.sections.filter(s => s.id !== "resume/opaque");
+        const before4 = homeReads(tv);
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await tv.jump(1000);
+        await tv.eventually(async () => homeReads(tv) === before4 + 1 && tv.pendingReplies === 0, "row removal fallback refresh");
+        await afterPaint(tv);
+
+        const fallbackFocus = await tv.focused();
+        assert.ok(fallbackFocus !== null && fallbackFocus !== "", "page never becomes inert after row disappears");
+        await tv.remote(ENTER);
+        await tv.page.locator(`[data-view="item:${fallbackFocus}"]`).waitFor();
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("failed quiet refresh keeps existing rows visible without spinner or error wall", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+
+        const cardsBefore = await homeCardKeys(tv, "resume/opaque");
+        catalog.failNext("/home/sections", problem(500, "internal", "Database busy"));
+        const homeBefore = homeReads(tv);
+
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await tv.jump(1000);
+        await tv.eventually(async () => homeReads(tv) === homeBefore + 1 && tv.pendingReplies === 0, "failed quiet refresh landed");
+        await afterPaint(tv);
+
+        assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 0, "no error screen on failed quiet refresh");
+        assert.equal(await tv.page.locator(".home-loading").count(), 0, "no spinner on failed quiet refresh");
+        assert.deepEqual(await homeCardKeys(tv, "resume/opaque"), cardsBefore, "existing Home rows stay rendered");
+
+        // Subsequent recovery event still refreshes Home cleanly.
+        const cw = catalog.households.get("p-owner")?.sections.find(s => s.id === "resume/opaque");
+        assert.ok(cw !== undefined);
+        cw.items = ["movie:m0002", ...cw.items];
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await tv.jump(1000);
+        await tv.eventually(async () => (await homeCardKeys(tv, "resume/opaque"))[0] === "movie:m0002", "later refresh succeeds");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("defers refresh while Card Actions or Settings is open and flushes after dismissal", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+
+        // 1. Card Actions overlay defers refresh until closed.
+        const card = tv.page.locator('[data-section="resume/opaque"] [data-focus="movie:m0001"]');
+        await card.focus();
+        await tv.down(ENTER);
+        await tv.jump(SELECT_HOLD_MS);
+        await tv.up(ENTER);
+        await tv.page.getByRole("menu").waitFor();
+
+        const cw = catalog.households.get("p-owner")?.sections.find(s => s.id === "resume/opaque");
+        assert.ok(cw !== undefined);
+        cw.items = ["movie:m0002", ...cw.items];
+
+        const beforeMenu = homeReads(tv);
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await tv.jump(2000);
+        assert.equal(homeReads(tv), beforeMenu, "does not refresh while Card Actions is open");
+        assert.equal(await tv.page.getByRole("menu").count(), 1);
+
+        await tv.remote(BACK);
+        await tv.eventually(async () => await tv.page.getByRole("menu").count() === 0, "Card Actions closed");
+        await tv.eventually(async () => homeReads(tv) === beforeMenu + 1 && tv.pendingReplies === 0, "flushed after Card Actions close");
+        assert.equal((await homeCardKeys(tv, "resume/opaque"))[0], "movie:m0002");
+
+        // 2. Settings overlay defers refresh until closed.
+        await tv.page.locator('[data-focus="profiles"]').click();
+        await tv.page.locator('.skyline-selector [data-focus="settings"]').click();
+        await tv.page.locator(".settings").waitFor();
+
+        cw.items = ["movie:m0003", ...cw.items];
+        const beforeSettings = homeReads(tv);
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await tv.jump(2000);
+        assert.equal(homeReads(tv), beforeSettings, "does not refresh while Settings is open");
+
+        await tv.remote(BACK);
+        await tv.eventually(
+            async () => homeReads(tv) === beforeSettings + 1 && tv.pendingReplies === 0,
+            "flushed after Settings close",
+        );
+        await tv.page.locator('[data-view="home"]').waitFor();
+        assert.equal((await homeCardKeys(tv, "resume/opaque"))[0], "movie:m0003");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("full app defers refresh behind Exit dialog and closes socket during video playback", async () => {
+    const tv = await openTv(browser, { app: "application" });
+    const events = new FakeEventsServer();
+    try {
+        const { catalog } = await signInApp(tv, events);
+        await settleInitialSubscribe(tv, events);
+
+        // 1. Exit dialog defers refresh until Cancel / Back closes it (first Back returns to nav, second opens Exit).
+        await tv.remote(BACK);
+        await tv.remote(BACK);
+        await tv.page.locator('[data-focus="cancel-exit"]').waitFor();
+
+        const cw = catalog.households.get("p-owner")?.sections.find(s => s.sectionType === "continue_watching" || s.id === "continue_watching");
+        assert.ok(cw !== undefined);
+        cw.items = ["movie:m0002", ...cw.items];
+
+        const beforeExit = homeReads(tv);
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await tv.jump(2000);
+        assert.equal(homeReads(tv), beforeExit, "does not refresh underneath Exit dialog");
+
+        await tv.remote(BACK);
+        await tv.eventually(async () => await tv.page.locator('[data-focus="cancel-exit"]').count() === 0, "Exit dialog dismissed");
+        await tv.eventually(async () => homeReads(tv) === beforeExit + 1 && tv.pendingReplies === 0, "flushed after Exit dialog");
+        assert.equal(await tv.page.locator('[data-view="home"] [data-focus="movie:m0002"]').count() > 0, true);
+
+        // 2. Starting video playback closes the active events socket; leaving player reconnects.
+        const socketCountBeforePlay = events.sockets.length;
+        await tv.page.locator('[data-section] .browse-card[data-focus="movie:m0001"]').first().click();
+        await tv.page.locator('[data-view="item:movie:m0001"] [data-focus="play"]').click();
+        await tv.eventually(
+            async () => events.lastSocket().closed && (await tv.page.evaluate(() => window.appHarness.avplay.pendingPrepares > 0)),
+            "playback takeover closes events socket",
+        );
+        await tv.page.evaluate(() => window.appHarness.avplay.finishPrepare());
+        await tv.eventually(async () => await tv.page.evaluate(() => window.appHarness.avplay.state === "PLAYING"), "playing");
+        assert.equal(events.sockets.length, socketCountBeforePlay, "no reconnect while playing");
+
+        await leavePlayer(tv);
+        // After player exits to Details, Back returns to Home and reconnects the events socket.
+        await tv.page.locator('[data-view="item:movie:m0001"]').waitFor();
+        await tv.remote(BACK);
+        await tv.page.locator('[data-view="home"]').waitFor();
+        await events.acceptSubscribe(tv, socketCountBeforePlay);
+        assert.equal(events.ticketRequests.length >= 2, true);
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("leaving Home and visibilitychange teardown/reconnect plus 404 visibility catch-up fallback", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        const firstSocket = await settleInitialSubscribe(tv, events);
+
+        // 1. Navigating away from Home cancels pending debounce and closes socket.
+        await pauseTvClock(tv);
+        const readsBeforeLeave = homeReads(tv);
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await tv.page.locator('[data-section="recent/12"] [data-focus="movie:m0004"]').click();
+        await tv.page.locator('[data-view="item:movie:m0004"]').waitFor();
+        await tv.eventually(async () => firstSocket.closed, "navigating away closes socket");
+        await tv.jump(2000);
+        assert.equal(homeReads(tv), readsBeforeLeave, "pending Home debounce cancelled on route push");
+
+        await tv.remote(BACK);
+        await tv.page.locator('[data-view="home"]').waitFor();
+        const secondSocket = await events.acceptSubscribe(tv, 1);
+        await tv.jump(1200);
+        await tv.eventually(
+            async () => homeReads(tv) === readsBeforeLeave + 1 && tv.pendingReplies === 0,
+            "reconnect catch-up settled",
+        );
+
+        // 2. visibilitychange hidden closes socket & cancels timer; visible reconnects & runs catch-up.
+        const readsBeforeHide = homeReads(tv);
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await tv.page.evaluate(() => {
+            Object.defineProperty(document, "hidden", { configurable: true, value: true });
+            Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await tv.eventually(async () => secondSocket.closed, "hidden closes socket");
+        await tv.jump(2000);
+        assert.equal(homeReads(tv), readsBeforeHide, "pending refresh cancelled while hidden");
+
+        const cw = catalog.households.get("p-owner")?.sections.find(s => s.id === "resume/opaque");
+        assert.ok(cw !== undefined);
+        cw.items = ["movie:m0002", ...cw.items];
+
+        // Return visible AND make subsequent ticket return 404 to prove visibility catch-up + silent pull-only fallback.
+        events.scriptTicket(problem(404, "not_found", "Events socket disabled"));
+        const socketsBeforeReturn = events.sockets.length;
+        await tv.page.evaluate(() => {
+            Object.defineProperty(document, "hidden", { configurable: true, value: false });
+            Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await tv.jump(1000);
+        await tv.eventually(
+            async () => homeReads(tv) === readsBeforeHide + 1 && tv.pendingReplies === 0,
+            "visibility return catch-up even when events socket returns 404",
+        );
+        await tv.jump(10_000);
+        assert.equal(events.sockets.length, socketsBeforeReturn, "404 permanently stops socket attempts without UI error");
+        assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 0);
+        assert.equal((await homeCardKeys(tv, "resume/opaque"))[0], "movie:m0002");
+
+        // Second visibility return still triggers catch-up on pull-only server.
+        cw.items = ["movie:m0003", ...cw.items];
+        await tv.page.evaluate(() => {
+            Object.defineProperty(document, "hidden", { configurable: true, value: true });
+            Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await tv.page.evaluate(() => {
+            Object.defineProperty(document, "hidden", { configurable: true, value: false });
+            Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await tv.jump(1000);
+        await tv.eventually(async () => (await homeCardKeys(tv, "resume/opaque"))[0] === "movie:m0003", "pull-only visibility catch-up");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("handles access_changed/4001 library & nav update, 4003 rotation, 4004 backoff, and 4002 stop", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        const settings = await signInBrowse(tv, catalog, events);
+        const ws1 = await settleInitialSubscribe(tv, events);
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 1);
+
+        // 1. 4001 close immediately refetches Home + libraries (hiding Series when access revokes) and reconnects cleanly.
+        settings.profile().set(HIDDEN_KEY, [13, 15]);
+        const homeBefore = homeReads(tv);
+        const libsBefore = libraryReads(tv);
+        await events.close(tv, 4001, "access_changed", 0);
+
+        await tv.eventually(
+            async () => homeReads(tv) >= homeBefore + 1 && libraryReads(tv) >= libsBefore + 1 && events.sockets.length >= 2,
+            "4001 immediate refetch and reconnect",
+        );
+        await tv.eventually(async () => await tv.page.locator('[data-focus="series"]').count() === 0, "Series tab removed on access_changed");
+        assert.equal(ws1.closed, true);
+
+        const ws2 = await events.acceptSubscribe(tv, 1);
+        assert.deepEqual(ws2.protocols, ["silo.events.v2", "silo.ticket.tk_2"]);
+
+        // 2. 4003 rotates immediately with fresh ticket tk_3 (0 backoff), while 4004 backs off 1s before tk_4.
+        await events.close(tv, 4003, "lifetime_ended", 1);
+        const ws3 = await events.acceptSubscribe(tv, 2);
+        assert.deepEqual(ws3.protocols, ["silo.events.v2", "silo.ticket.tk_3"]);
+
+        await pauseTvClock(tv);
+        const socketsBefore4004 = events.sockets.length;
+        events.scriptTicket(problem(503, "service_unavailable", "Busy", { "Retry-After": "4" }));
+        await events.close(tv, 4004, "authority_unavailable", 2);
+        await tv.jump(999);
+        assert.equal(events.sockets.length, socketsBefore4004, "4004 waits 1s before minting retry ticket");
+        await tv.jump(1);
+        await tv.eventually(async () => events.ticketRequests.length >= 4 && tv.pendingReplies === 0, "Retry-After 503 answered");
+        await tv.jump(3999);
+        assert.equal(events.sockets.length, socketsBefore4004, "honors 4s Retry-After ceiling on 503");
+        await tv.jump(1);
+        await events.acceptSubscribe(tv, 3);
+        assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 0);
+
+        // 3. 4002 stops reconnect attempts cleanly without error UI.
+        const ticketsBefore4002 = events.ticketRequests.length;
+        await events.close(tv, 4002, "credential_invalid", 3);
+        await tv.jump(60_000);
+        assert.equal(events.ticketRequests.length, ticketsBefore4002, "4002 stops reconnect loop");
+        assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 0);
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("NativeSession Authority change tears down socket and fences prior profile responses", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        const ownerSocket = await settleInitialSubscribe(tv, events);
+
+        // Hold an in-flight Home refresh for p-owner, then switch Authority before it resolves.
+        const held = tv.fake.hold("/home/sections", true);
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await tv.jump(1000);
+        await tv.eventually(async () => tv.fake.heldReplies === 1, "owner refresh held in flight");
+
+        await tv.page.evaluate(() => window.browseHarness.clearProfile());
+        await tv.eventually(async () => ownerSocket.closed, "clearProfile immediately closes events socket");
+        held.release();
+
+        // Switching to p-kid opens a fresh socket under p-kid without leaking p-owner data.
+        assert.equal(await tv.page.evaluate(() => window.browseHarness.selectProfile("p-kid", "2468")), "verified");
+        await tv.page.evaluate(() => window.browseHarness.mount());
+        await tv.page.locator('[data-view="home"] [data-section]').first().waitFor();
+        await tv.eventually(async () => events.sockets.length >= 2, "kid profile opens new socket");
+        assert.equal(events.ticketRequests.at(-1)?.profileId, "p-kid");
+        await tv.eventually(async () => (await tv.page.locator('[data-focus="movie:k1"]').count()) > 0, "kid rows shown");
+        assert.equal(await tv.page.locator('[data-focus="movie:m0004"]').count(), 0, "owner rows never leak into kid");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
