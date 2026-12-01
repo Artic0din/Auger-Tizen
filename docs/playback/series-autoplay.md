@@ -18,6 +18,7 @@ Play Next Up finalizes the current session before starting its successor.
 Inside the prompt window, progress and the final stop report the duration, following Apple's completion policy.
 Keep Watching dismisses the panel for this prompt window and resumes playback.
 The remote's Back does the same; after EOF it starts the current title's final ten seconds through a fresh authorized playback attempt.
+A stream that ends short of its natural end (more than 8 seconds and 1.5% before the duration) also offers Keep Watching beside Exit Playback on the finished card, once the session has ended and was not refused; Keep Watching and Back then resume where the stream stopped (silo-apple `fc86b201`, `PlayerViewModel.nextUpOffersKeepWatching`).
 Exit Playback always leaves the player, as Stop does (silo-apple `fc86b201`).
 The EOF screen retains the first twelve distinct On Deck candidates in server order, excluding the current title and series.
 On Deck also appears after movies, and its titles require explicit selection.

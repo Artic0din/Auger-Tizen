@@ -220,7 +220,7 @@ export type PlaybackView =
      * `status` is the card's status line (Apple's statusLabel) as a catalog key, so a language change redraws it; `shuffle` words the card
      * for a Shuffle, as Apple's does; `failure: "session"` marks a failed state that came from ending the session, before any lookup.
      */
-    | { readonly phase: "completion"; readonly status: MessageKey; readonly state: "finalizing" | "resolving" | "ready" | "failed"; readonly next: PlayRequest | undefined; readonly retryable: boolean; readonly countdown?: number | undefined; readonly deck?: readonly PlayRequest[]; readonly shuffle?: true; readonly shuffleScopeLabel?: string | undefined; readonly shuffleActionError?: MessageKey | undefined; readonly failure?: "session"; readonly autoNext?: boolean }
+    | { readonly phase: "completion"; readonly status: MessageKey; readonly state: "finalizing" | "resolving" | "ready" | "failed"; readonly next: PlayRequest | undefined; readonly retryable: boolean; readonly countdown?: number | undefined; readonly deck?: readonly PlayRequest[]; readonly shuffle?: true; readonly shuffleScopeLabel?: string | undefined; readonly shuffleActionError?: MessageKey | undefined; readonly failure?: "session"; readonly autoNext?: boolean; readonly offersKeepWatching?: true }
     | ({ readonly phase: "loading"; readonly title: string; readonly detail?: "reconnecting" | "restoring"; /** A different file of a Shuffle pick follows: the screen forgets the last file's skip decisions. */ readonly nextPart?: true } & BufferingOverlay)
     | ({
           readonly phase: "playing" | "paused";
@@ -507,6 +507,7 @@ interface Attempt {
     /** A failed route reported while a track change was pending; recovered once it settles. */
     changeFailure: string | undefined;
     endedDuringChange: boolean;
+    stoppedEarlyAt: number | undefined;
     seekFailure: string | undefined;
     seekReanchoring: boolean;
     /** Pause or resume asked for while a local seek is settling. Applied when that seek ends. */
@@ -729,6 +730,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             change: { state: "idle" },
             changeFailure: undefined,
             endedDuringChange: false,
+            stoppedEarlyAt: undefined,
             seekFailure: undefined,
             seekReanchoring: false,
             pauseAfterSeek: undefined,
@@ -2614,6 +2616,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                     this.handleWatchPartyStreamCompleted(attempt);
                     return;
                 }
+                const stopped = attempt.sourceSeconds;
+                attempt.stoppedEarlyAt = stopped > 0 && isBeforeNaturalEnd(stopped, attempt.plan?.durationSeconds ?? 0) ? stopped : undefined;
                 if (attempt.busy) {
                     if (attempt.subtitles.onStreamCompleted() === "deferred" || attempt.change.state === "changing") {
                         attempt.endedDuringChange = true;
@@ -3030,7 +3034,9 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             this.cancelAutoplay();
             this.setPaused(false);
         } else if (attempt?.ended === true && this.completion !== undefined) {
-            const request = { ...attempt.request, startSeconds: Math.max(0, (attempt.plan?.durationSeconds ?? attempt.sourceSeconds) - 10) };
+            const end = attempt.plan?.durationSeconds ?? attempt.sourceSeconds;
+            // PlayerViewModel.keepWatchingCurrentEpisode (silo-apple fc86b201)
+            const request = { ...attempt.request, startSeconds: Math.max(0, Math.min(attempt.stoppedEarlyAt ?? end, end - 10)) };
             this.cancelCompletion();
             this.play(request);
             if (this.attempt !== undefined) this.attempt.promptDismissed = true;
@@ -3079,10 +3085,12 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         // A failure while the session ends (the final progress or STOP) is not a failed lookup: nothing was looked up yet.
         let stage: "session" | "lookup" = "session";
         const autoNext = (): { autoNext?: boolean } => attempt.autoNextSupported ? { autoNext: attempt.autoNext } : {};
+        // PlayerViewModel.nextUpOffersKeepWatching (silo-apple fc86b201)
+        const keepWatching = (): { offersKeepWatching?: true } => attempt.ended && attempt.stoppedEarlyAt !== undefined ? { offersKeepWatching: true } : {};
         const refused = (error: unknown): boolean => error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 410 || error.problemId === "installation_changed");
         const show = (state: "finalizing" | "resolving" | "ready" | "failed", next?: PlayRequest, retryable = false, status: MessageKey = state === "finalizing" || state === "resolving" ? working : "upNext.headingFinished", deck?: readonly PlayRequest[]): void => {
             const scope = completion.shuffleScopeLabel ?? attempt.request.shuffleScopeLabel;
-            if (current()) this.show({ phase: "completion", status, state, next: this.shownNext(next), retryable, ...(deck === undefined ? {} : { deck: deck.map(item => this.shownNext(item) ?? item) }), ...(shuffle ? { shuffle: true } : {}), ...(scope === undefined ? {} : { shuffleScopeLabel: scope }), ...(state === "failed" && stage === "session" ? { failure: "session" } : {}), ...autoNext() });
+            if (current()) this.show({ phase: "completion", status, state, next: this.shownNext(next), retryable, ...(deck === undefined ? {} : { deck: deck.map(item => this.shownNext(item) ?? item) }), ...(shuffle ? { shuffle: true } : {}), ...(scope === undefined ? {} : { shuffleScopeLabel: scope }), ...(state === "failed" && stage === "session" ? { failure: "session" } : {}), ...autoNext(), ...keepWatching() });
         };
         // Apple's playShufflePart loads the next part with a plain loading state, not the end screen.
         if (attempt.request.shuffleId === undefined) show("finalizing");
@@ -3225,7 +3233,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 show("ready", items[0], false, "upNext.heading", items);
             }, quality);
             if (!current()) return;
-            this.show({ phase: "completion", status: deck.length === 0 ? "upNext.headingFinished" : "upNext.heading", state: "ready", next: deck[0], deck, retryable: false, ...autoNext() });
+            this.show({ phase: "completion", status: deck.length === 0 ? "upNext.headingFinished" : "upNext.heading", state: "ready", next: deck[0], deck, retryable: false, ...autoNext(), ...keepWatching() });
         } catch (error) {
             // Only the session's own end can find the session missing; a 404 after that is a lookup that Retry may yet answer.
             const missingSession = error instanceof ApiError && error.status === 404 && stage === "session";
