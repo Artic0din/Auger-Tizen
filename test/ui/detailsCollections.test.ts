@@ -167,9 +167,15 @@ collectionsTest("a movie opened from its library's Browse grid reads its box set
     await tv.page.locator('.browse-grid [data-focus="movie:m0001"]').click();
     await open();
     assert.deepEqual(boxSetLibraries, [null, "12"]);
+    // Back from the box set page rereads the row, still in the opening library.
+    await tv.page.locator('.box-set-row [data-focus="box-set-explore"]').click();
+    await tv.page.locator('[data-view^="boxSet:"]').waitFor();
+    await tv.remote(BACK);
+    await tv.eventually(async () => boxSetLibraries.length === 3, "the reread on Back");
+    assert.deepEqual(boxSetLibraries, [null, "12", "12"]);
     await tv.remote(BACK);
     await tv.page.locator('.skyline-roots [data-focus="home"]').click();
     await tv.page.locator(MOVIE).first().click();
     await open();
-    assert.deepEqual(boxSetLibraries, [null, "12", null]);
+    assert.deepEqual(boxSetLibraries, [null, "12", "12", null]);
 });
