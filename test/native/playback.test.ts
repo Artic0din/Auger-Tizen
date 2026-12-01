@@ -559,6 +559,21 @@ test("a pre-end card over media longer than the plan starts the next episode at 
     r.controller.destroy();
 });
 
+test("a handoff after the position jumps past the plan's end reports the plan's duration, not the position (#1051)", async () => {
+    const r = await autoplayRig(true);
+    const id = await playMovie(r, EPISODE);
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.durationSeconds !== undefined);
+    r.avplay.tick((view.durationSeconds - 20) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    r.avplay.tick((view.durationSeconds + 30) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 2);
+    assert.deepEqual(bodies(r.h, `/playback/${id}`).map(body => body.position), [view.durationSeconds], "the final STOP reports the duration");
+    assert.ok(bodies(r.h, "/progress").every(body => body.position === view.durationSeconds), "progress inside the window reports the duration");
+    r.controller.destroy();
+});
+
 test("with Auto-play off or after Keep Watching the plan's end starts nothing before the stream ends (#1051)", async () => {
     for (const keepWatching of [false, true]) {
         const r = await episodeNearEnd(keepWatching);
