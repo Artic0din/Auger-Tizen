@@ -359,7 +359,6 @@ export class DetailsState {
         this.showRating(score);
     }
 
-    /** ItemDetailViewModel's per-title `ratingWrites`: a reopened page shows the value still being written and sends nothing until that write answers. */
     private followRatingWrite(previous: DetailsState, write: Promise<void>): void {
         this.ratingSync = { kind: "writing" };
         this.confirmedRating = previous.confirmedRating;
