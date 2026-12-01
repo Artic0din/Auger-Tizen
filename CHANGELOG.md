@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.23.1] - 2026-12-01
+
+### Fixes
+
+- **Home**: Keep focused collection card captions readable in Home rows ([#1042](https://github.com/Artic0din/Auger-Tizen/pull/1042), [`3c5b20ce`](https://github.com/Artic0din/Auger-Tizen/commit/3c5b20ce))
+
 ## [0.23.0] - 2026-12-01
 
 ### Features
