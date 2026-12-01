@@ -29,6 +29,7 @@ const PLAY = 415;
 const PAUSE = 19;
 const REWIND = 412;
 const FAST_FORWARD = 417;
+const S95C_TIME_UPDATE_MS = 500;
 
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
@@ -870,9 +871,13 @@ test("WatchPartyRoomPanel keeps the focused row's element through playback and r
             const tagged = (window as unknown as { tagged?: Element | null }).tagged;
             return tagged?.isConnected === true && tagged === document.activeElement;
         });
-        // Each AVPlay time update notifies the hub, as the S95C does about twice a second.
-        let position = 1000;
-        const playbackTicks = (): Promise<void> => tv.page.evaluate(start => { for (let ms = start; ms < start + 2000; ms += 500) window.appHarness.avplay.tick(ms); }, (position += 2000) - 2000);
+        let position = 0;
+        const playbackTicks = async (): Promise<void> => {
+            for (let tick = 0; tick < 4; tick++) {
+                position += S95C_TIME_UPDATE_MS;
+                await tv.page.evaluate(ms => { window.appHarness.avplay.tick(ms); }, position);
+            }
+        };
 
         assert.equal(await tv.focused(), "resume");
         await tag();
