@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.24.0] - 2026-12-01
+
+### Features
+
+- **Details**: Rate movies and series from the title page ([#1023](https://github.com/Artic0din/Auger-Tizen/pull/1023), [`45395f93`](https://github.com/Artic0din/Auger-Tizen/commit/45395f93))
+- **Details**: Send the opening library on the box set read ([#1043](https://github.com/Artic0din/Auger-Tizen/pull/1043), [`43bf94c1`](https://github.com/Artic0din/Auger-Tizen/commit/43bf94c1))
+
+### Fixes
+
+- **Playback**: Name the Next Up and Playback Menu buttons in the transport row ([#1029](https://github.com/Artic0din/Auger-Tizen/pull/1029), [`e7e27af9`](https://github.com/Artic0din/Auger-Tizen/commit/e7e27af9))
+- **Watch Party**: Give each profile its own seat colour ([#1008](https://github.com/Artic0din/Auger-Tizen/pull/1008), [`dddee0c4`](https://github.com/Artic0din/Auger-Tizen/commit/dddee0c4))
+
 ## [0.23.5] - 2026-12-01
 
 ### Fixes
