@@ -453,6 +453,20 @@ test("a read started before a reset never brings back the overrides the reset de
     assert.deepEqual(ids(state.rows), ["a", "b", "c", "(h)"]);
 });
 
+test("a read that answers while a reset is out is dropped, so the old layout never shows during the reset", () => {
+    let state = run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" });
+    const sent = nextSave(state, counter());
+    assert.ok(sent !== undefined);
+    state = run(state, { type: "saveStarted", save: sent }, openOptions, { type: "openSubmenu", menu: "reset-confirm" }, { type: "confirmReset" });
+    state = run(state, { type: "saveFailed", message: "Network lost", uncertain: true }, { type: "resetStarted" });
+    const during = run(state, { type: "loaded", load: CURRENT, rows: [B, C, H, MINE, A], saved: [HIDDEN_OVERRIDE, MINE_OVERRIDE] });
+    assert.equal(during.phase.kind, "loading", "the read is dropped while the reset is out");
+    assert.deepEqual(during.rows, state.rows);
+    assert.equal(run(state, { type: "loadFailed", load: CURRENT, message: "Network lost" }).phase.kind, "loading", "and so is a failed read");
+    const after = run(during, { type: "resetSucceeded" }, { type: "loaded", load: CURRENT, rows: [A, B, C, H], saved: [] });
+    assert.deepEqual(ids(after.rows), ["a", "b", "c", "(h)"]);
+});
+
 test("a refused reset keeps the edits not yet sent and replays them on the layout read again; a lost one drops them", () => {
     let state = run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" });
     const sent = nextSave(state, counter());

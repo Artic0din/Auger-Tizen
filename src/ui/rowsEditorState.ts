@@ -184,7 +184,8 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
     if (state.closed) return state;
     switch (action.type) {
         case "loaded": {
-            if (action.load !== state.load) return state;
+            // A read answering while the reset is out describes the layout the reset is replacing (Apple invalidates concurrent reads).
+            if (action.load !== state.load || state.reset === "sending") return state;
             const loaded: RowsEditorState = {
                 ...state, phase: { kind: "ready" }, rows: replay(state.unsent, action.rows), baseline: action.rows, saved: action.saved, grab: undefined, overlay: withoutRowOptions(state.overlay),
                 saveError: state.unacknowledgedFailure ? state.saveError : undefined,
@@ -194,7 +195,7 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
             return settle(normalize(loaded));
         }
         case "loadFailed":
-            if (action.load !== state.load) return state;
+            if (action.load !== state.load || state.reset === "sending") return state;
             return settle({ ...state, phase: { kind: "failed", message: action.message }, saveError: action.message, focus: { zone: "footer", key: "retry" } });
         case "move":
             return state.leaving || state.overlay.kind !== "none" ? state : move(state, action.direction);
