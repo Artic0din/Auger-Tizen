@@ -67,7 +67,7 @@ File pointers are repository-relative.
 | Card actions on Select-hold (watched, favourites, watchlist) | ✅ | ✅ | ✅ | Desktop tests only; real Samsung Select repeat/release is unverified. Android: `TvMediaCardActions`. Apple: `TVMediaCard` context menu (`MediaStateMenuItems`) |
 | Live home refresh (events socket) | ➖ | ➖ | ✅ | Android: `HomeRealtimeCoordinator`. Apple: draft spec only (`docs/realtime-updates-spec.md`); no events subscriber |
 | Row headings non-focusable | ✅ | ✅ | ✅ | Tizen and Apple end a row with an Explore all tile. Apple: `MediaRow` header is plain text on tvOS. Android: `TvSectionHeader` title is plain text; only its See all link takes focus |
-| Customise Home and library rows (reorder, hide, add rows and collections, Home options, reset) | 🚧 | ✅ | ? | #1007. Tizen draws rows in server order with no editor and no client for `/api/v2/profile/sections*` or `/api/v2/sections/recipes`. Apple: `TVHomeCustomizeOverlay`, opened from `TVGeneralSettingsView`. Android TV not checked |
+| Customise Home and library rows (reorder, hide, add rows and collections, Home options, reset) | 🚧 | ✅ | 🟡 | #1007. Tizen draws rows in server order with no editor and no client for `/api/v2/profile/sections*` or `/api/v2/sections/recipes`. Apple: `TVHomeCustomizeOverlay`, opened from `TVGeneralSettingsView`. Android: `TvHomeSectionsEditor` in Settings moves and hides rows only, stored on the device (`TvHomeSectionPreferences`) |
 
 ## Browse & libraries
 
@@ -98,7 +98,7 @@ File pointers are repository-relative.
 | Series → seasons → episodes | ✅ | ✅ | ✅ | Tizen uses season chips and an inline episode rail; episode Select plays directly. Card actions retains explicit Episode information; season information remains in More |
 | Series Play follows next-up or the focused episode | ✅ | ✅ | ✅ | Tizen loads the playback episode on season acceptance and missing focused episode details after a 120 ms dwell, reuses retained owners, and refreshes progress at activation. The focus-read rule exception remains pending. Apple: `TVSeriesDetailView`. Android: `TvItemDetailScreen` |
 | Related titles | 🟡 | ✅ | ✅ | Series page shows "Could not load related titles" (#90). Apple: `TVSimilarRail` |
-| Collections a title is in (single-collection row, or Also in) | 🚧 | ✅ | ? | #1006. Tizen Details has no such row and no client for `/api/v2/catalog/items/{id}/collections`. Apple: `TVItemCollectionsRow` on `TVMovieDetailView` and `TVSeriesDetailView`. Android TV not checked |
+| Collections a title is in (single-collection row, or Also in) | 🚧 | ✅ | ✅ | #1006. Tizen Details has no such row and no client for `/api/v2/catalog/items/{id}/collections`. Apple: `TVItemCollectionsRow` on `TVMovieDetailView` and `TVSeriesDetailView`. Android: `TvItemCollectionsRow` on `TvItemDetailScreen` |
 | Person page (bio, age, photo, filmography preview) | ✅ | ✅ | ✅ | Layout parity open (#102). Android: `TvPersonDetailScreen` |
 | Full filmography (All, Movies, Series) | ✅ | ✅ | ✅ | Server-filtered, paged. Android: filter chips on `TvPersonDetailScreen`. Apple: `TVPersonDetailContent` with `PersonFilterBar`, paged |
 | Trailers | 🟡 | ✅ | ✅ | Movie and series Details show YouTube cards in Trailers & More. Select stays on the card: AVPlay cannot play them, and a Samsung YouTube handoff is unproven. Apple: `TVTrailersRail`. Android: `TvDetailTrailersSection` |
