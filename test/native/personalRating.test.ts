@@ -443,6 +443,52 @@ test("a title reopened while its rating write is out inherits the hold when that
     } finally { reopened.stop(); }
 });
 
+test("a title reopened while its rating write is out shows Couldn't Update Item and drops the value chosen meanwhile when that write is refused", async () => {
+    const h = await setup(4);
+    const reopened = new DetailsState(h.state.detail, h.core.session, () => undefined, async () => undefined);
+    reopened.presentsAlerts = true;
+    try {
+        h.catalog.mutationFailure = problem(422, "validation_failed", "Refused");
+        const answer = h.fake.hold("/ratings/movie%3Am0001");
+        rate(h.state, 2);
+        await h.clock.advance(0);
+        h.state.stop();
+        reopened.restore(h.state);
+        reopened.start("personal");
+        rate(reopened, 1);
+        answer.release();
+        await h.clock.advance(0);
+        assert.deepEqual(h.catalog.mutations, ['PUT /ratings/movie%3Am0001 {"rating":6}']);
+        assert.equal(reopened.userRating, 4);
+        assert.equal(reopened.alert?.title, "Couldn't Update Item");
+        assert.equal(reopened.pending, false);
+    } finally { reopened.stop(); }
+});
+
+test("a profile change while a reopened title follows a rating write sends nothing for the new profile", async () => {
+    const h = await setup(4);
+    const reopened = new DetailsState(h.state.detail, h.core.session, () => undefined, async () => undefined);
+    reopened.presentsAlerts = true;
+    try {
+        const answer = h.fake.hold("/ratings/movie%3Am0001", true);
+        rate(h.state, 2);
+        await h.clock.advance(0);
+        h.state.stop();
+        reopened.restore(h.state);
+        reopened.start("personal");
+        rate(reopened, 1);
+        const other = (await h.core.profiles.list()).find(profile => profile.id !== "p-owner");
+        assert.ok(other);
+        h.core.profiles.select(other);
+        answer.release();
+        await h.clock.advance(0);
+        assert.deepEqual(h.catalog.mutations, ['PUT /ratings/movie%3Am0001 {"rating":6}'], "the queued value is dropped with the write it waited on");
+        assert.equal(reopened.userRating, 4);
+        assert.equal(reopened.alert, undefined);
+        assert.equal(reopened.pending, false);
+    } finally { reopened.stop(); }
+});
+
 test("a read answered while a rating write is out cannot put the older rating back", async () => {
     const h = await setup(4);
     try {

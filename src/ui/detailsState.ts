@@ -94,6 +94,8 @@ export interface PersonalChange {
  * that hold until Discard Held Change has read what the server now holds.
  */
 type RatingSync = { readonly kind: "idle" | "held" | "reloading" } | { readonly kind: "writing"; queued?: { readonly score: number | undefined } };
+/** How a run of rating writes ended. `dropped`: a change of profile ended it, so nothing is shown or sent for it. */
+type RatingOutcome = "applied" | "refused" | "held" | "dropped";
 
 /** TVDetailActionRow.ratingMessageDuration. */
 const RATING_MESSAGE_MS = 3000;
@@ -201,7 +203,7 @@ export class DetailsState {
     userRating: number | undefined;
     private confirmedRating: number | undefined;
     private ratingSync: RatingSync = { kind: "idle" };
-    private ratingWrite: Promise<void> | undefined;
+    private ratingWrite: Promise<RatingOutcome> | undefined;
     /** Bumped by every rating change, so a Details read sent before it cannot put the older rating back. */
     ratingRevision = 0;
     readonly ratingEditor = new RatingEditor();
@@ -322,7 +324,7 @@ export class DetailsState {
     }
 
     /** Not tied to the page's controller: a screen opened over the page must not cut the write off. Only a change of profile drops it. */
-    private async sendRatings(score: number | undefined): Promise<void> {
+    private async sendRatings(score: number | undefined): Promise<RatingOutcome> {
         const id = this.detail.id;
         const authority = this.session.authorityGeneration;
         let next = score;
@@ -334,11 +336,7 @@ export class DetailsState {
                     const dropped = this.session.authorityGeneration !== authority;
                     // MutationDelivery.unconfirmed: no answer may still mean the write landed, so it is held, not re-sent.
                     const held = !dropped && this.presentsAlerts && error instanceof ApiError && (error.failure.kind === "timeout" || error.failure.kind === "network");
-                    this.ratingSync = { kind: held ? "held" : "idle" };
-                    this.showRating(this.confirmedRating);
-                    if (!dropped && this.presentsAlerts) this.alert = held ? heldAlert("rating") : ITEM_UPDATE_FAILED;
-                    this.changed();
-                    return;
+                    return this.settleRatingFailure(dropped ? "dropped" : held ? "held" : "refused");
                 }
                 this.confirmedRating = next;
                 this.detail = { ...this.detail, userRating: next };
@@ -351,6 +349,16 @@ export class DetailsState {
         }
         this.ratingSync = { kind: "idle" };
         this.changed();
+        return "applied";
+    }
+
+    /** Puts the confirmed rating back and drops any queued value. */
+    private settleRatingFailure(outcome: Exclude<RatingOutcome, "applied">): RatingOutcome {
+        this.ratingSync = { kind: outcome === "held" ? "held" : "idle" };
+        this.showRating(this.confirmedRating);
+        if (outcome !== "dropped" && this.presentsAlerts) this.alert = outcome === "held" ? heldAlert("rating") : ITEM_UPDATE_FAILED;
+        this.changed();
+        return outcome;
     }
 
     private seedRating(score: number | undefined): void {
@@ -359,20 +367,21 @@ export class DetailsState {
         this.showRating(score);
     }
 
-    private followRatingWrite(previous: DetailsState, write: Promise<void>): void {
+    private followRatingWrite(previous: DetailsState, write: Promise<RatingOutcome>): void {
         this.ratingSync = { kind: "writing" };
         this.confirmedRating = previous.confirmedRating;
         this.showRating(previous.userRating);
-        this.ratingWrite = write.then(() => {
-            const queued = this.ratingSync.kind === "writing" ? this.ratingSync.queued : undefined;
-            const held = previous.ratingSync.kind === "held";
+        this.ratingWrite = write.then(outcome => {
             this.confirmedRating = previous.confirmedRating;
             this.detail = { ...this.detail, userRating: this.confirmedRating };
             this.ratingRevision++;
-            if (queued !== undefined && !held) { this.ratingSync = { kind: "writing" }; return this.sendRatings(queued.score); }
-            this.ratingSync = held && this.presentsAlerts ? { kind: "held" } : { kind: "idle" };
+            if (outcome !== "applied") return this.settleRatingFailure(outcome);
+            const queued = this.ratingSync.kind === "writing" ? this.ratingSync.queued : undefined;
+            if (queued !== undefined) { this.ratingSync = { kind: "writing" }; return this.sendRatings(queued.score); }
+            this.ratingSync = { kind: "idle" };
             this.showRating(this.confirmedRating);
             this.changed();
+            return outcome;
         });
     }
 
