@@ -220,7 +220,7 @@ The editor's logic is a pure reducer (`src/ui/rowsEditorState.ts`); the page dra
 Add Row, Home Options (Next Up mode, New Releases First, Hide Watched Items) and Reset to Server Default are #1014.
 Apple draws a recipe-specific symbol on an empty filmstrip; Tizen draws one film symbol.
 A failed save ends a grab, where Apple keeps the drag draft ([#1032](https://github.com/Artic0din/Auger-Tizen/issues/1032)).
-A replayed drop lands beside the rows it was dropped between, as Apple's `applyingDragPlacement`, but without Apple's stack of rows crossed on the way, which Apple tries when both neighbours are gone.
+A replayed drop lands beside the rows it was dropped between, as Apple's `applyingDragPlacement`, but without Apple's stack of rows crossed on the way, which Apple tries when the preferred neighbour is gone.
 
 ## Show Audiobooks
 
