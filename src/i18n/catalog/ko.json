@@ -127,6 +127,7 @@
  "common.signOut": "로그아웃",
  "common.tryAgain": "다시 시도",
  "detail.aired": "방영일",
+ "detail.alsoIn": "포함된 컬렉션",
  "detail.audio": "오디오",
  "detail.audiobook.about": "소개",
  "detail.audiobook.bookNumber": "{number}권",

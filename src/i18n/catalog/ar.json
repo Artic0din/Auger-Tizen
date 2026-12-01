@@ -127,6 +127,7 @@
  "common.signOut": "تسجيل الخروج",
  "common.tryAgain": "إعادة المحاولة",
  "detail.aired": "تاريخ العرض",
+ "detail.alsoIn": "موجود أيضًا في",
  "detail.audio": "الصوت",
  "detail.audiobook.about": "نبذة",
  "detail.audiobook.bookNumber": "الكتاب {number}",

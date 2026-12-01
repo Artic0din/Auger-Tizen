@@ -127,6 +127,7 @@
  "common.signOut": "Esci",
  "common.tryAgain": "Riprova",
  "detail.aired": "Andato in onda",
+ "detail.alsoIn": "Anche in",
  "detail.audio": "Audio",
  "detail.audiobook.about": "Informazioni",
  "detail.audiobook.bookNumber": "Libro {number}",

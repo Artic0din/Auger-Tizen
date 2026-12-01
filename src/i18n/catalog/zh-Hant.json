@@ -127,6 +127,7 @@
  "common.signOut": "登出",
  "common.tryAgain": "再試一次",
  "detail.aired": "播出日期",
+ "detail.alsoIn": "也收錄於",
  "detail.audio": "音訊",
  "detail.audiobook.about": "關於",
  "detail.audiobook.bookNumber": "第 {number} 冊",

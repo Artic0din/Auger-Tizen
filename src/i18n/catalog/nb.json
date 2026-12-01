@@ -127,6 +127,7 @@
  "common.signOut": "Logg ut",
  "common.tryAgain": "Prøv igjen",
  "detail.aired": "Sendt",
+ "detail.alsoIn": "Også i",
  "detail.audio": "Lyd",
  "detail.audiobook.about": "Om",
  "detail.audiobook.bookNumber": "Bok {number}",
