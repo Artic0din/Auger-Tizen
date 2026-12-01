@@ -146,10 +146,13 @@ function entryView({ hub, input }: WatchPartyScreen, back: () => void): View {
     joinSection.append(eyebrow(translate("watchParty.hub.joinSection")), input, join.element, ...(retry === undefined ? [] : [retry.element]));
     // A disabled button takes no focus, as on tvOS. Typing must not rebuild the page, which would drop the field's focus,
     // so the one control that depends on the text enters and leaves this list as it changes.
+    // While a request or check runs, disabled buttons stay listed (the remote skips them) so the pressed one keeps focus:
+    // tvOS would move it to the code field, whose focus opens the Samsung keyboard (#1027).
+    const running = busy || checking;
     const items: FocusItem[] = [];
     const listItems = (): void => {
         join.element.setAttribute("aria-disabled", String(!joinable()));
-        items.splice(0, items.length, ...[create, vote, ...(rejoin === undefined ? [] : [rejoin]), { key: "code", element: input }, join, ...(retry === undefined ? [] : [retry])].filter(enabled));
+        items.splice(0, items.length, ...[create, vote, ...(rejoin === undefined ? [] : [rejoin]), { key: "code", element: input }, join, ...(retry === undefined ? [] : [retry])].filter(item => running || enabled(item)));
     };
     listItems();
     input.oninput = listItems;
@@ -167,7 +170,7 @@ function entryView({ hub, input }: WatchPartyScreen, back: () => void): View {
     return {
         name: "watchParty:hub",
         content: [page],
-        zones: [{ id: "party", layout: "column", items }],
+        zones: [{ id: "party", layout: "column", items, skipDisabled: true }],
         focus: { zone: "party", key: [rejoin, create, retry].find(item => item !== undefined && enabled(item))?.key ?? "code" },
         back,
     };
