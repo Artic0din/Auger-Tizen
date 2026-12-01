@@ -55,3 +55,14 @@ test("named specs run alone", () => {
     [...NODE_TEST, "--test-only", "test/ui/clock.test.ts", "test/ui/pin.test.ts"],
   );
 });
+
+test("a .ts value taken by an option is not a spec", () => {
+  assert.deepEqual(
+    nodeTestArgs(["--test-name-pattern", "foo.ts"]),
+    [...NODE_TEST, "--test-name-pattern", "foo.ts", "test/ui/*.test.ts"],
+  );
+});
+
+test("a UI spec after a flag still runs alone", () => {
+  assert.deepEqual(nodeTestArgs(["--test-only", "test/ui/clock.test.ts"]), [...NODE_TEST, "--test-only", "test/ui/clock.test.ts"]);
+});

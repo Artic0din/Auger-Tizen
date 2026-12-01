@@ -8,8 +8,8 @@
 // With no spec file named, it runs every test/ui/*.test.ts.
 // CI runs its shards with node --test directly, one suite per runner, so it does not take the lock.
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 // A fixed path rather than os.tmpdir(): agent sandboxes can set their own TMPDIR, which would hide the lock.
@@ -54,11 +54,19 @@ export function tryLock(lock: string, pid = process.pid, cwd = process.cwd()): {
   return undefined;
 }
 
+function isUiSpec(arg: string): boolean {
+  const path = resolve(arg);
+  return path.startsWith(resolve("test/ui") + sep) && existsSync(path);
+}
+
 /** The node argv for a suite run with the caller's arguments: the named spec files, or every spec when none is named. */
 export function nodeTestArgs(args: readonly string[]): string[] {
-  const namesSpecs = args.some((arg) => !arg.startsWith("-") && arg.endsWith(".ts"));
+  // A .ts argument right after a bare option may be that option's value (--test-name-pattern foo.ts),
+  // so it counts as a spec there only when it is a file under test/ui.
+  const namedSpecs = args.some((arg, index) => !arg.startsWith("-") && arg.endsWith(".ts")
+    && (!/^-[^=]*$/.test(args[index - 1] ?? "") || isUiSpec(arg)));
   // Options must come before the file pattern; node --test ignores ones placed after it.
-  return ["--test", "--test-concurrency=2", "--test-timeout=60000", ...args, ...(namesSpecs ? [] : ["test/ui/*.test.ts"])];
+  return ["--test", "--test-concurrency=2", "--test-timeout=60000", ...args, ...(namedSpecs ? [] : ["test/ui/*.test.ts"])];
 }
 
 async function main(): Promise<void> {
