@@ -178,8 +178,7 @@ Manual sends have no cooldown, but resending an unchanged report shows the earli
 | Check | Steps on the TV | Expected |
 | --- | --- | --- |
 | Default off | Fresh install → **Settings → Diagnostics**. | **Automatic Error Reports** is off. Nothing is captured until a manual send. |
-| Manual after Home navigation | Home: Right ×3 on the first row, Up to the top bar, open **Settings → Diagnostics → Send Diagnostics Report → App / Navigation**. | Title `Viewer reported a navigation problem on Home`. The steps list Home section moves and the top-bar zone change, with no Settings steps.
-Moves inside the profile menu and its final Select are left out, because a Settings capture uses the history from before that menu opened. The payload holds no zone id text after a colon, no item keys, URLs or titles. |
+| Manual after Home navigation | Home: Right ×3 on the first row, Up to the top bar, open **Settings → Diagnostics → Send Diagnostics Report → App / Navigation**. | Title `Viewer reported a navigation problem on Home`. The steps list Home section moves, the top-bar zone change and the step into the profile menu, with no Settings steps. Moves inside the profile menu and its final Select are left out, because a Settings capture uses the history from before that menu opened. The payload holds no zone id text after a colon, no item keys, URLs or titles. |
 | Slow-focus fallback | Same as above, holding Right for a few seconds first. | A user-observed title only, never an inferred "slow" claim. Steps show `Right · moved within the zone (×N)`. |
 | Automatic off, uncaught error | Automatic off. On Home, run `setTimeout(() => { throw new TypeError("probe") })`. | Nothing captured. |
 | Automatic on, uncaught error | Turn **Automatic Error Reports** on. On Home, run the same throw after a few row moves. | One automatic payload. Title `Home navigation raised an uncaught TypeError`. The source is `Automatic error report`. The word `probe` appears nowhere. |
@@ -247,7 +246,7 @@ The console capture answered every relay request, and the payloads were rendered
 | Check | Result |
 | --- | --- |
 | Default off | Pass. **Automatic Error Reports** read Off. |
-| Manual after Home navigation | Pass. `cat: app_ui`, `precedingScreen: home`, Home section moves and the top-bar zone change, no Settings steps, item keys, URLs or titles. |
+| Manual after Home navigation | Pass. `cat: app_ui`, `precedingScreen: home`, Home section moves, the top-bar zone change and the step into the profile menu, no Settings steps, item keys, URLs or titles. |
 | Automatic off, uncaught error | Pass. No relay request within 8 s. |
 | Automatic on, uncaught error | Pass. One payload with `auto: true` and `err: "TypeError"`, titled `Home navigation raised an uncaught TypeError`, source `Automatic error report`. `probe` appeared in neither the payload nor the issue. |
 | Manual for the same error | Pass. The `nav` block matched the automatic one (8 of 8 steps). Source `Manual (App / Navigation)`. The shared destination returned `duplicate` on the automatic report's issue. |
