@@ -4276,7 +4276,6 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 this.retryDeck(attempt);
             }
             this.publishOffer(attempt);
-            // The countdown reaching the plan's end plays the next item without waiting for the stream to complete.
             const plan = attempt.plan;
             if (plan !== undefined && !offer.credits && this.promptCountdown(attempt, plan) !== undefined && (plan.durationSeconds ?? Infinity) - attempt.sourceSeconds <= NEXT_UP_END_SECONDS) this.advanceNext(undefined, true);
         }

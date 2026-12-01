@@ -503,7 +503,7 @@ test("Play Next Up on the pre-end Shuffle card ends the pick, advances the Shuff
 });
 
 // S95C at 3cc99e8a: AVPlay's last position lands past the plan's duration (1445 s played of a 1444 s plan).
-test("a last position past the plan's duration keeps the pre-end card, so the end advances the Shuffle at once (#1026)", async () => {
+test("a last position past the plan's duration advances the Shuffle once, with no second countdown (#1026)", async () => {
     const r = await shufflePreEnd(true);
     r.avplay.tick((r.durationSeconds + 0.6) * 1000);
     await r.h.clock.advance(0);
