@@ -286,10 +286,15 @@ export class DetailsState {
         if (!this.canRate) return;
         const write = this.ratingEditor.select(this.userRating ?? 0);
         if (write !== undefined) this.setRating(write.kind === "set" ? write.score : undefined);
+        this.armRatingMessage();
+        this.changed();
+    }
+
+    /** TVDetailActions `.task(id: messageGeneration)`: the message gets its full time again whenever the page shows. */
+    private armRatingMessage(): void {
         clearTimeout(this.ratingMessageTimer);
         const generation = this.ratingEditor.messageGeneration;
         if (this.ratingEditor.message !== undefined) this.ratingMessageTimer = setTimeout(() => { this.ratingEditor.expireMessage(generation); this.changed(); }, RATING_MESSAGE_MS);
-        this.changed();
     }
 
     stepRating(step: RatingStep): void { this.ratingEditor.step(step); this.changed(); }
@@ -302,8 +307,6 @@ export class DetailsState {
      * queued one. A value equal to the confirmed one sends nothing. A failed write puts the confirmed value back.
      */
     private setRating(score: number | undefined): void {
-        const controller = this.controller;
-        if (controller === undefined) return;
         // PersonalStateSync.dispatch: a held rating is never sent again; the press shows the held alert instead.
         if (this.ratingSync.kind === "held" || this.ratingSync.kind === "reloading") {
             this.alert = heldAlert("rating");
@@ -314,27 +317,28 @@ export class DetailsState {
         this.showRating(score);
         if (this.ratingSync.kind === "writing") { this.ratingSync.queued = { score }; return; }
         this.ratingSync = { kind: "writing" };
-        void this.sendRatings(score, controller);
+        void this.sendRatings(score);
     }
 
-    private async sendRatings(score: number | undefined, controller: AbortController): Promise<void> {
+    /** Not tied to the page's controller: a screen opened over the page must not cut the write off. Only a change of profile drops it. */
+    private async sendRatings(score: number | undefined): Promise<void> {
         const id = this.detail.id;
+        const authority = this.session.authorityGeneration;
         let next = score;
         for (;;) {
             if (next !== this.confirmedRating) {
                 try {
-                    await this.session.call({ ...(next === undefined ? ratingOperations.deleteRating(id) : ratingOperations.setRating(id, next)), profileScoped: true, replayAfterRefresh: false, signal: controller.signal });
+                    await this.session.call({ ...(next === undefined ? ratingOperations.deleteRating(id) : ratingOperations.setRating(id, next)), profileScoped: true, replayAfterRefresh: false });
                 } catch (error) {
-                    if (!this.current(controller)) return;
+                    const dropped = this.session.authorityGeneration !== authority;
                     // MutationDelivery.unconfirmed: no answer may still mean the write landed, so it is held, not re-sent.
-                    const held = this.presentsAlerts && error instanceof ApiError && (error.failure.kind === "timeout" || error.failure.kind === "network");
+                    const held = !dropped && this.presentsAlerts && error instanceof ApiError && (error.failure.kind === "timeout" || error.failure.kind === "network");
                     this.ratingSync = { kind: held ? "held" : "idle" };
                     this.showRating(this.confirmedRating);
-                    if (this.presentsAlerts) this.alert = held ? heldAlert("rating") : ITEM_UPDATE_FAILED;
-                    this.changed();
+                    if (!dropped && this.presentsAlerts) this.alert = held ? heldAlert("rating") : ITEM_UPDATE_FAILED;
+                    if (this.controller !== undefined) this.changed();
                     return;
                 }
-                if (!this.current(controller)) return;
                 this.confirmedRating = next;
                 this.detail = { ...this.detail, userRating: next };
                 this.ratingRevision++;
@@ -345,19 +349,13 @@ export class DetailsState {
             this.ratingSync = { kind: "writing" };
         }
         this.ratingSync = { kind: "idle" };
-        this.changed();
+        if (this.controller !== undefined) this.changed();
     }
 
     private seedRating(score: number | undefined): void {
         if (this.ratingSync.kind === "writing" || this.ratingSync.kind === "reloading") return;
         this.confirmedRating = score;
         this.showRating(score);
-    }
-
-    /** The next read reconciles a write left unanswered; a held write stays held. */
-    private abandonRatingWrite(): void {
-        if (this.ratingSync.kind === "writing") { this.ratingSync = { kind: "idle" }; this.showRating(this.confirmedRating); }
-        if (this.ratingSync.kind === "reloading") this.ratingSync = { kind: "held" };
     }
 
     private showRating(score: number | undefined): void {
@@ -425,6 +423,7 @@ export class DetailsState {
     start(mode: "full" | "personal" | "playback" = "full"): void {
         if (this.controller !== undefined) return;
         this.controller = new AbortController();
+        this.armRatingMessage();
         // The page draws again when a Not interested write for its title is answered, whichever surface sent it, while it is shown.
         this.stopNotInterested = this.notInterestedStore.subscribe(id => { if (id === this.detail.id) this.changed(); });
         for (const state of this.seasonStates.values()) state.start("personal");
@@ -486,7 +485,7 @@ export class DetailsState {
         this.pendingEpisodePanel = undefined;
         this.shuffleStarting = false;
         this.alert = undefined;
-        this.abandonRatingWrite();
+        if (this.ratingSync.kind === "reloading") this.ratingSync = { kind: "held" };
         this.ratingEditor.cancel();
         clearTimeout(this.ratingMessageTimer);
         for (const state of this.seasonStates.values()) state.stop();

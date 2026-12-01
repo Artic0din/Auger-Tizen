@@ -343,6 +343,38 @@ test("a hold outlives the page owner: a reopened title cannot send the held rati
     } finally { reopened.stop(); }
 });
 
+test("a write still out when another screen covers the page lands, and Back shows the saved rating", async () => {
+    const h = await setup(4);
+    try {
+        const answer = h.fake.hold("/ratings/movie%3Am0001");
+        rate(h.state, 2);
+        await h.clock.advance(0);
+        h.state.stop();
+        answer.release();
+        await h.clock.advance(0);
+        h.state.start("personal");
+        await h.clock.advance(0);
+        assert.equal(h.catalog.rating("movie:m0001"), 6);
+        assert.equal(h.state.userRating, 6, "the page shows what the server saved");
+        assert.equal(h.state.alert, undefined);
+        assert.equal(h.state.pending, false);
+    } finally { h.state.stop(); }
+});
+
+test("Saved still clears three seconds after the page comes back", async (t) => {
+    const h = await setup();
+    try {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        rate(h.state, 1);
+        await h.clock.advance(0);
+        h.state.stop();
+        h.state.start("personal");
+        assert.notEqual(h.state.ratingEditor.message, undefined);
+        t.mock.timers.tick(3000);
+        assert.equal(h.state.ratingEditor.message, undefined);
+    } finally { h.state.stop(); }
+});
+
 test("a read answered while a rating write is out cannot put the older rating back", async () => {
     const h = await setup(4);
     try {
