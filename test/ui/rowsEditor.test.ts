@@ -100,6 +100,7 @@ test("General offers Customize Rows for Home and each visible library, and the e
         assert.deepEqual(await tv.page.locator(".rows-editor-row .rows-editor-badge").allTextContents(), ["Server", "Server", "Server", "Yours"]);
         assert.deepEqual(await tv.page.locator(".rows-editor-pill").allTextContents(), ["Hidden Rows (1)", "Done"]);
         assert.equal(await tv.page.locator(".browse.settings").isHidden(), true, "the editor is an opaque page over Settings");
+        assert.equal(await tv.page.locator(".rows-editor-page").getAttribute("dir"), null, "the editor follows the page direction, so Arabic mirrors it");
         for (let step = 0; step < 4; step++) await tv.page.keyboard.press("ArrowDown");
         assert.equal(await focusedKey(tv), "hidden-rows");
         await tv.page.keyboard.press("Enter");
