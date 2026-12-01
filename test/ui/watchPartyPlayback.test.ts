@@ -22,6 +22,7 @@ const BACK = 10009;
 const ENTER = 13;
 const LEFT = 37;
 const RIGHT = 39;
+const UP = 38;
 const DOWN = 40;
 const PLAY_PAUSE = 10252;
 const PLAY = 415;
@@ -837,6 +838,73 @@ test("updates an already-open WatchPartyRoomPanel to Return everyone to lobby as
         await tv.page.locator('[data-screen="player"]').waitFor({ state: "detached" });
         await tv.page.locator('[data-view="watchParty:lobby"]').waitFor();
         assert.equal(party.phase, "lobby");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("WatchPartyRoomPanel keeps the focused row's element through playback and room ticks that change nothing it shows", async () => {
+    const { tv, party } = await setupAppWithParty({ role: "host" });
+    try {
+        await openWatchPartyLobby(tv, party, "create");
+        await button(tv, "choose").click();
+        await button(tv, "movie:m0004").click();
+        await button(tv, "confirm").click();
+        await tv.page.locator('[data-view="watchParty:lobby"]').waitFor();
+        party.autoCommandOnAttach = { action: "play", playbackState: "playing", positionSeconds: 0 };
+        await button(tv, "start").click();
+        await preparePartyPlayback(tv);
+        await tv.eventually(async () => party.sentOf("attach_session").length >= 1, "session attached");
+        party.playbackState = "playing";
+        party.isPaused = false;
+        party.snapshot();
+        await tv.eventually(() => tv.page.evaluate(() => window.appHarness.avplay.state === "PLAYING"), "playing");
+        await tv.remote(BACK);
+        await tv.remote(BACK);
+        const panel = tv.page.locator('[data-screen="watch-party-panel"]');
+        await panel.waitFor();
+
+        const tag = (): Promise<void> => tv.page.evaluate(() => { (window as unknown as { tagged?: Element | null }).tagged = document.activeElement; });
+        const tagHeld = (): Promise<boolean> => tv.page.evaluate(() => {
+            const tagged = (window as unknown as { tagged?: Element | null }).tagged;
+            return tagged?.isConnected === true && tagged === document.activeElement;
+        });
+        // Each AVPlay time update notifies the hub, as the S95C does about twice a second.
+        let position = 1000;
+        const playbackTicks = (): Promise<void> => tv.page.evaluate(start => { for (let ms = start; ms < start + 2000; ms += 500) window.appHarness.avplay.tick(ms); }, (position += 2000) - 2000);
+
+        assert.equal(await tv.focused(), "resume");
+        await tag();
+        await playbackTicks();
+        assert.equal(await tagHeld(), true, "playback ticks keep the focused lobby button");
+
+        party.guestJoined = false;
+        party.snapshot();
+        await tv.eventually(async () => (await panel.locator(".watch-party-connection").textContent()) === "Open", "a member leaving shows on the lobby");
+        assert.equal(await tv.focused(), "resume", "a shown change keeps focus on the same lobby button");
+
+        await button(tv, "options").click();
+        await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:options"]').waitFor();
+        await tv.remote(UP);
+        assert.equal(await tv.focused(), "leave");
+        await tag();
+        await playbackTicks();
+        party.snapshot();
+        party.snapshot();
+        party.guestJoined = true;
+        party.snapshot();
+        await tv.eventually(async () => (await panel.locator(".watch-party-connection").textContent()) === "2 here", "a member joining shows behind the options sheet");
+        assert.equal(await tagHeld(), true, "room snapshots and a change behind the sheet keep the focused option row");
+
+        party.guestControlPolicy = "guest_play_pause";
+        party.snapshot();
+        const policy = button(tv, "policy");
+        await tv.eventually(async () => (await policy.locator(".watch-party-option-value").textContent()) === "Guests can play and pause", "the new policy shows on the open sheet");
+        assert.equal(await tv.focused(), "leave", "a change on the sheet keeps focus on the same row");
+        await policy.click();
+        await tv.eventually(async () => party.roomChanges.some(change => change.call === "PATCH /policy"), "policy change sent");
+        assert.deepEqual(party.roomChanges.filter(change => change.call === "PATCH /policy").map(change => change.body?.guest_control_policy), ["host_only"]);
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();
