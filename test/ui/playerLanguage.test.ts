@@ -391,29 +391,35 @@ const PROMPT = { kind: "prompt" as const, remainingMs: 15_000, totalMs: 15_000, 
 
 /** Labels must measure in Inter, not a fallback: fonts.ready resolves before anything asks for Inter. */
 const loadInter = (page: Page): Promise<void> => page.evaluate(async () => { await document.fonts.load("600 26px Inter"); });
-/** The Up Next buttons whose label draws on more than one line. */
-const wrappedActions = (page: Page): Promise<string[]> => page.evaluate(() => Array.from(document.querySelectorAll<HTMLButtonElement>(".player-next-up .player-actions-row > .player-button"))
-    .filter(button => !button.hidden && button.lastChild?.nodeType === Node.TEXT_NODE)
-    .filter(button => { const range = document.createRange(); range.selectNodeContents(button.lastChild as Text); return range.getClientRects().length > 1; })
-    .map(button => button.getAttribute("data-focus") ?? ""));
+/** Each shown Up Next button as `focus:lines`, the number of lines its label draws on. */
+const actionLines = (page: Page): Promise<string[]> => page.evaluate(() => Array.from(document.querySelectorAll<HTMLButtonElement>(".player-next-up .player-actions-row > .player-button"))
+    .filter(button => !button.hidden)
+    .map(button => { const range = document.createRange(); range.selectNodeContents(button.lastChild ?? button); return `${button.getAttribute("data-focus") ?? ""}:${range.getClientRects().length}`; }));
 
 // PlayerView.actionRow on tvOS (silo-apple 4d661fe1) keeps every Up Next label on one line (`.lineLimit(1)`, `.fixedSize`): Pick Another has
 // a row of its own, and Keep Watching and Exit Playback stack when they do not fit side by side (TVNextUpSecondaryActionsLayout).
 test("Up Next's buttons keep their labels on one line in every shipped language", async () => {
     const next = { contentId: "movie:2", fileId: "43", title: "Random Pick", startSeconds: 0 };
     const finished: PlaybackView = { phase: "completion", status: "upNext.headingShuffle", state: "ready", retryable: false, next, countdown: 9, autoNext: true };
-    const wrapped: string[] = [];
+    const states = [
+        ["prompt", promptView(), ["play-next", "keep-watching", "back"]],
+        ["finished", finished, ["play-next", "back"]],
+        ["shuffle", { ...finished, shuffle: true }, ["play-next", "pick-another", "back"]],
+    ] as const;
+    const measured: string[] = [];
+    const expected: string[] = [];
     for (const tag of SHIPPED_LANGUAGES) {
         const page = await open(tag === "en" ? undefined : tag);
         try {
             await loadInter(page);
-            for (const [state, view] of [["prompt", promptView()], ["finished", finished], ["shuffle", { ...finished, shuffle: true }]] as const) {
+            for (const [state, view, buttons] of states) {
                 await show(page, view);
-                for (const button of await wrappedActions(page)) wrapped.push(`${tag} ${state} ${button}`);
+                measured.push(...(await actionLines(page)).map(line => `${tag} ${state} ${line}`));
+                expected.push(...buttons.map(button => `${tag} ${state} ${button}:1`));
             }
         } finally { await page.close(); }
     }
-    assert.deepEqual(wrapped, []);
+    assert.deepEqual(measured, expected);
 });
 
 // TVNextUpSecondaryActionsLayout (silo-apple 4d661fe1): Russian's Keep Watching and Exit Playback do not fit side by side, so Exit Playback
