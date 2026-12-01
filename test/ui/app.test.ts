@@ -1792,7 +1792,6 @@ appTest("EOF during a refused subtitle change still offers manual continuation",
     assert.ok(id !== undefined);
     playback.next.push({ terminal: "adaptation_unavailable" });
     const response = tv.fake.hold(`/playback/${id}/replan`);
-    // Down focuses Play/Pause. Show Up Next sits before Options on an episode, so three Rights reach Options. Enter opens Info. Stats and Video sit between Info and Audio in the expanded HUD.
     await tv.remote(40);
     await tv.remote(39);
     await tv.remote(39);
@@ -2296,8 +2295,6 @@ appTest("the composed remote seeks and changes audio through the real playback o
     await tv.page.keyboard.press("Enter");
     await tv.page.evaluate(() => window.appHarness.avplay.finishSeek());
     assert.equal(await tv.page.evaluate(() => window.appHarness.avplay.positionMs), 80000);
-    // Old Down opened the panel on Audio. Down focuses Play/Pause; Options opens Info, and Audio is the next tab. With On Deck items a movie
-    // also shows Show Up Next before Options, as Apple's transport does (#698), so Options is one press further.
     await tv.page.keyboard.press("ArrowDown");
     await tv.page.keyboard.press("ArrowRight");
     await tv.page.keyboard.press("ArrowRight");
@@ -2318,8 +2315,6 @@ appTest("the composed remote seeks and changes audio through the real playback o
     const change = tv.fake.requests.filter((request) => request.path.endsWith("/replan")).pop();
     assert.equal(change?.body?.operation, "track_change");
     assert.equal(change?.body?.position_seconds, 80);
-    // Old second Down reopened the panel. A track change closes it while the new route loads, and Options opens Info. Show Up Next still
-    // sits before Options (#698), so Options is a third press.
     await tv.page.keyboard.press("ArrowDown");
     await tv.page.keyboard.press("ArrowRight");
     await tv.page.keyboard.press("ArrowRight");

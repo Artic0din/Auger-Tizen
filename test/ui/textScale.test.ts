@@ -1375,6 +1375,7 @@ const PLAYER_ROLES: readonly Role[] = [
     [".player-episode", 20, "400", "Screens/Player/tvOS/TVPlayerControls.swift:600; Theme/Typography.swift:34"],
     [".player-time-elapsed", 28, "600", "Screens/Player/tvOS/TVPlayerControls.swift:706"],
     [".player-time-remaining", 28, "600", "Screens/Player/tvOS/TVPlayerControls.swift:706"],
+    [".player-transport .player-transport-label", 24, "600", "Screens/Player/tvOS/TVPlayerTransportCluster.swift:138,155"],
     [".player-thumbnail-time", 24, "600", "Screens/Player/tvOS/TVPlayerControls.swift:787"],
     [".player-rate-value", 18, "700", "Screens/Player/tvOS/TVPlayerScrubber.swift:291"],
     [".player-hold-seek-rate", 44, "800", "Screens/Player/tvOS/HoldSeekIndicator.swift:50"],
