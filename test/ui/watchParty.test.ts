@@ -404,7 +404,7 @@ test("Start a party, vote and Join party are all disabled and unfocusable while 
         await tv.eventually(async () => await button(tv, "create").getAttribute("aria-disabled") === "true", "busy");
         assert.equal(await button(tv, "vote").getAttribute("aria-disabled"), "true");
         assert.equal(await button(tv, "join").getAttribute("aria-disabled"), "true");
-        assert.ok(["code", "retry"].includes(await tv.focused() ?? ""), "focus left the disabled button");
+        assert.equal(await tv.focused(), "create", "the pressed button keeps focus while its request runs (#1027)");
         await pressDisabled(tv, "vote");
         await pressDisabled(tv, "join");
         hold.release();
@@ -525,5 +525,111 @@ test("starting Watch Party from a title holds on its artwork with a focused spin
         await tv.page.locator('.browse[data-view="watchParty:hub"]').waitFor();
         assert.equal(await tv.focused(), "rejoin");
         assert.match(await button(tv, "rejoin").textContent() ?? "", /^Rejoin /);
+    } finally { await tv.page.context().close(); }
+});
+
+declare global { interface Window { hubFocus: (string | null)[] } }
+
+const IME_DONE = 65376;
+
+async function recordFocus(tv: Tv): Promise<() => Promise<(string | null)[]>> {
+    await tv.page.evaluate(() => {
+        window.hubFocus = [];
+        document.addEventListener("focusin", event => window.hubFocus.push(event.target instanceof Element ? event.target.getAttribute("data-focus") : null));
+    });
+    return async () => await tv.page.evaluate(() => window.hubFocus);
+}
+
+async function leaveForRejoin(tv: Tv, fake: FakeWatchParty): Promise<void> {
+    await button(tv, "create").click();
+    await tv.page.locator('.browse[data-view="watchParty:lobby"]').waitFor();
+    await tv.eventually(async () => fake.sockets.length === 1, "the room socket opens");
+    await button(tv, "options").click();
+    await tv.page.locator('.browse[data-view="watchParty:options"]').waitFor();
+    await button(tv, "leave").click();
+    await tv.page.locator('.browse[data-view="watchParty:hub"]').waitFor();
+    await tv.eventually(async () => tv.pendingReplies === 0, "hub settled");
+    await afterPaint(tv);
+}
+
+for (const { key, path, prepare, refuse } of [
+    { key: "create", path: "/watch-together/rooms", prepare: async () => undefined, refuse: (fake: FakeWatchParty) => { fake.createFailure = problem(400, "invalid", "Try again."); } },
+    { key: "vote", path: "/watch-together/rooms", prepare: async (tv: Tv) => { await tv.remote(40); }, refuse: (fake: FakeWatchParty) => { fake.createFailure = problem(400, "invalid", "Try again."); } },
+    { key: "join", path: "/watch-together/join", prepare: async (tv: Tv) => { await tv.page.locator('[data-focus="code"]').fill("K7M2QX"); await tv.remote(IME_DONE); }, refuse: (fake: FakeWatchParty) => { fake.joinFailure = problem(400, "invalid", "Try again."); } },
+    { key: "rejoin", path: "/watch-together/join", prepare: leaveForRejoin, refuse: (fake: FakeWatchParty) => { fake.joinFailure = problem(400, "invalid", "Try again."); } },
+] as const) {
+    test(`${key} keeps focus while its request runs and after it is refused, and the code field never takes it (#1027)`, async () => {
+        const tv = await openTv(browser, { app: "browse" });
+        try {
+            const fake = await start(tv);
+            await tv.eventually(async () => (await menuTitles(tv)).includes("Watch Party"), "entry offered");
+            await openHub(tv);
+            await prepare(tv, fake);
+            assert.equal(await tv.focused(), key);
+            const sent = (): number => tv.fake.requests.filter(request => request.path === path).length;
+            const before = sent();
+            refuse(fake);
+            const hold = tv.fake.hold(path);
+            const focusTrail = await recordFocus(tv);
+            await tv.page.keyboard.press("Enter");
+            await tv.eventually(async () => await button(tv, key).getAttribute("aria-disabled") === "true", "request running");
+            await afterPaint(tv);
+            assert.equal(await tv.focused(), key, "the pressed button keeps focus while its request runs");
+            await tv.page.keyboard.press("Enter");
+            hold.release();
+            await tv.page.locator(".watch-party-banner").waitFor();
+            await tv.eventually(async () => tv.pendingReplies === 0, "the refusal landed");
+            await afterPaint(tv);
+            assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Try again.");
+            assert.equal(sent(), before + 1, "Select on the busy button sends no second request");
+            assert.equal(await tv.focused(), key, "a refused request leaves focus on the button that was pressed");
+            assert.ok(!(await focusTrail()).includes("code"), "the code field never took focus, so the TV keyboard stayed shut");
+        } finally { await tv.page.context().close(); }
+    });
+}
+
+test("Check again keeps focus while it checks, then hands it to Start a party once the server can host, never to the code field (#1027)", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    try {
+        const fake = await start(tv);
+        await tv.eventually(async () => (await menuTitles(tv)).includes("Watch Party"), "entry offered");
+        fake.state = "disabled";
+        await openHub(tv);
+        await tv.page.locator(".watch-party-banner").waitFor();
+        assert.equal(await tv.focused(), "retry");
+        const focusTrail = await recordFocus(tv);
+        for (const nowAvailable of [false, true]) {
+            fake.state = nowAvailable ? "available" : "disabled";
+            const hold = tv.fake.hold("/watch-together/capabilities");
+            await tv.page.keyboard.press("Enter");
+            await tv.eventually(async () => await button(tv, "retry").getAttribute("aria-disabled") === "true", "checking");
+            await afterPaint(tv);
+            assert.equal(await tv.focused(), "retry", "Check again keeps focus while it checks");
+            hold.release();
+            await tv.eventually(async () => tv.pendingReplies === 0 && await tv.page.locator('[data-focus="retry"][aria-disabled="true"]').count() === 0, "the check landed");
+            await afterPaint(tv);
+        }
+        assert.equal(await button(tv, "retry").count(), 0);
+        assert.equal(await tv.focused(), "create", "with Check again gone, focus goes to the hub's opening target");
+        assert.ok(!(await focusTrail()).includes("code"), "the code field never took focus, so the TV keyboard stayed shut");
+    } finally { await tv.page.context().close(); }
+});
+
+test("a rejoin refused because the party is gone moves focus to Start a party, not the code field (#1027)", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    try {
+        const fake = await start(tv);
+        await tv.eventually(async () => (await menuTitles(tv)).includes("Watch Party"), "entry offered");
+        await openHub(tv);
+        await leaveForRejoin(tv, fake);
+        assert.equal(await tv.focused(), "rejoin");
+        fake.joinFailure = problem(404, "room_not_found", "That party code was not found.");
+        const focusTrail = await recordFocus(tv);
+        await tv.page.keyboard.press("Enter");
+        await tv.eventually(async () => await button(tv, "rejoin").count() === 0, "Rejoin removed");
+        await tv.eventually(async () => tv.pendingReplies === 0, "the refusal landed");
+        await afterPaint(tv);
+        assert.equal(await tv.focused(), "create");
+        assert.ok(!(await focusTrail()).includes("code"), "the code field never took focus, so the TV keyboard stayed shut");
     } finally { await tv.page.context().close(); }
 });

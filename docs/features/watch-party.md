@@ -52,6 +52,9 @@ Focus order is Start a party, Start a party and let everyone vote, Rejoin recent
 Start a party, the vote button, Rejoin recent, and Join party are disabled while the server cannot host a party and while a create or join runs; Join party is also disabled until a code is typed.
 Check again is disabled while a check runs.
 A disabled button takes no focus: it leaves the focus order, and the page opens on Rejoin recent (or Continue here after another device took over), else Start a party, else Check again, else the code field.
+While a create, join, rejoin or check runs, the pressed button keeps focus even though it is disabled, and Up and Down pass over every disabled button.
+Apple TV also keeps focus on Rejoin until the room opens and never focuses the code field; on the Samsung TV a focused code field would open the keyboard.
+A refused request leaves focus on that button; a check that removes Check again moves focus to the opening target above.
 Done on the Tizen keyboard moves focus from the code field to Join party.
 A refused create or join shows the server's own text, as Apple does, including for 403 and 404.
 
