@@ -1169,33 +1169,49 @@
     unicode-bidi: plaintext;
 }
 
-/* tvOS PlayerView.errorView is pinned to the top. siloBody is 26 regular white.
-   siloError is #B00020. Buttons reuse SiloPrimaryButtonStyle as ported on
-   .requests-failure .browse-button, with the player's min-width of 140. */
-/* A SwiftUI Text in the screen-tall VStack truncates before the buttons leave the screen: the message gives way, with an ellipsis. */
+/* TVPlayerErrorCard.swift:29-80 (silo-apple b4da090b). Up Next shares this wrapper, so off the error page it is no box. */
+.player-error-card {
+    display: contents;
+}
+
 .player-error.player-error-wall {
     display: flex;
-    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     padding: 0;
     text-align: center;
 }
 
-.player-error-wall > .player-title {
-    display: none;
+/* siloPlayerGlass as on .player-subtitle-dialog, but Apple's 18% stroke is an overlay that takes no space, so it is an inset ring, not a border. */
+.player-error-wall .player-error-card {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+    width: 960px;
+    max-height: 100%;
+    padding: 52px 64px;
+    border-radius: 28px;
+    background: rgba(32, 32, 32, 0.37);
+    -webkit-backdrop-filter: blur(30px);
+    backdrop-filter: blur(30px);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 14px 26px rgba(0, 0, 0, 0.6);
 }
 
+/* siloWarning is #FFC107. */
 .player-error-wall .player-error-mark {
     display: block;
-    width: 40px;
-    height: 40px;
-    margin: 0 auto 16px;
-    color: #b00020;
+    flex: none;
+    width: 52px;
+    height: 52px;
+    color: #ffc107;
 }
 
 .player-error-wall .player-error-mark svg {
     display: block;
-    width: 40px;
-    height: 40px;
+    width: 52px;
+    height: 52px;
 }
 
 .player-error-triangle {
@@ -1209,20 +1225,32 @@
     stroke-linecap: round;
 }
 
+.player-error-wall .player-next-heading {
+    flex: none;
+    justify-content: center;
+}
+
+.player-error.player-error-wall .player-title {
+    margin: 0;
+    font-size: calc(34px * var(--silo-sf-cap-scale));
+    font-weight: 600;
+    line-height: 1.2;
+    color: #ffffff;
+}
+
+/* TVPlayerErrorCard.swift:42-48: 21 lines is the height a 1080-line screen leaves the message under a one-line heading. */
 .player-error-wall .player-error-text {
     flex: 0 1 auto;
     min-height: 0;
     overflow: hidden;
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    /* 26 lines of 35.1 px fit above the buttons on a 1080-line screen. */
-    -webkit-line-clamp: 26;
-    margin: 0 auto 16px;
-    padding: 0 16px;
+    -webkit-line-clamp: 21;
+    margin: 0;
     font-size: calc(26px * var(--silo-sf-cap-scale));
     font-weight: 400;
-    color: #ffffff;
-    text-align: center;
+    color: rgba(255, 255, 255, 0.65);
+    overflow-wrap: anywhere;
 }
 
 .player-error-wall .player-error-actions {
@@ -1230,31 +1258,49 @@
     display: flex;
     flex-direction: row;
     justify-content: center;
-    gap: 16px;
+    gap: 24px;
+    margin: 18px 0 0;
 }
 
+/* TVPillButtonStyle(kind: .secondary), TVDetailActions.swift:794-921 and TVPlayerErrorCard.swift:112 (silo-apple b4da090b): min-width is the 120 label minimum plus 40 padding each side. */
 .player-error-wall .player-error-actions .player-button {
     box-sizing: border-box;
-    min-width: 140px;
-    height: 62px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 200px;
+    height: 76px;
     margin: 0;
-    padding: 0 18px;
+    padding: 0 40px;
     border: 0;
-    border-radius: 31px;
-    background: rgba(237, 237, 237, 0.72);
-    color: #000;
-    font-size: calc(28px * var(--silo-sf-cap-scale));
-    line-height: 34px;
+    border-radius: 38px;
+    background: rgba(0, 0, 0, 0.52);
+    color: #ffffff;
+    font-size: calc(26px * var(--silo-sf-cap-scale));
     font-weight: 600;
+    white-space: nowrap;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.18);
+    transition: background-color 180ms ease-in-out, color 180ms ease-in-out, box-shadow 180ms ease-in-out, transform 180ms ease-in-out, scale var(--silo-fast) ease-out;
+}
+
+.player-error-wall .player-error-actions .player-button[hidden] {
+    display: none;
 }
 
 .player-error-wall .player-error-actions .player-button:focus {
-    border-color: transparent;
-    background: #ededed;
-    color: #000;
+    background: #ffffff;
+    color: #000000;
     outline: none;
-    transform: scale(1.055);
-    box-shadow: inset 0 0 0 2px #fff, 0 0 0 2px #fff, 0 0 12px 8px rgba(255, 255, 255, 0.36), 0 8px 48px rgba(237, 237, 237, 0.48);
+    transform: scale(1.06);
+    box-shadow: 0 10px 20px rgba(0, 0, 0, 0.36);
+}
+
+.player-error-wall .player-error-actions .player-button[data-pressed] {
+    scale: 0.98;
+}
+
+.player[dir="rtl"] .player-error-wall [data-focus="back"] .player-button-symbol svg {
+    transform: scaleX(-1);
 }
 
 @media (prefers-reduced-motion: reduce) {

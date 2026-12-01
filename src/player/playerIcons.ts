@@ -87,7 +87,12 @@ export function chevronForwardIcon(): string {
     return `<svg viewBox="0 0 11 15" focusable="false" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M2.7 2.2 8.3 7.5 2.7 12.8"/></svg>`;
 }
 
-/** `chevron.backward`: fallback navigation rows inside subtitle dialogs. */
+/** `arrow.counterclockwise`: the error card's Retry pill. */
+export function arrowCounterclockwiseIcon(): string {
+    return svg(`<path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M5.1 9A8 8 0 1 0 12 5M15 2l-3 3 3 3"/>`);
+}
+
+/** `chevron.backward`: fallback navigation rows inside subtitle dialogs and the error card's Go Back pill. */
 export function chevronBackwardIcon(): string {
     return `<svg viewBox="0 0 11 15" focusable="false" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M8.3 2.2 2.7 7.5l5.6 5.3"/></svg>`;
 }
