@@ -4212,7 +4212,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
 
     private inPromptWindow(attempt: Attempt): boolean {
         const duration = attempt.plan?.durationSeconds;
-        if (duration === undefined || attempt.promptSeconds === 0) return false;
+        if (duration === undefined || duration <= 0 || attempt.promptSeconds === 0) return false;
         // Past the plan's duration is still the end, not before the window: AVPlay can play a little longer than the plan says.
         return duration - attempt.sourceSeconds <= attempt.promptSeconds;
     }
