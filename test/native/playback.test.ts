@@ -3743,7 +3743,7 @@ test("Keep Watching after a lost EOF STOP answer replays the last ten seconds of
     r.controller.destroy();
 });
 
-// silo-apple fc86b201: PlayerViewModel.nextUpOffersKeepWatching and keepWatchingCurrentEpisode after a source that stopped early.
+// silo-apple fc86b201: PlayerViewModel.nextUpOffersKeepWatching and keepWatchingCurrentEpisode.
 test("a stream that ends early offers Keep Watching on the finished card, which resumes where it stopped (#1021)", async () => {
     const r = await autoplayRig(false);
     await playMovie(r, EPISODE);
@@ -3761,7 +3761,6 @@ test("a stream that ends early offers Keep Watching on the finished card, which 
 });
 
 test("a stream that ends at its natural end offers no Keep Watching, and Back still replays the last ten seconds (#1021)", async () => {
-    // Seven seconds short, and 1.2% short (90 seconds of 7200), are both the natural end.
     for (const short of [7, 90]) {
         const r = await autoplayRig(false);
         await playMovie(r, EPISODE);

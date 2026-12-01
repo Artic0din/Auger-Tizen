@@ -1670,7 +1670,7 @@ test("Up Next's Exit Playback leaves the player, while the remote's Back keeps w
     } finally { await page.close(); }
 });
 
-// silo-apple fc86b201: PlayerViewModel.nextUpOffersKeepWatching shows Keep Watching beside Exit Playback after an early end only.
+// silo-apple fc86b201: PlayerViewModel.nextUpOffersKeepWatching.
 test("the finished card offers Keep Watching beside Exit Playback after an early end, and the remote moves between them (#1021)", async () => {
     const { page } = await open();
     try {

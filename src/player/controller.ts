@@ -507,7 +507,6 @@ interface Attempt {
     /** A failed route reported while a track change was pending; recovered once it settles. */
     changeFailure: string | undefined;
     endedDuringChange: boolean;
-    /** Where the stream stopped when it completed short of its natural end (PlaybackReconnectPolicy.isBeforeNaturalEnd). */
     stoppedEarlyAt: number | undefined;
     seekFailure: string | undefined;
     seekReanchoring: boolean;
@@ -3036,7 +3035,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             this.setPaused(false);
         } else if (attempt?.ended === true && this.completion !== undefined) {
             const end = attempt.plan?.durationSeconds ?? attempt.sourceSeconds;
-            // PlayerViewModel.keepWatchingCurrentEpisode: an early end resumes where it stopped, a finished item replays its last ten seconds.
+            // PlayerViewModel.keepWatchingCurrentEpisode (silo-apple fc86b201)
             const request = { ...attempt.request, startSeconds: Math.max(0, Math.min(attempt.stoppedEarlyAt ?? end, end - 10)) };
             this.cancelCompletion();
             this.play(request);
@@ -3086,7 +3085,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         // A failure while the session ends (the final progress or STOP) is not a failed lookup: nothing was looked up yet.
         let stage: "session" | "lookup" = "session";
         const autoNext = (): { autoNext?: boolean } => attempt.autoNextSupported ? { autoNext: attempt.autoNext } : {};
-        // PlayerViewModel.nextUpOffersKeepWatching (silo-apple fc86b201): after an early end, once the session has ended and was not refused.
+        // PlayerViewModel.nextUpOffersKeepWatching (silo-apple fc86b201)
         const keepWatching = (): { offersKeepWatching?: true } => attempt.ended && attempt.stoppedEarlyAt !== undefined ? { offersKeepWatching: true } : {};
         const refused = (error: unknown): boolean => error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 410 || error.problemId === "installation_changed");
         const show = (state: "finalizing" | "resolving" | "ready" | "failed", next?: PlayRequest, retryable = false, status: MessageKey = state === "finalizing" || state === "resolving" ? working : "upNext.headingFinished", deck?: readonly PlayRequest[]): void => {
