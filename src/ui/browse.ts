@@ -1692,7 +1692,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     titleRowWork = [];
                     const changed = (): void => { if (top() === current && !playing) render(host.focused()); };
                     if (type === "movie") {
-                        const row = new BoxSetRowState(session, current.id, () => titlePage.supports("boxSets"), changed);
+                        const row = new BoxSetRowState(session, current.id, current.libraryId, () => titlePage.supports("boxSets"), changed);
                         row.restore(previousRow);
                         row.open = found => { if (top() === current && !playing) push(newRoute({ kind: "boxSet", id: found.boxSet.id, libraryId: found.boxSet.libraryId, title: found.boxSet.title, data: undefined })); };
                         current.data.boxSet = row;
