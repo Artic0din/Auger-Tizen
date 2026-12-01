@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.23.5] - 2026-12-01
+
+### Fixes
+
+- **Watch Party**: Keep unchanged room panel nodes across hub ticks ([#1037](https://github.com/Artic0din/Auger-Tizen/pull/1037), [`2cedc85f`](https://github.com/Artic0din/Auger-Tizen/commit/2cedc85f))
+
 ## [0.23.4] - 2026-12-01
 
 ### Fixes
