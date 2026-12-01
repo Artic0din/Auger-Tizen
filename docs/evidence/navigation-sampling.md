@@ -172,6 +172,7 @@ An automatic incident inside that window is dropped without a send.
 Wait 15 minutes between automatic checks.
 The cooldown is held in memory, so a reload also resets it, along with any captured evidence.
 Each automatic incident is also sent once per app version, and that record survives reloads in `localStorage["auger.diagnostics.autoSent"]`.
+The record keeps only the newest 24 incidents (`MAX_AUTO_SENT_ENTRIES`), and lasts only until a reload when storage fails.
 The app reads that key only at startup, so remove it and reload before repeating an identical incident, and again when the checks end.
 Manual sends have no cooldown, but resending an unchanged report shows the earlier report ID instead of sending again.
 
