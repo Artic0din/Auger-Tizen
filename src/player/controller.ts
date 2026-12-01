@@ -573,7 +573,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         if (this.base.phase === "playing" || this.base.phase === "paused") this.showPlayback(attempt);
     };
     /** `autoplays`: the card's pick is one Apple counts down to (the next episode or a Shuffle pick), not an On Deck title. */
-    private completion: { readonly attempt: Attempt; readonly abort: AbortController; pending: boolean; autoplays: boolean; pickingAnother: boolean; advancingShuffle: boolean; advancedShuffle?: Shuffle | undefined; advancedShuffleUnattended?: boolean | undefined; shuffleScopeLabel?: string | undefined; shuffleAdvance?: { readonly unattended: boolean } } | undefined;
+    private completion: { readonly attempt: Attempt; readonly abort: AbortController; pending: boolean; autoplays: boolean; pickingAnother: boolean; advancingShuffle: boolean; advancedShuffle?: Shuffle | undefined; advancedShuffleUnattended?: boolean | undefined; shuffleScopeLabel?: string | undefined; shuffleAdvance?: { readonly unattended: boolean } | undefined } | undefined;
     private cancelAutoplayTimer: (() => void) | undefined;
     private nextStart: PlayRequest | undefined;
 
@@ -3170,9 +3170,12 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 this.startPlay(request, unattended);
                 return;
             }
-            if (completion.shuffleAdvance !== undefined) {
+            const shuffleAdvance = completion.shuffleAdvance;
+            if (shuffleAdvance !== undefined) {
+                // Once: a Retry after a failed lookup takes the finished card's path, which reuses the advanced Shuffle.
+                completion.shuffleAdvance = undefined;
                 show("ready", attempt.prompt?.next, false, "upNext.headingShuffle");
-                this.advanceNext(undefined, completion.shuffleAdvance.unattended);
+                this.advanceNext(undefined, shuffleAdvance.unattended);
                 return;
             }
             if (attempt.request.shuffleId !== undefined) {
@@ -3238,7 +3241,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 show("ready", next, false, next === undefined ? "upNext.headingFinished" : "upNext.headingShuffle");
                 // PlayerViewModel.beginNextUpPostroll: a pick whose card was up before the end advances at once; Keep Watching there holds it.
                 if (current() && next !== undefined && attempt.autoNext && !attempt.promptDismissed && !this.stillWatchingGated()) {
-                    if (attempt.prompt !== undefined) this.advanceNext(undefined, true);
+                    if (attempt.prompt !== undefined && !attempt.offer.pickingAnother) this.advanceNext(undefined, true);
                     else this.startAutoplay(completion);
                 }
                 return;
