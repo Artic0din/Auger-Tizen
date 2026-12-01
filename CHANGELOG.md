@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.26.3] - 2026-12-01
+
+### Fixes
+
+- **Watch Party**: Keep unchanged controls on Watch Party pages outside playback ([#1062](https://github.com/Artic0din/Auger-Tizen/pull/1062), [`616b3875`](https://github.com/Artic0din/Auger-Tizen/commit/616b3875))
+
 ## [0.26.2] - 2026-12-01
 
 ### Fixes
