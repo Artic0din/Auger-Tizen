@@ -532,7 +532,6 @@ declare global { interface Window { hubFocus: (string | null)[] } }
 
 const IME_DONE = 65376;
 
-/** Records every control that takes focus from now on, so a test can show the code field, whose focus opens the TV keyboard, never did. */
 async function recordFocus(tv: Tv): Promise<() => Promise<(string | null)[]>> {
     await tv.page.evaluate(() => {
         window.hubFocus = [];
@@ -553,7 +552,6 @@ async function leaveForRejoin(tv: Tv, fake: FakeWatchParty): Promise<void> {
     await afterPaint(tv);
 }
 
-// #1027: the Samsung TV opens its keyboard for a focused text field, so a running request must not hand focus to the code field.
 for (const { key, path, prepare, refuse } of [
     { key: "create", path: "/watch-together/rooms", prepare: async () => undefined, refuse: (fake: FakeWatchParty) => { fake.createFailure = problem(400, "invalid", "Try again."); } },
     { key: "vote", path: "/watch-together/rooms", prepare: async (tv: Tv) => { await tv.remote(40); }, refuse: (fake: FakeWatchParty) => { fake.createFailure = problem(400, "invalid", "Try again."); } },

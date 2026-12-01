@@ -1023,7 +1023,6 @@ for (const { name, role, end, focus, label, reason } of [
     });
 }
 
-// Rejoining a playing room hands over to the player straight from the hub, while Rejoin holds focus.
 test("a host who rejoins during playback and leaves again returns to the hub on Rejoin, not the code field (#1001)", async () => {
     const { tv, party } = await setupAppWithParty({ role: "host" });
     try {
