@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.23.0] - 2026-12-01
+
+### Features
+
+- **Details**: Show the collections a movie or series is in ([#1017](https://github.com/Artic0din/Auger-Tizen/pull/1017), [`402cf75e`](https://github.com/Artic0din/Auger-Tizen/commit/402cf75e))
+
 ## [0.22.4] - 2026-12-01
 
 ### Fixes
