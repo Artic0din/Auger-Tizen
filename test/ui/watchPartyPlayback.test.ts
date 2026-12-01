@@ -875,3 +875,59 @@ test("defers Watch Party playback takeover while Add Profile is open and starts 
         await tv.page.context().close();
     }
 });
+
+// Closing the player redraws the hub at once, so it must already have forgotten the code field that the create or join
+// request left focused: the hub opens on its default (WatchPartyHubView.swift:398) and the TV keyboard stays shut.
+for (const { name, role, end, focus, label, reason } of [
+    { name: "a host who started the party and leaves from the room panel", role: "host", end: "leave", focus: "rejoin", label: "Rejoin Movie 0004", reason: undefined },
+    { name: "a guest who joined by code and leaves from the room panel", role: "guest", end: "leave", focus: "rejoin", label: "Rejoin Movie 0004", reason: undefined },
+    { name: "a party that ends during playback", role: "host", end: "room_closed", focus: "create", label: "Start a party", reason: "This party has ended." },
+    { name: "a connection replaced during playback", role: "guest", end: "connection_replaced", focus: "rejoin", label: "Continue here", reason: "This profile joined the party on another device. Rejoin here to take over playback." },
+] as const) {
+    test(`${name} returns to the hub on ${label}, not the code field (#1001)`, async () => {
+        const { tv, party } = await setupAppWithParty({ role });
+        try {
+            party.autoCommandOnAttach = { action: "play", playbackState: "playing", positionSeconds: 0 };
+            if (role === "host") {
+                await openWatchPartyLobby(tv, party, "create");
+                await button(tv, "choose").click();
+                await button(tv, "movie:m0004").click();
+                await button(tv, "confirm").click();
+                await tv.page.locator('[data-view="watchParty:lobby"]').waitFor();
+                await button(tv, "start").click();
+            } else {
+                await openWatchPartyLobby(tv, party, "join");
+                Object.assign(party, { phase: "playing", playbackState: "waiting", selectedContentId: "movie:m0004", selectedFileId: ROOM_FILE_ID, selectionRevision: 1 });
+                party.snapshot();
+            }
+            await preparePartyPlayback(tv);
+            await tv.eventually(async () => party.sentOf("attach_session").length >= 1, "session attached");
+            Object.assign(party, { playbackState: "playing", isPaused: false });
+            party.snapshot();
+            await tv.eventually(() => tv.page.evaluate(() => window.appHarness.avplay.state === "PLAYING"), "playing");
+
+            if (end === "leave") {
+                await tv.remote(BACK);
+                await tv.remote(BACK);
+                await tv.page.locator('[data-screen="watch-party-panel"]').waitFor();
+                await button(tv, "options").click();
+                await tv.page.locator('[data-screen="watch-party-panel"][data-view="watchParty:options"]').waitFor();
+                await button(tv, "leave").click();
+            } else {
+                party.push({ type: end, reason: end === "room_closed" ? "host_closed" : "replaced" });
+            }
+
+            await tv.page.locator('[data-screen="player"]').waitFor({ state: "detached" });
+            await tv.page.locator('[data-view="watchParty:hub"]').waitFor();
+            await tv.eventually(async () => tv.pendingReplies === 0, "hub settled");
+            await afterPaint(tv);
+            assert.equal(await tv.focused(), focus);
+            assert.equal(await button(tv, focus).textContent(), label);
+            assert.equal(await tv.page.evaluate(() => document.activeElement instanceof HTMLInputElement), false, "the code field stays unfocused, so the TV keyboard stays shut");
+            assert.deepEqual(await tv.page.locator(".watch-party-banner-text").allTextContents(), reason === undefined ? [] : [reason]);
+            assert.deepEqual(tv.console, []);
+        } finally {
+            await tv.page.context().close();
+        }
+    });
+}

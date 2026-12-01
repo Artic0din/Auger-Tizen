@@ -131,7 +131,10 @@ export interface WatchPartyHubOptions {
     /** The answer the entry point was offered on. */
     readonly supported?: boolean;
     readonly onSupport?: (supported: boolean) => void;
-    /** Back from the lobby: the entry opens afresh on its first control, not where focus moved while a request ran. */
+    /**
+     * Leaving or losing the room: the entry opens afresh on its first control, not where focus moved while a request ran.
+     * Runs before the room resets, because the reset can close the player, which redraws the entry at once.
+     */
     readonly onLeave?: () => void;
     /** The host started the party, or Return to playback: open the player on the room's file. */
     readonly onPlay?: (request: PlayRequest) => void;
@@ -731,11 +734,11 @@ export class WatchPartyHub {
      * away, and the server holds the party for them; End party is what ends it for everyone.
      */
     leave(): void {
+        this.options.onLeave?.();
         this.reset();
         this.state.error = undefined;
         this.state.wasReplaced = false;
         this.state.startingPreview = undefined;
-        this.options.onLeave?.();
         this.notify();
     }
 
@@ -812,12 +815,12 @@ export class WatchPartyHub {
 
     /** WatchPartySession.terminate: the room is over for this viewer, who returns to the entry with the reason. */
     private terminate(reason: RoomEnd): void {
+        this.options.onLeave?.();
         this.reset();
         this.state.startingPreview = undefined;
         this.state.wasReplaced = reason === "replaced";
         if (reason !== "replaced") this.state.recentRoom = undefined;
         this.state.error = { key: END_KEY[reason] };
-        this.options.onLeave?.();
         this.notify();
     }
 
