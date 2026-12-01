@@ -1284,7 +1284,7 @@ export function mountPlayerScreen(
         alerts.classList.toggle("player-alerts-hud", menuOpen);
         spinner.classList.toggle("player-spinner-hud", menuOpen);
         tracksButton.setAttribute("aria-expanded", String(menuOpen));
-        keep.hidden = prompt === undefined;
+        keep.hidden = prompt === undefined && !(view.phase === "completion" && view.offersKeepWatching === true);
         eyebrow.hidden = !upNextOpen;
         synopsis.hidden = !upNextOpen;
         deck.hidden = !upNextOpen;
