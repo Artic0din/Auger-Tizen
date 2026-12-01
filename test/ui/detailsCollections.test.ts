@@ -149,3 +149,27 @@ collectionsTest("a title opened from its library's Browse grid reads its collect
     assert.deepEqual(await keys(tv), ["collection:library:01J9Z8C3W4R5T6Y7U8I9O0P1Q2", "collection:user:c1"], "the unscoped visit draws its own answer");
     assert.deepEqual(libraries(), [null, "12", null]);
 });
+
+// The box set read takes the same library: ItemDetailViewModel.refreshBoxSet sends the page's library (silo-apple b4da090b).
+collectionsTest("a movie opened from its library's Browse grid reads its box set in that library, and opened elsewhere reads it unscoped", () => ({ status: 200, json: fixture("list_catalog_item_collections_ok") }), async tv => {
+    const boxSetLibraries: (string | null)[] = [];
+    await tv.page.route("**/api/v2/catalog/items/movie%3Am0001/box-set?**", route => {
+        boxSetLibraries.push(new URL(route.request().url()).searchParams.get("library_id"));
+        return route.fulfill({ json: { box_set: BOX_SET } });
+    });
+    const open = async (): Promise<void> => { await tv.page.locator('.box-set-row [data-focus="box-set-explore"]').waitFor(); };
+    await tv.page.locator(MOVIE).first().click();
+    await open();
+    assert.deepEqual(boxSetLibraries, [null]);
+    await tv.remote(BACK);
+    await tv.page.locator('.skyline-roots [data-focus="movies"]').click();
+    await selectLibraryMode(tv, "Browse");
+    await tv.page.locator('.browse-grid [data-focus="movie:m0001"]').click();
+    await open();
+    assert.deepEqual(boxSetLibraries, [null, "12"]);
+    await tv.remote(BACK);
+    await tv.page.locator('.skyline-roots [data-focus="home"]').click();
+    await tv.page.locator(MOVIE).first().click();
+    await open();
+    assert.deepEqual(boxSetLibraries, [null, "12", null]);
+});
