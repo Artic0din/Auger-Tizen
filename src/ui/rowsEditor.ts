@@ -118,10 +118,10 @@ export function mountRowsEditor(root: HTMLElement, session: NativeSession, optio
     const stopAuthority = session.onAuthorityChange(destroy);
 
     const call = <T>(spec: RequestSpec<T>): Promise<T> => session.call({ ...spec, profileScoped: true, signal: controller.signal });
-    const load = (): void => {
+    const load = (generation: number): void => {
         Promise.all([call(profileSectionOperations.getProfileSectionSettings(scope)), call(profileSectionOperations.listProfileSectionOverrides(scope))]).then(
-            ([rows, saved]) => dispatch({ type: "loaded", rows, saved }),
-            (error: unknown) => dispatch({ type: "loadFailed", message: errorMessage(errorState(error)) }),
+            ([rows, saved]) => dispatch({ type: "loaded", load: generation, rows, saved }),
+            (error: unknown) => dispatch({ type: "loadFailed", load: generation, message: errorMessage(errorState(error)) }),
         );
     };
     const send = (pending: PendingSave): void => {
@@ -161,7 +161,7 @@ export function mountRowsEditor(root: HTMLElement, session: NativeSession, optio
             options.close(state.changed);
             return;
         }
-        if (state.phase.kind === "loading" && before.phase.kind !== "loading") load();
+        if (state.load !== before.load) load(state.load);
         if (state.overlay.kind === "add-row" && before.overlay.kind !== "add-row") loadCatalog();
         const pending = nextSave(state, newId);
         if (pending !== undefined) {
@@ -505,7 +505,7 @@ export function mountRowsEditor(root: HTMLElement, session: NativeSession, optio
 
     host.listen();
     render();
-    load();
+    load(state.load);
     return { destroy, refresh: () => { if (!torn) render(); } };
 }
 

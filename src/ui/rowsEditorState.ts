@@ -82,11 +82,13 @@ export interface RowsEditorState {
     readonly changed: boolean;
     /** The first loaded rows moved focus off the footer once (`hasSeededHighlight`). */
     readonly seeded: boolean;
+    /** The read the page last asked for: each move into loading asks again, and an earlier read's answer is dropped (Apple's `loadGeneration`). */
+    readonly load: number;
 }
 
 export type EditorAction =
-    | { readonly type: "loaded"; readonly rows: readonly ProfileSectionSetting[]; readonly saved: readonly SectionOverride[] }
-    | { readonly type: "loadFailed"; readonly message: string }
+    | { readonly type: "loaded"; readonly load: number; readonly rows: readonly ProfileSectionSetting[]; readonly saved: readonly SectionOverride[] }
+    | { readonly type: "loadFailed"; readonly load: number; readonly message: string }
     | { readonly type: "move"; readonly direction: Direction }
     /** Select on `target`, or on the focused item. */
     | { readonly type: "select"; readonly target?: EditorFocus }
@@ -114,7 +116,7 @@ const ADDED_ITEM_LIMIT = 20;
 export function initialEditorState(): RowsEditorState {
     return {
         phase: { kind: "loading" }, rows: [], baseline: [], saved: [], focus: DONE, grab: undefined, overlay: NO_OVERLAY, reset: undefined, hiddenExpanded: false,
-        inFlight: undefined, unsent: [], saveError: undefined, unacknowledgedFailure: false, leaving: false, closed: false, changed: false, seeded: false,
+        inFlight: undefined, unsent: [], saveError: undefined, unacknowledgedFailure: false, leaving: false, closed: false, changed: false, seeded: false, load: 1,
     };
 }
 
@@ -182,6 +184,7 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
     if (state.closed) return state;
     switch (action.type) {
         case "loaded": {
+            if (action.load !== state.load) return state;
             const loaded: RowsEditorState = {
                 ...state, phase: { kind: "ready" }, rows: replay(state.unsent, action.rows), baseline: action.rows, saved: action.saved, grab: undefined, overlay: withoutRowOptions(state.overlay),
                 saveError: state.unacknowledgedFailure ? state.saveError : undefined,
@@ -191,6 +194,7 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
             return settle(normalize(loaded));
         }
         case "loadFailed":
+            if (action.load !== state.load) return state;
             return settle({ ...state, phase: { kind: "failed", message: action.message }, saveError: action.message, focus: { zone: "footer", key: "retry" } });
         case "move":
             return state.leaving || state.overlay.kind !== "none" ? state : move(state, action.direction);
@@ -247,7 +251,7 @@ export function reduceEditor(state: RowsEditorState, action: EditorAction): Rows
             if (state.inFlight === undefined) return state;
             const failed = { ...state, inFlight: undefined, saveError: action.message, unacknowledgedFailure: true, grab: undefined };
             // A PUT whose answer was lost may have landed: read the layout again rather than guess (`APIv2MutationOutcome.mayHaveApplied`).
-            if (action.uncertain) return settle({ ...failed, phase: { kind: "loading" }, overlay: withoutRowOptions(state.overlay), changed: true });
+            if (action.uncertain) return settle({ ...failed, phase: { kind: "loading" }, load: state.load + 1, overlay: withoutRowOptions(state.overlay), changed: true });
             const restored = { ...failed, rows: replay(state.unsent, state.baseline) };
             const overlay = state.overlay;
             const gone = overlay.kind === "row-options" && !restored.rows.some(row => row.id === overlay.id);
@@ -306,7 +310,7 @@ function select(state: RowsEditorState, target: EditorFocus | undefined): RowsEd
         case "options":
             return focused.reset === undefined ? { ...focused, overlay: { kind: "options" } } : focused;
         case "retry":
-            return { ...focused, phase: { kind: "loading" }, saveError: focused.unacknowledgedFailure ? focused.saveError : undefined, focus: DONE };
+            return { ...focused, phase: { kind: "loading" }, load: focused.load + 1, saveError: focused.unacknowledgedFailure ? focused.saveError : undefined, focus: DONE };
         case "hidden-rows": {
             const expanded = !focused.hiddenExpanded;
             const first = focused.rows.find(row => row.hidden);
@@ -378,7 +382,7 @@ function isTarget(state: RowsEditorState, focus: EditorFocus): boolean {
 
 /** `reloadAfterReset`: the layout is read again from nothing, and the page reloads its rows. */
 function afterReset(state: RowsEditorState): RowsEditorState {
-    return { ...state, reset: undefined, phase: { kind: "loading" }, rows: [], baseline: [], saved: [], grab: undefined, changed: true };
+    return { ...state, reset: undefined, phase: { kind: "loading" }, load: state.load + 1, rows: [], baseline: [], saved: [], grab: undefined, changed: true };
 }
 
 function withoutRowOptions(overlay: Overlay): Overlay {

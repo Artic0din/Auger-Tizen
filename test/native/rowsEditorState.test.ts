@@ -16,12 +16,15 @@ const MINE = row("mine", 4, { isCustom: true, customized: true, sectionType: "co
 const HIDDEN_OVERRIDE: SectionOverride = { id: "ovr-h", sectionId: "h", position: null, hidden: true, removed: false, sectionType: "", title: "", featured: null, itemLimit: null, isUserAdded: false, userSectionType: "", userTitle: "" };
 const MINE_OVERRIDE: SectionOverride = { id: "mine", sectionId: "", position: 4, hidden: false, removed: false, sectionType: "", title: "", featured: null, itemLimit: 20, isUserAdded: true, userSectionType: "collection", userTitle: "Mine", userConfig: { user_collection_id: "col-1" } };
 
+/** Stands for the read the state last asked for, so a test answers the current read without counting reads. */
+const CURRENT = -1;
+
 function run(state: RowsEditorState, ...actions: EditorAction[]): RowsEditorState {
-    return actions.reduce(reduceEditor, state);
+    return actions.reduce((current, action) => reduceEditor(current, (action.type === "loaded" || action.type === "loadFailed") && action.load === CURRENT ? { ...action, load: current.load } : action), state);
 }
 
 function loaded(rows: readonly ProfileSectionSetting[] = [A, B, C, H, MINE], saved: readonly SectionOverride[] = [HIDDEN_OVERRIDE, MINE_OVERRIDE]): RowsEditorState {
-    return run(initialEditorState(), { type: "loaded", rows, saved });
+    return run(initialEditorState(), { type: "loaded", load: CURRENT, rows, saved });
 }
 
 const ids = (rows: readonly ProfileSectionSetting[]): string[] => rows.map(entry => entry.hidden ? `(${entry.id})` : entry.id);
@@ -51,14 +54,14 @@ test("the editor opens loading with Add Row, Options and Done, then focuses the 
 });
 
 test("a failed load offers Retry and Done, and Retry reads again", () => {
-    const failed = run(initialEditorState(), { type: "loadFailed", message: "Server unreachable" });
+    const failed = run(initialEditorState(), { type: "loadFailed", load: CURRENT, message: "Server unreachable" });
     assert.deepEqual(failed.phase, { kind: "failed", message: "Server unreachable" });
     assert.deepEqual(footerActions(failed), ["retry", "done"]);
     assert.deepEqual(failed.focus, { zone: "footer", key: "retry" });
     const retried = run(failed, { type: "select" });
     assert.equal(retried.phase.kind, "loading");
     assert.equal(retried.saveError, undefined);
-    assert.deepEqual(run(retried, { type: "loaded", rows: [A, B], saved: [] }).focus, { zone: "rows", key: "a" });
+    assert.deepEqual(run(retried, { type: "loaded", load: CURRENT, rows: [A, B], saved: [] }).focus, { zone: "rows", key: "a" });
     assert.equal(run(failed, { type: "move", direction: "right" }, { type: "select" }).closed, true, "Done leaves a failed editor");
 });
 
@@ -265,7 +268,7 @@ test("dropping a row where it was is no edit, so a refused save replays nothing"
 
 test("a lost save keeps an edit made while it was out, replayed on the layout read again", () => {
     let state = run(editWhileSaving(), { type: "saveFailed", message: "Network lost", uncertain: true });
-    state = run(state, { type: "loaded", rows: [B, C, H, MINE, A], saved: [] });
+    state = run(state, { type: "loaded", load: CURRENT, rows: [B, C, H, MINE, A], saved: [] });
     assert.deepEqual(ids(state.rows), ["b", "c", "(h)", "(mine)", "a"]);
     assert.deepEqual(ids(state.baseline), ["b", "c", "(h)", "mine", "a"]);
     assert.deepEqual(nextSave(state)?.rows, state.rows, "the kept edit saves next");
@@ -275,7 +278,7 @@ test("a save whose answer was lost reads the layout again and keeps the error", 
     let state = save(run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" }), { type: "saveFailed", message: "Network lost", uncertain: true });
     assert.equal(state.phase.kind, "loading");
     assert.equal(state.changed, true);
-    state = run(state, { type: "loaded", rows: [B, C, H, MINE, A], saved: [] });
+    state = run(state, { type: "loaded", load: CURRENT, rows: [B, C, H, MINE, A], saved: [] });
     assert.equal(state.phase.kind, "ready");
     assert.equal(state.saveError, "Network lost");
     assert.equal(nextSave(state), undefined);
@@ -381,7 +384,7 @@ test("a row added while a save is out is replayed after that save is refused or 
     assert.deepEqual(ids(refused.rows), ["a", "b", "c", "(h)", "mine", "row-1"], "the hide is undone, the added row stays");
     assert.equal(refused.overlay.kind, "add-row", "Add Row stays open");
     assert.deepEqual(nextPutBody(refused), { overrides: [...KEPT, userAdded("row-1", 5, "collection", "Rainy days", { user_collection_id: "c1" })] });
-    const lost = run(state, { type: "saveFailed", message: "Network lost", uncertain: true }, { type: "loaded", rows: [B, A, C, H, row("x", 9, { isCustom: true })], saved: [] });
+    const lost = run(state, { type: "saveFailed", message: "Network lost", uncertain: true }, { type: "loaded", load: CURRENT, rows: [B, A, C, H, row("x", 9, { isCustom: true })], saved: [] });
     assert.deepEqual(ids(lost.rows), ["b", "a", "c", "(h)", "x", "row-1"]);
     assert.equal(lost.rows.at(-1)?.position, 10, "after the highest position the server now holds");
     assert.deepEqual(nextSave(lost)?.rows, lost.rows, "the added row saves next");
@@ -427,10 +430,27 @@ test("Reset to Server Default asks first, waits for a save that is out, then rea
     assert.deepEqual([state.rows, state.baseline, state.saved, state.unsent], [[], [], [], []]);
     assert.equal(state.changed, true, "the page reloads its rows");
     assert.deepEqual(state.focus, { zone: "footer", key: "options" }, "focus stays on Options");
-    state = run(state, { type: "loaded", rows: [A, B, C, H], saved: [] });
+    state = run(state, { type: "loaded", load: CURRENT, rows: [A, B, C, H], saved: [] });
     assert.deepEqual(ids(state.rows), ["a", "b", "c", "(h)"]);
     assert.equal(nextSave(state), undefined);
     assert.equal(run(state, { type: "back" }).closed, true);
+});
+
+test("a read started before a reset never brings back the overrides the reset deleted, as Apple's loadGeneration", () => {
+    let state = run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" });
+    const sent = nextSave(state, counter());
+    assert.ok(sent !== undefined);
+    state = run(state, { type: "saveStarted", save: sent }, openOptions, { type: "openSubmenu", menu: "reset-confirm" }, { type: "confirmReset" });
+    state = run(state, { type: "saveFailed", message: "Network lost", uncertain: true });
+    const before = state.load;
+    assert.equal(state.phase.kind, "loading");
+    state = run(state, { type: "resetStarted" }, { type: "resetSucceeded" });
+    assert.notEqual(state.load, before, "the reset asks for a fresh read");
+    state = run(state, { type: "loaded", load: before, rows: [B, C, H, MINE, A], saved: [HIDDEN_OVERRIDE, MINE_OVERRIDE] });
+    assert.equal(state.phase.kind, "loading", "the earlier read's answer is dropped");
+    state = run(state, { type: "loaded", load: CURRENT, rows: [A, B, C, H], saved: [] });
+    assert.deepEqual(state.saved, [], "later saves build on the reset's empty set, so the deleted overrides are never sent back");
+    assert.deepEqual(ids(state.rows), ["a", "b", "c", "(h)"]);
 });
 
 test("a refused reset keeps the edits not yet sent and replays them on the layout read again; a lost one drops them", () => {
@@ -441,11 +461,11 @@ test("a refused reset keeps the edits not yet sent and replays them on the layou
     const refused = run(state, { type: "resetFailed", message: "Not allowed", uncertain: false });
     assert.equal(refused.phase.kind, "loading");
     assert.equal(refused.saveError, "Not allowed");
-    const reloaded = run(refused, { type: "loaded", rows: [B, C, H, MINE, A], saved: [] });
+    const reloaded = run(refused, { type: "loaded", load: CURRENT, rows: [B, C, H, MINE, A], saved: [] });
     assert.deepEqual(ids(reloaded.rows), ["b", "c", "(h)", "mine", "a", "row-1"]);
     assert.equal(reloaded.saveError, "Not allowed", "the error stays until seen");
     assert.deepEqual(nextSave(reloaded)?.rows, reloaded.rows);
-    const lost = run(state, { type: "resetFailed", message: "Network lost", uncertain: true }, { type: "loaded", rows: [A, B, C], saved: [] });
+    const lost = run(state, { type: "resetFailed", message: "Network lost", uncertain: true }, { type: "loaded", load: CURRENT, rows: [A, B, C], saved: [] });
     assert.deepEqual(ids(lost.rows), ["a", "b", "c"]);
     assert.equal(nextSave(lost), undefined);
 });
