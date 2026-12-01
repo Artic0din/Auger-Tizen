@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.26.1] - 2026-12-01
+
+### Fixes
+
+- **Playback**: Cancel a pending Pick Another when Play Next Up advances ([#1053](https://github.com/Artic0din/Auger-Tizen/pull/1053), [`817b75d0`](https://github.com/Artic0din/Auger-Tizen/commit/817b75d0))
+- **Watch Party**: Keep unchanged room panel controls when a part changes ([#1056](https://github.com/Artic0din/Auger-Tizen/pull/1056), [`9bd47c41`](https://github.com/Artic0din/Auger-Tizen/commit/9bd47c41))
+
 ## [0.26.0] - 2026-12-01
 
 ### Features
