@@ -1995,7 +1995,7 @@ appTest("Home Continue uses the existing app player owner once and returns witho
     assert.equal(tv.fake.requests.filter(request => request.path === "/playback/start").length, 1);
 });
 
-/** Apple's tvOS `errorView`: top-pinned, no title, 40pt siloError mark, siloBody, primary buttons. */
+/** Apple's tvOS `TVPlayerErrorCard`: a centred card, its heading, a 52pt siloWarning mark, siloBody at white 0.65, secondary pills. */
 function readPlaybackFailure(): {
     titleText: string;
     message: string;

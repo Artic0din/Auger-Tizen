@@ -3573,6 +3573,14 @@ test("a long server message keeps Retry and Back on screen", async () => {
         assert.ok(card.top >= 0 && card.bottom <= 1080, `card at ${card.top}-${card.bottom}`);
         assert.equal(await page.locator(".player-error-text").evaluate(node => node.scrollHeight > node.clientHeight), true, "the message gives way");
         assert.equal(await focused(page), "settings-retry");
+        // SwiftUI's Text breaks a word wider than the card rather than letting it run past the glass.
+        await show(page, { phase: "error", title: "The Movie", error: { kind: "terminal", reason: "source_unreadable", message: `Missing ${"a".repeat(120)}.mkv`, retryable: false } });
+        const inside = await page.evaluate(() => {
+            const card = document.querySelector(".player-error-card")!.getBoundingClientRect();
+            const text = document.querySelector(".player-error-text")!.getBoundingClientRect();
+            return text.left >= card.left + 64 && text.right <= card.right - 64;
+        });
+        assert.equal(inside, true, "a long unbroken word wraps inside the card's padding");
     } finally {
         await page.close();
     }

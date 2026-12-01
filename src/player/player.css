@@ -1237,6 +1237,7 @@
     font-size: calc(26px * var(--silo-sf-cap-scale));
     font-weight: 400;
     color: rgba(255, 255, 255, 0.65);
+    overflow-wrap: anywhere;
 }
 
 .player-error-wall .player-error-actions {
