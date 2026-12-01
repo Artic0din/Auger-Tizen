@@ -545,6 +545,23 @@ test("a pick that ends while its pre-end Pick Another is out counts down on the 
     r.controller.destroy();
 });
 
+test("Play Next Up waits while a pre-end Pick Another is out, as on the finished card (#1026)", async () => {
+    const r = await shufflePreEnd(true);
+    const skip = r.h.fake.hold("/shuffles/sh1/skip");
+    r.h.fake.script("/shuffles/sh1/skip", shuffleAnswer(MOVIE.contentId, "movie-3"));
+    r.h.fake.script("/watch/movie-3", pickAnswer("movie-3", "Third", "44"));
+    r.controller.pickAnother();
+    await r.h.clock.advance(0);
+    r.controller.playNext();
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(r.h.fake.requests.some(request => request.path === "/shuffles/sh1/advance"), false);
+    assert.equal(ops(r.h).includes("DELETE /playback/S1"), false, "the pick keeps playing");
+    skip.release();
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(upNext(r).next?.contentId, "movie-3");
+    r.controller.destroy();
+});
+
 test("Retry after a pre-end Play Next Up whose new pick failed to load advances the Shuffle only once (#1026)", async () => {
     const r = await shufflePreEnd(true);
     r.h.fake.scripted.delete("/watch/movie-2");
