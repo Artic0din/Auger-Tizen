@@ -341,6 +341,8 @@ function episodeCard(series: Card, episode: Episode, baseUrl: string, spoilers: 
     item.element.classList.add("watch-party-episode");
     const art = artwork("watch-party-episode-still", episode.stillUrl, baseUrl, defaultArtwork("tv"));
     if (hidesEpisodeListStill(episode, spoilers)) blurEpisodeStill(art);
+    // In the markup, so turning overviews on or off rebuilds the card and its focus listener writes what the setting now allows.
+    if (spoilers.hidesOverviews) item.element.setAttribute("data-hides-overviews", "");
     if (episode.played) art.appendChild(el("span", "details-episode-dim"));
     const position = episode.positionSeconds, duration = episode.durationSeconds;
     if (position !== undefined && duration !== undefined && duration > 0 && position > 0 && position < duration) {
