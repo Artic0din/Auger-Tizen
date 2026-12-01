@@ -13,7 +13,7 @@ import { DEFAULT_APPEARANCE } from "../../src/contracts/v2/subtitles.ts";
 import type { PlaybackView, TrackView } from "../../src/player/controller.ts";
 import { UP_NEXT_PREVIEW, upNextPreviewLeft } from "../../src/player/upNextPreview.ts";
 import { percentText } from "../../src/i18n/format.ts";
-import { formattingLocale } from "../../src/i18n/language.ts";
+import { formattingLocale, SHIPPED_LANGUAGES } from "../../src/i18n/language.ts";
 import { integerText } from "../../src/i18n/numbers.ts";
 import { type MessageKey, translate, translateTv } from "../../src/i18n/translate.ts";
 import { registerSourceCatalogs } from "../native/support/catalogs.ts";
@@ -322,6 +322,7 @@ for (const language of ["de", "ar"]) {
     test(`a shuffle's Pick Another has its own row under Play Next Up, which stays one line, in ${language}`, async () => {
         const page = await open(language);
         try {
+            await loadInter(page);
             const next = { contentId: "movie:2", fileId: "43", title: "Random Pick", startSeconds: 0 };
             const view: PlaybackView = { phase: "completion", status: "upNext.headingShuffle", state: "ready", retryable: false, next, countdown: 9, autoNext: true };
             const box = (focus: string) => page.locator(`[data-focus="${focus}"]`).evaluate(node => node.getBoundingClientRect().toJSON() as DOMRect);
@@ -387,6 +388,61 @@ const MIDDLE = 960;
 const NEXT = { contentId: "next", fileId: "43", title: "Nächste Folge", startSeconds: 0, episode: true as const };
 const promptView = (): Extract<PlaybackView, { phase: "playing" | "paused" }> => playing({ upNext: { next: NEXT, deck: [NEXT], countdown: 30, status: "Up Next" }, captions: { text: "A visible line", secondaryText: "", appearance: DEFAULT_APPEARANCE } });
 const PROMPT = { kind: "prompt" as const, remainingMs: 15_000, totalMs: 15_000, running: true, revision: 1 };
+
+/** Labels must measure in Inter, not a fallback: fonts.ready resolves before anything asks for Inter. */
+const loadInter = (page: Page): Promise<void> => page.evaluate(async () => { await document.fonts.load("600 26px Inter"); });
+/** The Up Next buttons whose label draws on more than one line. */
+const wrappedActions = (page: Page): Promise<string[]> => page.evaluate(() => Array.from(document.querySelectorAll<HTMLButtonElement>(".player-next-up .player-actions-row > .player-button"))
+    .filter(button => !button.hidden && button.lastChild?.nodeType === Node.TEXT_NODE)
+    .filter(button => { const range = document.createRange(); range.selectNodeContents(button.lastChild as Text); return range.getClientRects().length > 1; })
+    .map(button => button.getAttribute("data-focus") ?? ""));
+
+// PlayerView.actionRow on tvOS (silo-apple 4d661fe1) keeps every Up Next label on one line (`.lineLimit(1)`, `.fixedSize`): Pick Another has
+// a row of its own, and Keep Watching and Exit Playback stack when they do not fit side by side (TVNextUpSecondaryActionsLayout).
+test("Up Next's buttons keep their labels on one line in every shipped language", async () => {
+    const next = { contentId: "movie:2", fileId: "43", title: "Random Pick", startSeconds: 0 };
+    const finished: PlaybackView = { phase: "completion", status: "upNext.headingShuffle", state: "ready", retryable: false, next, countdown: 9, autoNext: true };
+    const wrapped: string[] = [];
+    for (const tag of SHIPPED_LANGUAGES) {
+        const page = await open(tag === "en" ? undefined : tag);
+        try {
+            await loadInter(page);
+            for (const [state, view] of [["prompt", promptView()], ["finished", finished], ["shuffle", { ...finished, shuffle: true }]] as const) {
+                await show(page, view);
+                for (const button of await wrappedActions(page)) wrapped.push(`${tag} ${state} ${button}`);
+            }
+        } finally { await page.close(); }
+    }
+    assert.deepEqual(wrapped, []);
+});
+
+// TVNextUpSecondaryActionsLayout (silo-apple 4d661fe1): Russian's Keep Watching and Exit Playback do not fit side by side, so Exit Playback
+// stacks under Keep Watching, leading-aligned 18 apart; Down goes Keep Watching, Exit Playback, then the Auto-play toggle.
+test("Up Next stacks Keep Watching and Exit Playback when they do not fit side by side", async () => {
+    const page = await open("ru");
+    try {
+        await loadInter(page);
+        await show(page, promptView());
+        const box = (focus: string) => page.locator(`[data-focus="${focus}"]`).evaluate(node => node.getBoundingClientRect().toJSON() as DOMRect);
+        const keep = await box("keep-watching");
+        const exit = await box("back");
+        assert.equal(Math.round(exit.top - keep.bottom), 18, `Exit Playback sits 18 below Keep Watching: ${JSON.stringify({ keep, exit })}`);
+        assert.equal(exit.left, keep.left, "leading-aligned");
+        await page.locator('[data-focus="keep-watching"]').focus();
+        await remote(page, RIGHT);
+        assert.equal(await focusedId(page), "keep-watching", "nothing beside Keep Watching once stacked");
+        await remote(page, DOWN);
+        assert.equal(await focusedId(page), "back");
+        await remote(page, DOWN);
+        assert.equal(await focusedId(page), "auto-play");
+        await remote(page, UP);
+        assert.equal(await focusedId(page), "play-next", "Up from the Auto-play toggle returns to Play Next Up");
+        await remote(page, DOWN);
+        await remote(page, DOWN);
+        await remote(page, UP);
+        assert.equal(await focusedId(page), "keep-watching");
+    } finally { await page.close(); }
+});
 
 test("in Arabic the player mirrors, and only the transport, the scrubber and its time row stay left to right", async () => {
     const page = await open("ar");

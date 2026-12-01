@@ -2216,7 +2216,9 @@ export function mountPlayerScreen(
         }
         if (view.phase === "completion" || ((view.phase === "playing" || view.phase === "paused") && view.upNext !== undefined)) {
             // PlayerView.actionRow's rows, then On Deck: Left and Right stay in a row (by the layout), Up and Down move to the next row's first button, if there is one.
-            const rows = [[next, retry], [pickAnother], [keep, back], [autoPlay, stopShuffling], Array.from(deck.querySelectorAll<HTMLButtonElement>("button"))]
+            // TVNextUpSecondaryActionsLayout: stacked, Keep Watching and Exit Playback are a row each.
+            const secondary = back.offsetTop >= keep.offsetTop + keep.offsetHeight ? [[keep], [back]] : [[keep, back]];
+            const rows = [[next, retry], [pickAnother], ...secondary, [autoPlay, stopShuffling], Array.from(deck.querySelectorAll<HTMLButtonElement>("button"))]
                 .map(row => row.filter(button => !button.hidden)).filter(row => row.length > 0);
             const row = rows.findIndex(candidates => candidates.some(button => button === document.activeElement));
             const current = rows[row];

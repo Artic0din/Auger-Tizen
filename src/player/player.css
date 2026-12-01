@@ -66,7 +66,7 @@
 .player-next-synopsis:not([hidden]) { display: -webkit-box; max-width: 620px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: calc(22px * var(--silo-sf-cap-scale)); line-height: 1.4; opacity: .58; }
 /* :1340-1343: the finished message, bodySize medium, white at 0.62, 560 wide. The failed lookup's sentence is the same Text (:1613-1630). */
 .player-next-up .player-error-text { max-width: 560px; color: #ffffff; font-size: calc(22px * var(--silo-sf-cap-scale)); font-weight: 500; opacity: .62; }
-/* actionRow (:1405-1470): Play Now at 30 semibold, Keep Watching and Close at 26 semibold. */
+/* actionRow (:1405-1470): Play Next Up at 30 semibold, Keep Watching and Exit Playback at 26 semibold. */
 .player-next-up .player-button[data-focus="play-next"] { font-size: calc(30px * var(--silo-sf-cap-scale)); }
 .player-next-up .player-button[data-focus="pick-another"],
 .player-next-up .player-button[data-focus="keep-watching"],
@@ -83,11 +83,12 @@
 /* CountdownRing: 58 px, a 3 px track at 12% white and the remaining part in white with round ends, the seconds at 24 bold rounded. */
 .player-countdown { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 58px; height: 58px; margin: 18px 0 0; margin-inline-end: 20px; vertical-align: top; }
 .player-countdown[hidden] { display: none; }
-/* PlayerView.actionRow: Play Now and the ring 56 apart, then Keep Watching and Close 20 apart, 18 between the rows. Elsewhere the rows are no box. */
+/* PlayerView.actionRow: Play Next Up and the ring 56 apart, then Keep Watching and Exit Playback 20 apart, 18 between the rows. Elsewhere the rows
+   are no box. TVNextUpSecondaryActionsLayout (silo-apple 4d661fe1) stacks Keep Watching and Exit Playback, 18 apart, when they do not fit side by side. */
 .player-actions-row { display: contents; }
 .player-next-up .player-actions-row { display: flex; align-items: center; margin: 18px 0 0; }
 .player-next-up .player-actions-primary { gap: 56px; }
-.player-next-up .player-actions-secondary { gap: 20px; }
+.player-next-up .player-actions-secondary { flex-wrap: wrap; gap: 18px 20px; }
 .player-next-up .player-actions-row > .player-button,
 .player-next-up .player-actions-row > .player-countdown { margin: 0; }
 .player-next-up .player-actions-row > .player-button { display: inline-flex; align-items: center; }
