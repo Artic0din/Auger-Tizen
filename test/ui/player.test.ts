@@ -1670,6 +1670,29 @@ test("Up Next's Exit Playback leaves the player, while the remote's Back keeps w
     } finally { await page.close(); }
 });
 
+// silo-apple fc86b201: PlayerViewModel.nextUpOffersKeepWatching shows Keep Watching beside Exit Playback after an early end only.
+test("the finished card offers Keep Watching beside Exit Playback after an early end, and the remote moves between them (#1021)", async () => {
+    const { page } = await open();
+    try {
+        const next = { contentId: "next", fileId: "43", title: "Next", startSeconds: 0, episode: true as const };
+        const finished: PlaybackView = { phase: "completion", status: "upNext.headingEnded", state: "ready", retryable: false, next };
+        await show(page, finished);
+        assert.equal(await page.locator('[data-focus="keep-watching"]').isVisible(), false, "a natural end offers Exit Playback alone");
+        await show(page, { ...finished, offersKeepWatching: true });
+        assert.equal(await page.locator('[data-focus="keep-watching"]').isVisible(), true);
+        assert.equal(await focused(page), "play-next");
+        await remote(page, DOWN);
+        assert.equal(await focused(page), "keep-watching");
+        await remote(page, RIGHT);
+        assert.equal(await focused(page), "back");
+        await remote(page, LEFT);
+        assert.equal(await focused(page), "keep-watching");
+        await remote(page, ENTER);
+        await remote(page, BACK);
+        assert.deepEqual(await commands(page), ["keepWatching", "keepWatching"]);
+    } finally { await page.close(); }
+});
+
 test("finished-card countdown has no Cancel autoplay button, walks Close and Auto-play toggle, and keeps Play Now", async () => {
     const { page } = await open();
     const next = { contentId: "next", fileId: "43", title: "Next episode", startSeconds: 0, episode: true as const };

@@ -3743,6 +3743,107 @@ test("Keep Watching after a lost EOF STOP answer replays the last ten seconds of
     r.controller.destroy();
 });
 
+// silo-apple fc86b201: PlayerViewModel.nextUpOffersKeepWatching and keepWatchingCurrentEpisode after a source that stopped early.
+test("a stream that ends early offers Keep Watching on the finished card, which resumes where it stopped (#1021)", async () => {
+    const r = await autoplayRig(false);
+    await playMovie(r, EPISODE);
+    r.avplay.tick(600000);
+    r.avplay.listener?.onstreamcompleted();
+    await r.h.clock.advance(0);
+    assert.equal(completion(r).state, "ready");
+    assert.equal(completion(r).offersKeepWatching, true);
+    r.controller.keepWatching();
+    await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 2);
+    assert.equal(bodies(r.h, "/start")[1]?.start_position, 600);
+    assert.equal(bodies(r.h, "/start")[1]?.file_id, EPISODE.fileId);
+    r.controller.destroy();
+});
+
+test("a stream that ends at its natural end offers no Keep Watching, and Back still replays the last ten seconds (#1021)", async () => {
+    // Seven seconds short, and 1.2% short (90 seconds of 7200), are both the natural end.
+    for (const short of [7, 90]) {
+        const r = await autoplayRig(false);
+        await playMovie(r, EPISODE);
+        const view = last(r.views);
+        assert.ok(view.phase === "playing" && view.durationSeconds === 7200);
+        r.avplay.tick((7200 - short) * 1000);
+        r.avplay.listener?.onstreamcompleted();
+        await r.h.clock.advance(0);
+        assert.equal(completion(r).state, "ready");
+        assert.equal(completion(r).offersKeepWatching, undefined, `${short}: inside the natural end`);
+        r.controller.keepWatching();
+        await r.h.clock.advance(0);
+        assert.equal(bodies(r.h, "/start")[1]?.start_position, 7190, `${short}: Back replays the last ten seconds`);
+        r.controller.destroy();
+    }
+});
+
+test("with no known duration an early end offers no Keep Watching and Back starts where it did before (#1021)", async () => {
+    const r = await autoplayRig(false);
+    r.server.next.push({ durationSeconds: 0 });
+    await playMovie(r, EPISODE);
+    r.avplay.tick(600000);
+    r.avplay.listener?.onstreamcompleted();
+    await r.h.clock.advance(0);
+    assert.equal(completion(r).offersKeepWatching, undefined);
+    r.controller.keepWatching();
+    await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start")[1]?.start_position, 0);
+    r.controller.destroy();
+});
+
+test("Keep Watching after an early end stops the running countdown, so the next episode never starts (#1021)", async () => {
+    const r = await autoplayRig(true);
+    await playMovie(r, EPISODE);
+    r.avplay.tick(600000);
+    r.avplay.listener?.onstreamcompleted();
+    await r.h.clock.advance(0);
+    assert.equal(completion(r).offersKeepWatching, true);
+    assert.notEqual(completion(r).countdown, undefined, "the countdown is running");
+    r.controller.keepWatching();
+    await r.h.clock.advance(15000);
+    assert.deepEqual(bodies(r.h, "/start").map(body => [body.file_id, body.start_position]), [[EPISODE.fileId, 0], [EPISODE.fileId, 600]]);
+    r.controller.destroy();
+});
+
+test("a refused STOP after an early end offers no Keep Watching, and Back leaves (#1021)", async () => {
+    const r = await autoplayRig(false);
+    const id = await playMovie(r, EPISODE);
+    r.h.fake.script(`/playback/${id}`, problem(403, "forbidden", "Forbidden"));
+    r.avplay.tick(600000);
+    r.avplay.listener?.onstreamcompleted();
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    assert.equal(completion(r).state, "failed");
+    assert.equal(completion(r).offersKeepWatching, undefined);
+    r.controller.keepWatching();
+    await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 1);
+    assert.deepEqual(r.exits, ["back"]);
+    r.controller.destroy();
+});
+
+test("an early end reached through a refused quality change offers Keep Watching and resumes where it stopped (#1021)", async () => {
+    const r = await autoplayRig(false);
+    r.server.next.push({ availableQualities: [{ label: "1080p-medium", height: 1080, bitrate_kbps: 6000, preserves_source: false }] });
+    const id = await playMovie(r, EPISODE);
+    const response = r.h.fake.hold(`/playback/${id}/replan`);
+    r.server.next.push({ terminal: "adaptation_unavailable" });
+    r.controller.selectQuality("1080p-medium");
+    await r.h.clock.advance(0);
+    r.avplay.tick(600000);
+    r.avplay.listener?.onstreamcompleted();
+    assert.equal(bodies(r.h, `/playback/${id}`).length, 0, "completion waits for the change");
+    response.release();
+    await r.h.clock.advance(0);
+    assert.equal(completion(r).state, "ready");
+    assert.equal(completion(r).offersKeepWatching, true);
+    r.controller.keepWatching();
+    await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start")[1]?.start_position, 600);
+    r.controller.destroy();
+});
+
 test("movies retain up to twelve distinct On Deck cards and never autoplay another title", async () => {
     const r = await autoplayRig(true);
     const household = [...r.catalog.households.values()][0]!;
