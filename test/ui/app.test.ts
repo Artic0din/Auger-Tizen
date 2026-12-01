@@ -1994,46 +1994,45 @@ appTest("Home Continue uses the existing app player owner once and returns witho
     assert.equal(tv.fake.requests.filter(request => request.path === "/playback/start").length, 1);
 });
 
-/** Apple's tvOS `errorView`: top-pinned, no title, 40pt siloError mark, siloBody, primary buttons. */
+/** Apple's tvOS `TVPlayerErrorCard`: a centred card, its heading, a 52pt siloWarning mark, siloBody at white 0.65, secondary pills. */
 function readPlaybackFailure(): {
-    titleShown: boolean;
     titleText: string;
     message: string;
     focused: string;
-    markTop: number;
-    playerTop: number;
+    cardWidth: number;
+    cardCentre: [number, number];
+    playerCentre: [number, number];
     markWidth: number;
     markHeight: number;
     markColor: string;
-    markCenter: number;
-    playerCenter: number;
     copySize: string;
     copyWeight: string;
     copyColor: string;
     copyAlign: string;
-    copyPad: string;
     belowMark: number;
+    belowTitle: number;
     belowCopy: number;
     direction: string;
     gap: string;
     retryHidden: boolean;
     retryText: string;
     backText: string;
-    retry: { minWidth: string; size: string; weight: string; line: string; background: string; color: string; radius: string; height: string; layoutWidth: number | null; layoutHeight: number | null; transform: string; ring: boolean };
-    back: { minWidth: string; size: string; weight: string; line: string; background: string; color: string; radius: string; height: string; layoutWidth: number | null; layoutHeight: number | null; transform: string; ring: boolean };
+    retry: { minWidth: string; size: string; weight: string; background: string; color: string; radius: string; height: string; layoutHeight: number | null; transform: string; shadow: string };
+    back: { minWidth: string; size: string; weight: string; background: string; color: string; radius: string; height: string; layoutHeight: number | null; transform: string; shadow: string };
     rowGap: number | null;
     rowCenter: number;
 } | null {
     const player = document.querySelector(".player");
     const wall = document.querySelector(".player-error-wall");
     if (!(player instanceof HTMLElement) || !(wall instanceof HTMLElement)) return null;
+    const card = wall.querySelector(".player-error-card");
     const title = wall.querySelector(".player-title");
     const mark = wall.querySelector(".player-error-mark");
     const copy = wall.querySelector(".player-error-text");
     const actions = wall.querySelector(".player-error-actions");
     const retry = wall.querySelector('[data-focus="settings-retry"]');
     const back = wall.querySelector('[data-focus="back"]');
-    if (!(mark instanceof HTMLElement) || !(copy instanceof HTMLElement) || !(actions instanceof HTMLElement) || !(retry instanceof HTMLButtonElement) || !(back instanceof HTMLButtonElement)) return null;
+    if (!(card instanceof HTMLElement) || !(title instanceof HTMLElement) || !(mark instanceof HTMLElement) || !(copy instanceof HTMLElement) || !(actions instanceof HTMLElement) || !(retry instanceof HTMLButtonElement) || !(back instanceof HTMLButtonElement)) return null;
     if (!player.isConnected || !wall.isConnected || !mark.isConnected || !copy.isConnected) return null;
     const button = (node: HTMLButtonElement) => {
         const style = getComputedStyle(node);
@@ -2041,44 +2040,41 @@ function readPlaybackFailure(): {
             minWidth: style.minWidth,
             size: style.fontSize,
             weight: style.fontWeight,
-            line: style.lineHeight,
             background: style.backgroundColor,
             color: style.color,
             radius: style.borderRadius,
             height: style.height,
-            layoutWidth: node.hidden ? null : node.offsetWidth,
             layoutHeight: node.hidden ? null : node.offsetHeight,
             transform: style.transform,
-            ring: style.boxShadow.includes("rgb(255, 255, 255) 0px 0px 0px 2px"),
+            shadow: style.boxShadow,
         };
     };
+    const centre = (box: DOMRect): [number, number] => [Math.round((box.left + box.right) / 2), Math.round((box.top + box.bottom) / 2)];
     const playerBox = player.getBoundingClientRect();
+    const cardBox = card.getBoundingClientRect();
+    const titleBox = title.getBoundingClientRect();
     const markBox = mark.getBoundingClientRect();
     const copyBox = copy.getBoundingClientRect();
     const actionBox = actions.getBoundingClientRect();
     const copyStyle = getComputedStyle(copy);
     const actionStyle = getComputedStyle(actions);
     const markStyle = getComputedStyle(mark);
-    const first = retry.hidden ? back : retry;
-    const parent = first.offsetParent instanceof HTMLElement ? first.offsetParent.getBoundingClientRect() : actionBox;
     return {
-        titleShown: title instanceof HTMLElement && title.getClientRects().length > 0,
-        titleText: title?.textContent ?? "",
+        titleText: title.getClientRects().length > 0 ? title.textContent ?? "" : "",
         message: copy.textContent ?? "",
         focused: document.activeElement?.getAttribute("data-focus") ?? "",
-        markTop: markBox.top,
-        playerTop: playerBox.top,
+        cardWidth: cardBox.width,
+        cardCentre: centre(cardBox),
+        playerCentre: centre(playerBox),
         markWidth: markBox.width,
         markHeight: markBox.height,
         markColor: markStyle.color,
-        markCenter: (markBox.left + markBox.right) / 2,
-        playerCenter: (playerBox.left + playerBox.right) / 2,
         copySize: copyStyle.fontSize,
         copyWeight: copyStyle.fontWeight,
         copyColor: copyStyle.color,
         copyAlign: copyStyle.textAlign,
-        copyPad: copyStyle.paddingLeft,
-        belowMark: copyBox.top - markBox.bottom,
+        belowMark: titleBox.top - markBox.bottom,
+        belowTitle: copyBox.top - titleBox.bottom,
         belowCopy: actionBox.top - copyBox.bottom,
         direction: actionStyle.flexDirection,
         gap: actionStyle.gap,
@@ -2088,35 +2084,31 @@ function readPlaybackFailure(): {
         retry: button(retry),
         back: button(back),
         rowGap: retry.hidden ? null : back.offsetLeft - (retry.offsetLeft + retry.offsetWidth),
-        rowCenter: parent.left + (first.offsetLeft + back.offsetLeft + back.offsetWidth) / 2,
+        rowCenter: centre(actionBox)[0],
     };
 }
 
-const failureButton = {
-    minWidth: "140px",
-    size: capped(28),
+/** TVPillButtonStyle(kind: .secondary) at rest and focused (TVDetailActions.swift:794-921, silo-apple b4da090b). */
+const failurePill = {
+    minWidth: "200px",
+    size: capped(26),
     weight: "600",
-    line: "34px",
-    background: "rgba(237, 237, 237, 0.72)",
-    color: "rgb(0, 0, 0)",
-    radius: "31px",
-    height: "62px",
-    layoutWidth: 140,
-    layoutHeight: 62,
+    background: "rgba(0, 0, 0, 0.52)",
+    color: "rgb(255, 255, 255)",
+    radius: "38px",
+    height: "76px",
+    layoutHeight: 76,
     transform: "none",
-    ring: false,
+    shadow: "rgba(0, 0, 0, 0.18) 0px 2px 4px 0px",
 };
 
-const failureButtonFocus = {
-    ...failureButton,
-    background: "rgb(237, 237, 237)",
-    transform: "matrix(1.055, 0, 0, 1.055, 0, 0)",
-    ring: true,
+const failurePillFocus = {
+    ...failurePill,
+    background: "rgb(255, 255, 255)",
+    color: "rgb(0, 0, 0)",
+    transform: "matrix(1.06, 0, 0, 1.06, 0, 0)",
+    shadow: "rgba(0, 0, 0, 0.36) 0px 10px 20px 0px",
 };
-
-/** Both "Retry" and "Go Back" stay within the 140px minimum at cap-scaled siloSubheadline, so the row centres on the player. */
-const failureBack = failureButton;
-const failureBackFocus = failureButtonFocus;
 
 async function showPlaybackFailure(tv: Tv, playback: FakePlayback, decision: { terminal: string; retryable?: boolean }): Promise<void> {
     await signIn(tv);
@@ -2128,37 +2120,35 @@ async function showPlaybackFailure(tv: Tv, playback: FakePlayback, decision: { t
     await tv.jump(0);
 }
 
-appTest("a terminal playback failure matches Apple's top-pinned error view and its server sentence", async (tv, playback) => {
+appTest("a terminal playback failure shows tvOS's centred error card and its server sentence", async (tv, playback) => {
     await showPlaybackFailure(tv, playback, { terminal: "source_unreadable" });
     const wall = await readLive(tv, readPlaybackFailure, null, (value) => value.message.length > 0, "terminal failure wall settled");
     assert.deepEqual(wall, {
-        titleShown: false,
-        titleText: "",
+        titleText: "Can’t play this title",
         message: "Cannot play: source_unreadable",
         focused: "back",
-        markTop: wall.playerTop,
-        playerTop: wall.playerTop,
-        markWidth: 40,
-        markHeight: 40,
-        markColor: "rgb(176, 0, 32)",
-        markCenter: wall.playerCenter,
-        playerCenter: wall.playerCenter,
+        cardWidth: 960,
+        cardCentre: wall.playerCentre,
+        playerCentre: wall.playerCentre,
+        markWidth: 52,
+        markHeight: 52,
+        markColor: "rgb(255, 193, 7)",
         copySize: capped(26),
         copyWeight: "400",
-        copyColor: "rgb(255, 255, 255)",
+        copyColor: "rgba(255, 255, 255, 0.65)",
         copyAlign: "center",
-        copyPad: "16px",
-        belowMark: 16,
-        belowCopy: 16,
+        belowMark: 18,
+        belowTitle: 18,
+        belowCopy: 36,
         direction: "row",
-        gap: "16px",
+        gap: "24px",
         retryHidden: true,
         retryText: "Retry",
         backText: "Go Back",
-        retry: { ...failureButton, layoutWidth: null, layoutHeight: null },
-        back: failureBackFocus,
+        retry: { ...failurePill, layoutHeight: null },
+        back: failurePillFocus,
         rowGap: null,
-        rowCenter: wall.playerCenter,
+        rowCenter: wall.playerCentre[0],
     });
 });
 
@@ -2166,33 +2156,31 @@ appTest("a retryable playback failure keeps Retry focused and Back leaves withou
     await showPlaybackFailure(tv, playback, { terminal: "temporarily_unavailable", retryable: true });
     const wall = await readLive(tv, readPlaybackFailure, null, (value) => value.message.length > 0 && value.focused === "settings-retry", "retryable failure wall settled");
     assert.deepEqual(wall, {
-        titleShown: false,
-        titleText: "",
+        titleText: "Can’t play this title",
         message: "Cannot play: temporarily_unavailable",
         focused: "settings-retry",
-        markTop: wall.playerTop,
-        playerTop: wall.playerTop,
-        markWidth: 40,
-        markHeight: 40,
-        markColor: "rgb(176, 0, 32)",
-        markCenter: wall.playerCenter,
-        playerCenter: wall.playerCenter,
+        cardWidth: 960,
+        cardCentre: wall.playerCentre,
+        playerCentre: wall.playerCentre,
+        markWidth: 52,
+        markHeight: 52,
+        markColor: "rgb(255, 193, 7)",
         copySize: capped(26),
         copyWeight: "400",
-        copyColor: "rgb(255, 255, 255)",
+        copyColor: "rgba(255, 255, 255, 0.65)",
         copyAlign: "center",
-        copyPad: "16px",
-        belowMark: 16,
-        belowCopy: 16,
+        belowMark: 18,
+        belowTitle: 18,
+        belowCopy: 36,
         direction: "row",
-        gap: "16px",
+        gap: "24px",
         retryHidden: false,
         retryText: "Retry",
         backText: "Go Back",
-        retry: failureButtonFocus,
-        back: failureBack,
-        rowGap: 16,
-        rowCenter: wall.playerCenter,
+        retry: failurePillFocus,
+        back: failurePill,
+        rowGap: 24,
+        rowCenter: wall.playerCentre[0],
     });
     const starts = tv.fake.requests.filter((request) => request.path === "/playback/start").length;
     await tv.remote(10009);

@@ -36,7 +36,7 @@ import type { PlayerSettingsFlusher } from "./playerSettingsFlusher.ts";
 import { aiRows, firstServiceableLanguage, renderAIDialog } from "./subtitleAIMenu.ts";
 import { optionColumn, overlayAppearance, overlayPicker, paneColumn, pickerFor, renderSearchDialog, settingRow, type SubtitlePane } from "./subtitleMenu.ts";
 import type { AppearanceMember } from "./subtitleAppearance.ts";
-import { arrowDownCircleIcon, backwardFillIcon, closeIcon, episodesIcon, forwardFillIcon, rectangleInsetFilledIcon, infoCircleIcon, optionsIcon, pauseIcon, playIcon, shuffleIcon, skipIcon, skipToEndIcon, sparklesIcon, spinnerIcon, warningTriangleIcon } from "./playerIcons.ts";
+import { arrowCounterclockwiseIcon, arrowDownCircleIcon, backwardFillIcon, chevronBackwardIcon, closeIcon, episodesIcon, forwardFillIcon, rectangleInsetFilledIcon, infoCircleIcon, optionsIcon, pauseIcon, playIcon, shuffleIcon, skipIcon, skipToEndIcon, sparklesIcon, spinnerIcon, warningTriangleIcon } from "./playerIcons.ts";
 import { COPY as BUFFERING_COPY } from "./bufferingQuality.ts";
 import { SkipPrompt, type SkipActivity } from "./skipPrompt.ts";
 import { mountHoldSeekIndicator } from "./holdSeekIndicator.ts";
@@ -111,7 +111,7 @@ function changeText(tracks: TrackView): string {
     }
 }
 
-/** Apple's `exclamationmark.triangle.fill` at 40pt in `siloError`. Same glyph as `FAILURE_ICON`. */
+/** Apple's `exclamationmark.triangle.fill` at 52pt in `siloWarning` (TVPlayerErrorCard.swift). Same glyph as `FAILURE_ICON`. */
 function warningMark(): HTMLElement {
     const mark = el("span", "player-error-mark");
     mark.setAttribute("aria-hidden", "true");
@@ -691,7 +691,9 @@ export function mountPlayerScreen(
         }
     };
     actions.append(primaryRow, secondaryRow);
-    failure.append(nextBackdrop, shuffleBadge, eyebrow, nextSeries, nextHeading, nextMeta, mark, failureText, synopsis, actions, shuffleError, autoPlayFooter, deck);
+    const card = el("div", "player-error-card");
+    card.append(mark, nextHeading, nextMeta, failureText, synopsis, actions);
+    failure.append(nextBackdrop, shuffleBadge, eyebrow, nextSeries, card, shuffleError, autoPlayFooter, deck);
     const subtitleDialogHost = el("div", "player-subtitle-dialog-host");
     subtitleDialogHost.hidden = true;
     section.append(surface, backdrop, spinner, overlay, status, capsule, skip, skipCaption, alerts, failure, hud, subtitleDialogHost);
@@ -1275,7 +1277,7 @@ export function mountPlayerScreen(
         bar.setAttribute("aria-disabled", String(!active || !canSeek()));
         const upNextOpen = view.phase === "completion" || prompt !== undefined;
         const showing = view.phase === "error" || upNextOpen ? "error" : "overlay";
-        failure.style.display = showing === "error" ? "block" : "none";
+        failure.style.display = showing === "error" ? "" : "none";
         overlay.style.display = showing === "overlay" ? "block" : "none";
         if (menuOpen && view.phase !== "playing" && view.phase !== "paused") {
             closeMenu();
@@ -1288,9 +1290,9 @@ export function mountPlayerScreen(
         eyebrow.hidden = !upNextOpen;
         synopsis.hidden = !upNextOpen;
         deck.hidden = !upNextOpen;
+        const errorAppearing = view.phase === "error" && !failure.classList.contains("player-error-wall");
         failure.classList.toggle("player-error-wall", view.phase === "error");
         failure.classList.toggle("player-next-up", upNextOpen);
-        failureTitle.hidden = view.phase === "error";
         const clearShuffleBanner = (): void => {
             shuffleBadge.hidden = true;
             shuffleError.hidden = true;
@@ -1318,7 +1320,7 @@ export function mountPlayerScreen(
             ring.set(undefined, undefined);
         }
         mark.hidden = view.phase !== "error";
-        if (view.phase === "error") { back.textContent = translate("player.goBack"); delete back.dataset.symbolLabel; }
+        if (view.phase === "error") labelWithSymbol(back, chevronBackwardIcon(), translate("player.goBack"), { size: 25, gap: 16 });
         else labelWithSymbol(back, closeIcon(), translate("upNext.close"), { size: 24, gap: 16 });
         const stopEndTick = (): void => {
             cancelEndTick?.();
@@ -1447,13 +1449,13 @@ export function mountPlayerScreen(
         if (view.phase === "error") {
             stopEndTick();
             // PlayerViewModel.retryButtonTitle (silo-apple 3289bedb, PlayerViewModel.swift:518-520): lost connection uses "Try again", other errors use "Retry".
-            retry.textContent = translate(view.error.kind === "network" && view.error.noResponse !== true ? "common.tryAgain" : "common.retry");
+            labelWithSymbol(retry, arrowCounterclockwiseIcon(), translate(view.error.kind === "network" && view.error.noResponse !== true ? "common.tryAgain" : "common.retry"), { size: 25, gap: 16 });
             retry.hidden = view.error.kind !== "settings" && !view.retryable;
-            failureTitle.textContent = "";
+            failureTitle.textContent = translate("player.error.cantPlayTitle");
             failureText.textContent = errorText(view.error, view.retryable === true);
-            if (roomPanel === undefined && document.activeElement !== back && document.activeElement !== retry) {
-                (retry.hidden ? back : retry).focus();
-            }
+            // TVPlayerErrorCard seeds focus each time it appears, and again when the TV wakes with no pill holding it.
+            const held = document.activeElement === back || (document.activeElement === retry && !retry.hidden);
+            if (roomPanel === undefined && (errorAppearing || !held)) (retry.hidden ? back : retry).focus();
             spinnerTimer.reset();
             spinner.hidden = true;
             status.hidden = true;

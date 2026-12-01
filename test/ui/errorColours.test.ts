@@ -7,7 +7,9 @@ import { launchBrowser } from "./support/tv.ts";
 // Apple's tvOS reds (silo-apple Theme/Colors.swift): siloError #B00020 on settings rows, siloErrorInk #FF6961 on every other error text.
 const SILO_ERROR = "rgb(176, 0, 32)";
 const SILO_ERROR_INK = "rgb(255, 105, 97)";
-const WHITE = "rgb(255, 255, 255)";
+// TVPlayerErrorCard (silo-apple b4da090b): the message at white 0.65 under a siloWarning #FFC107 triangle.
+const WHITE_65 = "rgba(255, 255, 255, 0.65)";
+const SILO_WARNING = "rgb(255, 193, 7)";
 
 const SOURCES = ["theme.css", "ui/signIn.css", "ui/browse.css", "ui/confirmationDialog.css", "ui/accounts.css", "player/player.css"] as const;
 const STYLES = SOURCES.map(name => readFileSync(new URL(`../../src/${name}`, import.meta.url), "utf8")).join("\n");
@@ -24,8 +26,8 @@ const SURFACES: readonly (readonly [string, string, string])[] = [
     ["profile alert text", '<div class="profiles-flow"><div class="signin-alert"><p id="s" class="signin-alert-text signin-error">Could not save.</p></div></div>', SILO_ERROR_INK],
     ["settings alert text", '<div class="browse settings"><div class="signin-alert"><p id="s" class="signin-alert-text signin-error">Could not save.</p></div></div>', SILO_ERROR_INK],
     ["player completion failure text", '<div class="player-error"><p id="s" class="player-error-text">Could not confirm playback.</p></div>', SILO_ERROR_INK],
-    ["player error wall text (PlayerView.errorView)", '<div class="player-error player-error-wall"><p id="s" class="player-error-text">Can\'t reach the server.</p></div>', WHITE],
-    ["player error wall mark", '<div class="player-error player-error-wall"><div id="s" class="player-error-mark"></div></div>', SILO_ERROR],
+    ["player error card text (TVPlayerErrorCard)", '<div class="player-error player-error-wall"><p id="s" class="player-error-text">Can\'t reach the server.</p></div>', WHITE_65],
+    ["player error card mark", '<div class="player-error player-error-wall"><div id="s" class="player-error-mark"></div></div>', SILO_WARNING],
 ];
 
 let browser: Browser;

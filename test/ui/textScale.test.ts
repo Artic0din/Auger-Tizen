@@ -1472,8 +1472,9 @@ const PLAYER_ROLES: readonly Role[] = [
     [".player-countdown-seconds", 24, "700", "Screens/Player/PlayerView.swift:1790,1812"],
     [".player-next-deck .browse-section-title", 36, "600", "Components/MediaRow.swift:438; Theme/Typography.swift:14"],
     [".player-next-deck .browse-card-title", 24, "500", "tvOS/Screens/Components/TVMediaCard.swift:267; Theme/Typography.swift:22"],
-    [".player-error-wall .player-error-text", 26, "400", "Screens/Player/PlayerView.swift:1006; Theme/Typography.swift:28"],
-    [".player-error-wall .player-error-actions .player-button", 28, "600", "Screens/Player/PlayerView.swift:1016,1021; Theme/Typography.swift:17"],
+    [".player-error-wall .player-title", 34, "600", "Screens/Player/tvOS/TVPlayerErrorCard.swift:37"],
+    [".player-error-wall .player-error-text", 26, "400", "Screens/Player/tvOS/TVPlayerErrorCard.swift:46; Theme/Typography.swift:28"],
+    [".player-error-wall .player-error-actions .player-button", 26, "600", "Screens/Player/tvOS/TVPlayerErrorCard.swift:107"],
 ];
 
 let playerScript: Promise<string> | undefined;
