@@ -342,7 +342,8 @@
 .search-scene .search-field .browse-input:placeholder-shown { direction: inherit; }
 .search-scene .search-field .browse-input::-webkit-search-cancel-button,
 .search-scene .search-field .browse-input::-webkit-search-decoration { -webkit-appearance: none; }
-.search-scene .search-filters { display: flex; align-items: center; gap: 10px; width: 760px; height: 84px; margin: 224px auto 47px; padding: 8px 4px; border: 1px solid rgba(255,255,255,.1); border-radius: 42px; background: #161616; }
+/* Apple TV sets the pill 80 px under its one-row keyboard's divider (y 274 to 354, #186 capture at 1080p); the Samsung keyboard is an overlay, so the gap starts at the field. */
+.search-scene .search-filters { display: flex; align-items: center; gap: 10px; width: 760px; height: 84px; margin: 80px auto 47px; padding: 8px 4px; border: 1px solid rgba(255,255,255,.1); border-radius: 42px; background: #161616; }
 /* Apple's segmented Picker draws its labels in SF UI Semibold 29 pt, measured on a 1080p tvOS 27 simulator (#749). */
 .search-scene .search-filters .browse-button { flex: 1; margin: 0; padding: 0 12px; height: 68px; min-height: 68px; border: solid transparent; border-width: 1px 4px; border-radius: 34px; background: transparent; font-size: calc(29px * var(--silo-sf-cap-scale)); font-weight: 600; }
 .search-scene .search-filters .browse-button[aria-pressed="true"] { background: #454545; background-clip: padding-box; }
