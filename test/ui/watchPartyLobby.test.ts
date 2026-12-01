@@ -883,9 +883,10 @@ test("the ballot shows each tally and the leader; Select votes and takes it back
         await tv.eventually(async () => JSON.stringify(await tallies(tv)) === JSON.stringify(["1", "0"]), "my vote taken back");
         assert.equal(fake.ballotChanges.at(-1)?.call, "DELETE /suggestions/heat/vote");
         assert.equal(await tv.focused(), "suggestion:heat");
-        const shown = await button(tv, "start").elementHandle();
+        assert.equal(await button(tv, "suggestion:heat").getAttribute("aria-disabled"), "true", "the card waits while the take-back runs");
         takeBack.release();
-        await tv.eventually(async () => await shown?.evaluate(node => !node.isConnected) ?? false, "the take-back read the ballot back");
+        // The repaint keeps an unchanged Start where it is, so the card turning usable again is the sign the change has ended.
+        await tv.eventually(async () => (await button(tv, "suggestion:heat").getAttribute("aria-disabled")) === "false", "the take-back read the ballot back");
         await button(tv, "start").click();
         await tv.eventually(async () => (await tv.page.evaluate(() => window.browseHarness.plays.length)) === 1, "player opened");
         assert.equal(fake.ballotChanges.at(-1)?.call, "POST /suggestions/promote");
