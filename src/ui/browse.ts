@@ -37,7 +37,7 @@ import type { TizenKeyManager } from "../session/secretStore.ts";
 import { Skyline, type SkylineNowPlaying } from "./skyline.ts";
 import { decodeImageCapabilities, detailArtworkQuery, episodeArtworkQuery, type ImageCapabilities, homeArtworkQuery } from "../contracts/v2/images.ts";
 import { FocusHost, type FocusTarget, type Zone } from "./browseFocus.ts";
-import { type Destination, type PlayRequest, applySeriesLine, artworkUrl, destinationOf, filterCatalogPage, seriesLineFor, playChoices, visibleLibraries, withStartAudioLanguage } from "./browseModel.ts";
+import { type Destination, type PlayRequest, applySeriesLine, artworkUrl, destinationOf, filterCatalogPage, filterSectionCards, seriesLineFor, playChoices, visibleLibraries, withStartAudioLanguage } from "./browseModel.ts";
 import { errorState, failureBody, failureState, failureText, hasData, newPages, newRoute, PAGE_SIZE, type Pages, type Route, routeView } from "./browseRoutes.ts";
 import { browsableRows, shownRows } from "./recommendationsView.ts";
 import { collectionRowPreview } from "./collectionCards.ts";
@@ -1401,9 +1401,15 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             ? { source: "section", scope: "home", section_id: current.id }
             : librarySectionQuery(current.library.id, current.source.id);
         load(current, signal => readSectionCatalog(catalog.snapshot, append, async (cursor, limit) => {
-            const page = await read(operations.queryCatalogItems({ ...query, limit, ...(cursor === undefined ? {} : { cursor }) }), signal);
+            const page = filterCatalogPage(await read(operations.queryCatalogItems({ ...query, limit, ...(cursor === undefined ? {} : { cursor }) }), signal), audiobooksEnabled);
             const items = page.items.filter(card => destinationOf(card, audiobooksEnabled) !== undefined && (mediaType === undefined || mediaType === "video" || mediaType === card.type || (mediaType === "series" && card.type === "episode")));
-            return { ...page, items, totalExact: page.totalExact && items.length === page.items.length };
+            const extraRemoved = page.items.length - items.length;
+            return {
+                ...page,
+                items,
+                ...(extraRemoved > 0 && page.total !== undefined ? { total: Math.max(items.length, page.total - extraRemoved) } : {}),
+                totalExact: page.totalExact && extraRemoved === 0,
+            };
         }, signal), snapshot => {
             catalog.snapshot = snapshot;
             current.pages.page = snapshot.page;
@@ -2078,6 +2084,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     clock,
                     focus: focusReader,
                     foreground,
+                    audiobooksEnabled,
                     isBlocked: () => playing || cardActions.active || requestMenu.active || settingsScreen !== undefined,
                     onChange: paint => {
                         if (!torn && !playing && !cardActions.active && !requestMenu.active && settingsScreen === undefined && top() === personRoute) {
@@ -2617,7 +2624,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                         const raw = scope.kind === "home"
                             ? (home.kind === "home" ? home.data?.sections : undefined) ?? cache.peek(operations.listHomeSections()) ?? []
                             : browseStack.entries().flatMap(entry => entry.kind === "library" && entry.library.id === scope.libraryId ? entry.discovery?.data?.sections ?? [] : []);
-                        return audiobooksEnabled ? raw : raw.map(section => ({ ...section, items: section.items.filter(card => card.type !== "audiobook") }));
+                        return filterSectionCards(raw, audiobooksEnabled);
                     },
                 },
                 ...(options.onSignOut === undefined ? {} : { signOut: options.onSignOut }),

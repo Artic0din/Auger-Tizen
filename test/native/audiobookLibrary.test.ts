@@ -5,7 +5,7 @@ import { decodeCard, type Card, type UserLibrary } from "../../src/contracts/v2/
 import { decodeCatalogQueryPage } from "../../src/contracts/v2/discovery.ts";
 import { translate } from "../../src/i18n/translate.ts";
 import { AUDIOBOOKS_ENABLED, ShowAudiobooks } from "../../src/ui/audiobookPreference.ts";
-import { browseCardDestination, destinationOf, filterCatalogPage, searchScope, visibleLibraries } from "../../src/ui/browseModel.ts";
+import { browseCardDestination, destinationOf, filterCatalogPage, filterSectionCards, searchScope, visibleLibraries } from "../../src/ui/browseModel.ts";
 import { homeRowLayout, homeRows } from "../../src/ui/browseViews.ts";
 import { libraryScope } from "../../src/ui/libraryDiscovery.ts";
 import { sortKeysFor } from "../../src/ui/libraryBrowse.ts";
@@ -168,8 +168,21 @@ test("homeRows, browsableRows, shownRows and readPersonalPage filter audiobooks 
     assert.deepEqual(shownRows(route, true)?.map(row => row.id), ["books", "mixed"]);
 
     const historyBody = { items: [wire("movie"), wire("audiobook")], page: { has_more: false }, total: 2, total_exact: true, window_cursor: "w" };
-    assert.deepEqual(readPersonalPage("history", "all" as never, undefined).decode(historyBody).items.map(c => c.type), ["movie"]);
-    assert.deepEqual(readPersonalPage("history", "all" as never, undefined, undefined, true).decode(historyBody).items.map(c => c.type), ["movie", "audiobook"]);
+    assert.deepEqual(readPersonalPage("history", "movie", undefined).decode(historyBody).items.map(c => c.type), ["movie"]);
+    assert.deepEqual(readPersonalPage("history", "movie", undefined, undefined, true).decode(historyBody).items.map(c => c.type), ["movie", "audiobook"]);
+
+    const customSections = [
+        { id: "books", title: "Audiobooks", sectionType: "recently_added", items: [book], totalCount: 1 },
+        { id: "mixed", title: "Recently Added", sectionType: "recently_added", items: [movie, book], totalCount: 5 },
+    ];
+    assert.deepEqual(
+        filterSectionCards(customSections).map(section => ({ id: section.id, items: section.items.map(c => c.id), totalCount: section.totalCount })),
+        [
+            { id: "books", items: [], totalCount: 0 },
+            { id: "mixed", items: ["movie:1"], totalCount: 4 },
+        ],
+    );
+    assert.equal(filterSectionCards(customSections, true), customSections);
 
     let rawHidden: readonly Card[] = [];
     const favHidden = readPersonalPage("favorites", "movie", undefined, items => { rawHidden = items; }).decode({ items: [{ content_id: "audiobook:dune", type: "audiobook", title: "Dune" }], page: { has_more: false } });

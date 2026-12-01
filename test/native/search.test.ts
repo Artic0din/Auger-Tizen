@@ -331,3 +331,26 @@ test("Search drops audiobook filter and strips returned audiobook cards when aud
     search.retire();
     optedIn.retire();
 });
+
+test("Search skips an audiobook-only initial page when another page exists and tracks totalExact across depth refreshes", async () => {
+    const h = await setup();
+    const movieCard = (id: string, title: string) => ({ content_id: id, type: "movie", title, year: 2024 });
+    const bookCard = (id: string, title: string) => ({ content_id: id, type: "audiobook", title, year: 2020 });
+    h.catalog.itemReplies.push(
+        { status: 200, body: { items: [bookCard("audiobook:1", "Book One")], total: 2, total_exact: true, page: { has_more: true, next_cursor: "c1" } } },
+        { status: 200, body: { items: [movieCard("movie:2", "Dune Part Two")], total: 2, total_exact: true, page: { has_more: false } } },
+    );
+
+    const search = createSearch({
+        session: h.core.session,
+        clock: h.clock,
+        audiobooksEnabled: () => false,
+        requestsEnabled: () => false,
+    });
+    search.arrive("push");
+    search.submit("Dune", false);
+    await settle();
+    assert.deepEqual(search.snapshot().page?.items.map(i => i.id), ["movie:2"]);
+    assert.equal(search.snapshot().page?.totalExact, false);
+    search.retire();
+});

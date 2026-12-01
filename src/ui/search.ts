@@ -346,11 +346,21 @@ export function createSearch(options: SearchOptions): SearchModule {
             const scope = scopeFor(baseType);
             startPeople(scope);
             startBoxSets();
-            let fetched = filterCatalogPage(
-                await session.call({ ...operations.listCatalogItems({ q: reqQuery.trim(), type: scope, limit: SEARCH_PAGE_SIZE, cursor: undefined }), profileScoped: true, signal: slot.signal }),
-                allowAudiobooks,
-            );
+            const rawFirst = await session.call({ ...operations.listCatalogItems({ q: reqQuery.trim(), type: scope, limit: SEARCH_PAGE_SIZE, cursor: undefined }), profileScoped: true, signal: slot.signal });
+            let rawCount = rawFirst.items.length;
+            let fetched = filterCatalogPage(rawFirst, allowAudiobooks);
+            let totalExact = fetched.totalExact;
             const nextCursors: (string | undefined)[] = [undefined, fetched.nextCursor];
+            while (fetched.items.length === 0 && rawCount > 0 && fetched.nextCursor !== undefined) {
+                const rawNext = await session.call({ ...operations.listCatalogItems({ q: reqQuery.trim(), type: scope, limit: SEARCH_PAGE_SIZE, cursor: fetched.nextCursor }), profileScoped: true, signal: slot.signal });
+                if (rawNext.nextCursor !== undefined && nextCursors.includes(rawNext.nextCursor)) {
+                    throw new ApiError({ kind: "invalid_response", path: "search.page.next_cursor" });
+                }
+                rawCount = rawNext.items.length;
+                fetched = filterCatalogPage(rawNext, allowAudiobooks);
+                totalExact = totalExact && fetched.totalExact;
+                nextCursors.push(fetched.nextCursor);
+            }
             const items = [...fetched.items];
             const seen = new Set(items.map(item => item.id));
             while (nextCursors.length - 1 < depth && fetched.nextCursor !== undefined) {
@@ -367,6 +377,7 @@ export function createSearch(options: SearchOptions): SearchModule {
                 if (fetched.nextCursor !== undefined && nextCursors.includes(fetched.nextCursor)) {
                     throw new ApiError({ kind: "invalid_response", path: "search.page.next_cursor" });
                 }
+                totalExact = totalExact && fetched.totalExact;
                 for (const item of fetched.items) {
                     if (!seen.has(item.id)) {
                         seen.add(item.id);
@@ -375,7 +386,7 @@ export function createSearch(options: SearchOptions): SearchModule {
                 }
                 nextCursors.push(fetched.nextCursor);
             }
-            return { page: { ...fetched, items }, startsOver: true, cursors: nextCursors };
+            return { page: { ...fetched, items, totalExact }, startsOver: true, cursors: nextCursors };
         })().then(result => {
             if (!slot.active() || retired) return;
             slot.finish();

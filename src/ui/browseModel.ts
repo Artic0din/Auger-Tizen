@@ -4,7 +4,7 @@ import { AUDIOBOOKS_ENABLED } from "./audiobookPreference.ts";
 import type { Route } from "./browseRoutes.ts";
 import type { BrowseScope, TextSearchScope } from "../api/operations.ts";
 import { isPermittedUrl } from "../api/serverUrl.ts";
-import type { Card, CatalogPage, ItemDetail, PlayableFile, UserLibrary } from "../contracts/v2/catalog.ts";
+import type { Card, CatalogPage, HomeSection, ItemDetail, PlayableFile, UserLibrary } from "../contracts/v2/catalog.ts";
 import type { CatalogSubtitleTrack, SubtitleIntent, SubtitlePreferences } from "../contracts/v2/preplaySubtitles.ts";
 import { displayVersion } from "../contracts/v2/versions.ts";
 import type { WatchPartyPlaybackContext } from "../player/watchPartySync.ts";
@@ -163,6 +163,21 @@ export function filterCatalogPage(page: CatalogPage, audiobooksEnabled = AUDIOBO
         total: page.total === undefined ? undefined : Math.max(items.length, page.total - removed),
         totalExact: false,
     };
+}
+
+/** Strip unsupported audiobook cards from Home or library section models and adjust section counts for preview editors. */
+export function filterSectionCards<T extends Pick<HomeSection, "items" | "totalCount">>(sections: readonly T[], audiobooksEnabled = AUDIOBOOKS_ENABLED): readonly T[] {
+    if (audiobooksEnabled) return sections;
+    return sections.map(section => {
+        const items = section.items.filter(card => card.type !== "audiobook");
+        const removed = section.items.length - items.length;
+        if (removed === 0) return section;
+        return {
+            ...section,
+            items,
+            ...(section.totalCount === undefined ? {} : { totalCount: Math.max(items.length, section.totalCount - removed) }),
+        };
+    });
 }
 
 export function scopeOf(library: UserLibrary): BrowseScope {
