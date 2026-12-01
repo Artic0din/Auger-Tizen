@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { FakeDetails } from "../native/support/fakeDetails.ts";
+import { selectLibraryMode } from "./support/library.ts";
 import { launchBrowser, openTv, type Tv } from "./support/tv.ts";
 
 let browser: Browser;
@@ -21,18 +22,20 @@ const BOX_SET = {
 };
 const [UP, RIGHT, DOWN] = [38, 39, 40];
 
-function collectionsTest(name: string, answer: (id: string) => { status: number; json: unknown }, body: (tv: Tv, reads: () => number) => Promise<void>): void {
+function collectionsTest(name: string, answer: (id: string, library: string | null) => { status: number; json: unknown }, body: (tv: Tv, reads: () => number, libraries: () => (string | null)[]) => Promise<void>): void {
     test(name, async () => {
         const tv = await openTv(browser, { app: "browse", locale: "en-AU" });
         const details = new FakeDetails();
         details.searchCapabilities = { ...details.searchCapabilities, box_sets: true, item_collections: true };
         tv.fake.catalog = details;
-        let reads = 0;
+        const libraries: (string | null)[] = [];
         try {
             await tv.page.route("**/api/v2/catalog/items/*/collections?**", route => {
-                reads += 1;
-                const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-2) ?? "");
-                const { status, json } = answer(id);
+                const url = new URL(route.request().url());
+                const id = decodeURIComponent(url.pathname.split("/").at(-2) ?? "");
+                const library = url.searchParams.get("library_id");
+                libraries.push(library);
+                const { status, json } = answer(id, library);
                 return route.fulfill({ status, json });
             });
             await tv.page.route("**/api/v2/catalog/items/*/box-set?**", route => route.fulfill({ json: {} }));
@@ -43,7 +46,7 @@ function collectionsTest(name: string, answer: (id: string) => { status: number;
             await tv.eventually(() => tv.page.evaluate(() => window.browseHarness.loginPhase === "signed_in"), "login");
             await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
             await tv.page.evaluate(() => window.browseHarness.mount());
-            await body(tv, () => reads);
+            await body(tv, () => libraries.length, () => [...libraries]);
             assert.deepEqual(tv.console, []);
         } finally { await tv.page.context().close(); }
     });
@@ -110,4 +113,24 @@ collectionsTest("coming back to the row lands on the card last left, and moving 
     assert.equal(await tv.focused(), "collection:user:c1", "the card last left");
     assert.equal(tv.fake.requests.length, before, "focus moves fetch nothing");
     assert.equal(reads(), 1);
+});
+
+// TVLibraryGridView.swift:225 opens a title with its library; Home and every other opener leave it out.
+collectionsTest("a title opened from its library's Browse grid reads its collections in that library, and opened elsewhere reads them unscoped", (_id, library) => ({ status: 200, json: fixture(library === null ? "list_catalog_item_collections_ok" : "list_catalog_item_collections_single_preview") }), async (tv, _reads, libraries) => {
+    await tv.page.locator(MOVIE).first().click();
+    await tv.page.locator(`${ROW} [data-focus="collection:user:c1"]`).waitFor();
+    assert.deepEqual(libraries(), [null]);
+    await tv.remote(BACK);
+    await tv.page.locator('.skyline-roots [data-focus="movies"]').click();
+    await selectLibraryMode(tv, "Browse");
+    await tv.page.locator('.browse-grid [data-focus="movie:m0001"]').click();
+    await tv.page.locator(`${ROW} [data-focus="item-collections-explore"]`).waitFor();
+    assert.deepEqual(await keys(tv), ["movie:harbor-lights-2019", "item-collections-explore"], "the scoped visit draws its own answer");
+    assert.deepEqual(libraries(), [null, "12"]);
+    await tv.remote(BACK);
+    await tv.page.locator('.skyline-roots [data-focus="home"]').click();
+    await tv.page.locator(MOVIE).first().click();
+    await tv.page.locator(`${ROW} [data-focus="collection:user:c1"]`).waitFor();
+    assert.deepEqual(await keys(tv), ["collection:library:01J9Z8C3W4R5T6Y7U8I9O0P1Q2", "collection:user:c1"], "the unscoped visit draws its own answer");
+    assert.deepEqual(libraries(), [null, "12", null]);
 });

@@ -57,6 +57,8 @@ export interface ViewContext {
     /** Home's own rows, whose Continue Watching and Next Up cards can be removed. */
     readonly homeDismissals?: boolean;
     readonly cardDestination?: (card: Card) => Destination | undefined;
+    /** The library whose Browse grid the cards sit in (Apple browseLibraryId); a title opened there carries it to Details. */
+    readonly libraryId?: string;
     /** Captions a series with the years it ran (Apple CardYears), as Home rows and catalog grids do; Watchlist, Favorites and More Like This show its year. */
     readonly seriesYears?: boolean;
     /** Whether a title's logo may replace its text title on Details: Home's remembered answer. Absent reads as off. */
@@ -242,7 +244,9 @@ function episodeLine(card: Card): SeriesLine | undefined {
 
 /** Undefined for media this client does not browse. */
 export function cardItem(card: Card, context: ViewContext): FocusItem | undefined {
-    const found = context.cardDestination?.(card) ?? (card.type === "season" ? destinationOf(card) : browseCardDestination(card));
+    const chosen = context.cardDestination?.(card) ?? (card.type === "season" ? destinationOf(card) : browseCardDestination(card));
+    // TVLibraryGridView.swift:225: a title opened from a library's grid carries that library.
+    const found = chosen?.kind === "item" && context.libraryId !== undefined ? { ...chosen, libraryId: context.libraryId } : chosen;
     // Only feed-row cards (Apple SectionItem) seed the loading frame's logo; catalog cards (BrowseItem) carry none.
     // silo-apple 3651342 Navigation/Route.swift:155,180,209 and Networking/Models.swift:242.
     const destination = found?.kind === "item" && found.seed?.logoUrl !== undefined && context.homeRow === undefined ? { ...found, seed: { ...found.seed, logoUrl: undefined } } : found;

@@ -1712,7 +1712,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                         current.data.boxSet = row;
                         titleRowWork.push(row);
                     }
-                    const collections = new ItemCollectionsRowState(session, current.id, itemCollectionsSupported, changed);
+                    const collections = new ItemCollectionsRowState(session, current.id, current.libraryId, itemCollectionsSupported, changed);
                     collections.restore(previousCollections);
                     collections.open = card => { if (top() === current && !playing) openCollection(card, undefined); };
                     current.data.collections = collections;
@@ -2096,7 +2096,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         }
         if (destination.kind === "audiobook") { push(newRoute({ kind: "audiobook", id: destination.id, title: destination.title, ...(destination.seed === undefined ? {} : { seed: destination.seed }), data: undefined })); return; }
         push(destination.kind === "item"
-            ? newRoute({ kind: "item", id: destination.id, title: destination.title, ...(destination.seriesContext === undefined ? {} : { seriesContext: destination.seriesContext }), ...(destination.seed === undefined ? {} : { seed: destination.seed }), ...(destination.fromRelated === true ? { fromRelated: true } : {}), data: undefined })
+            ? newRoute({ kind: "item", id: destination.id, title: destination.title, ...(destination.seriesContext === undefined ? {} : { seriesContext: destination.seriesContext }), ...(destination.seed === undefined ? {} : { seed: destination.seed }), ...(destination.fromRelated === true ? { fromRelated: true } : {}), ...(destination.libraryId === undefined ? {} : { libraryId: destination.libraryId }), data: undefined })
             : newRoute({ kind: "season", ...(destination.id === undefined ? {} : { id: destination.id }), ...(destination.episodeId === undefined ? {} : { episodeId: destination.episodeId }), seriesId: destination.seriesId, seasonNumber: destination.seasonNumber, title: destination.title, data: undefined }));
     };
 

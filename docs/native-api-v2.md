@@ -283,7 +283,7 @@ Defined in `src/api/operations.ts` unless noted.
 | searchCatalogBoxSets | `GET /catalog/box-sets?q&limit=5` (`src/api/boxSetOperations.ts`), All and Movies only, gated by `box_sets: true` | safe |
 | getCatalogBoxSet | `GET /catalog/box-sets/{id}?library_id&image_size=medium` (`src/api/boxSetOperations.ts`) | safe |
 | getCatalogItemBoxSet | `GET /catalog/items/{id}/box-set?image_size=medium` (`src/api/boxSetOperations.ts`), movie pages only, gated by `box_sets: true`. `box_set` absent means no row. Library browse does not group box sets | safe |
-| listCatalogItemCollections | `GET /catalog/items/{id}/collections?image_size=medium` (`src/api/operations.ts`), movie and series pages, gated by `item_collections: true`. 404 or empty `items` means no row. `library_id` is not sent: a Details route does not carry its library, as with the box set read | safe |
+| listCatalogItemCollections | `GET /catalog/items/{id}/collections?image_size=medium` (`src/api/operations.ts`), movie and series pages, gated by `item_collections: true`. 404 or empty `items` means no row. `library_id` is the library whose Browse grid opened the page (Apple `TVLibraryGridView`), and is left out everywhere else, where the server uses the title's first library | safe |
 | queryCatalogItems | `POST /catalog/query?image_size=small[&slot widths]` (`src/api/discoveryOperations.ts`) | safe |
 | listPersonalItems | `GET /watchlist?limit&cursor&image_size=small`, `GET /favorites?limit&cursor&image_size=small` (`src/api/discoveryOperations.ts`) | safe |
 

@@ -339,9 +339,9 @@ export const operations = {
      * collection's other titles when only one holds it. Sent only once getCatalogSearchCapabilities
      * advertises `item_collections`; 404 is a missing, hidden, or non-title id.
      */
-    listCatalogItemCollections: (contentId: string): Spec<CatalogItemCollections> => ({
+    listCatalogItemCollections: (contentId: string, libraryId?: string): Spec<CatalogItemCollections> => ({
         method: "GET",
-        path: `/catalog/items/${encodeURIComponent(contentId)}/collections${query({ image_size: "medium" })}`,
+        path: `/catalog/items/${encodeURIComponent(contentId)}/collections${query({ image_size: "medium", library_id: libraryId })}`,
         retry: "safe",
         decode: decodeCatalogItemCollections,
     }),

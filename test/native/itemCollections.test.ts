@@ -11,6 +11,7 @@ test("listCatalogItemCollections reads the title's collections at the Details po
     const spec = operations.listCatalogItemCollections("movie:heat-1995");
     assert.equal(spec.method, "GET");
     assert.equal(spec.path, "/catalog/items/movie%3Aheat-1995/collections?image_size=medium");
+    assert.equal(operations.listCatalogItemCollections("movie:heat-1995", "12").path, "/catalog/items/movie%3Aheat-1995/collections?image_size=medium&library_id=12");
     assert.equal(spec.retry, "safe");
     assert.equal(decodeCatalogSearchCapabilities({ revision: "1", state: "available", allowed: true, item_collections: true }).itemCollections, true);
     assert.equal(decodeCatalogSearchCapabilities({ revision: "1", state: "available", allowed: true }).itemCollections, undefined);
