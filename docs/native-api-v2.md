@@ -620,6 +620,25 @@ Gating and error handling:
 - Set and reset resend after a 401 refresh only if the method is GET, so neither is resent (`src/ui/settingsState.ts`).
 - 403, 422 and 429 on a write surface as errors to the person. A 404 on reset counts as already absent.
 
+### Profile sections
+
+Defined in `src/api/profileSectionOperations.ts`, decoded in `src/contracts/v2/profileSections.ts`.
+All are Bearer plus Profile.
+These read and save the profile's own Home or Library row layout; no screen calls them yet.
+`scope` is `home`, or `library` with that page's `library_id`.
+
+| Operation | Method and path | Retry |
+| --- | --- | --- |
+| getProfileSectionSettings | `GET /profile/sections/settings?scope=` | safe |
+| listProfileSectionOverrides | `GET /profile/sections?scope=` | safe |
+| replaceProfileSectionOverrides | `PUT /profile/sections?scope=` with `{ "overrides": [...] }`, 204 | never |
+| resetProfileSectionOverrides | `DELETE /profile/sections?scope=`, 204 | never |
+| listSectionRecipes | `GET /sections/recipes` | safe |
+
+- A settings list with an empty or repeated row id is refused as `invalid_response`, as Apple's `incompleteHomeLayout`.
+- The replace body sends only `SectionOverrideWrite` members: never `created_at` or `updated_at`, no `section_id` for a row the profile built, and no `config` or `user_config` when none is saved, because `{}` saves an explicitly empty one.
+- `layoutOverrides` (`src/ui/profileHomeLayout.ts`) builds that body from an edited row list, as Apple's `ProfileHomeLayout.overrides`: positions are written only once the profile orders the page.
+
 ## Failure handling summary
 
 | Situation | Behaviour | Where |
