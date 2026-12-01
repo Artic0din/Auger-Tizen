@@ -228,6 +228,19 @@ test("a refused save keeps an edit made while it was out, replayed on the last s
     assert.deepEqual(nextSave(state)?.rows, state.rows, "the kept edit saves next");
 });
 
+test("dropping a row where it was is no edit, so a refused save replays nothing", () => {
+    let state = run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" });
+    const sent = nextSave(state, counter());
+    assert.ok(sent !== undefined);
+    state = run(state, { type: "saveStarted", save: sent }, { type: "move", direction: "up" }, { type: "move", direction: "up" });
+    assert.deepEqual(state.focus, { zone: "rows", key: "c" });
+    state = run(state, { type: "select" }, { type: "select" });
+    assert.equal(state.unsent.length, 0);
+    state = run(state, { type: "saveFailed", message: "Not allowed", uncertain: false });
+    assert.deepEqual(ids(state.rows), ids(state.baseline));
+    assert.equal(nextSave(state), undefined);
+});
+
 test("a lost save keeps an edit made while it was out, replayed on the layout read again", () => {
     let state = run(editWhileSaving(), { type: "saveFailed", message: "Network lost", uncertain: true });
     state = run(state, { type: "loaded", rows: [B, C, H, MINE, A], saved: [] });

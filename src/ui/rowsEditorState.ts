@@ -19,10 +19,10 @@ export interface PendingSave {
     readonly overrides: readonly SectionOverride[];
 }
 
-/** A grabbed row: its visible index when grabbed and where Up and Down have slid it. Nothing saves until the drop. */
 /** One change to the page's rows, kept so a failed save can replay it on the rows the server holds (Apple's `PendingEdit.applyTo`). */
 export type RowsEdit = (rows: readonly ProfileSectionSetting[]) => readonly ProfileSectionSetting[];
 
+/** A grabbed row: its visible index when grabbed and where Up and Down have slid it. Nothing saves until the drop. */
 export interface Grab {
     readonly id: string;
     readonly origin: number;
@@ -254,8 +254,11 @@ function chooseOption(state: RowsEditorState, id: string, option: RowOption): Ro
 
 /** `applyEdit`: the change is shown at once and saved next; with no save out, it starts afresh and clears the last error. */
 function edit(state: RowsEditorState, change: RowsEdit): RowsEditorState {
+    const rows = change(state.rows);
+    // As Apple's `applyEdit`, a change that leaves the rows as they are is no edit: replaying it later would move rows.
+    if (sameLayout(rows, state.rows)) return normalize(state);
     const fresh = state.inFlight === undefined ? { saveError: undefined, unacknowledgedFailure: false } : {};
-    return normalize({ ...state, ...fresh, rows: change(state.rows), unsent: [...state.unsent, change] });
+    return normalize({ ...state, ...fresh, rows, unsent: [...state.unsent, change] });
 }
 
 function replay(edits: readonly RowsEdit[], rows: readonly ProfileSectionSetting[]): readonly ProfileSectionSetting[] {

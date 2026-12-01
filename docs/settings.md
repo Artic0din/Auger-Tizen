@@ -194,7 +194,8 @@ S95C checks on 16 and 22 Nov 2026 (#529, main `2ccaadf3`) found the `<audio>` el
 ## Home and library rows
 
 General's HOME AND LIBRARY ROWS section sits above TOP MENU, as in Apple's `TVGeneralSettingsView.swift:125-143` (silo-apple `b4da090b`).
-It lists Home, then each library the profile sees (hidden libraries are left out), each with the value Customize Rows, and the footer `Reorder, hide, and add rows on Home and library pages.`
+It lists Home, then each library the profile sees (hidden libraries are left out), each with the value Customize Rows.
+Apple's footer, `Reorder, hide, and add rows on Home and library pages.` (`home.customize.settingsDescription`), promises Add Row, so it is left out until Add Row ships (#1014).
 Select opens the rows editor (`src/ui/rowsEditor.ts`), a full-screen page over Settings ported from `TVHomeCustomizeOverlay.swift`.
 The editor's logic is a pure reducer (`src/ui/rowsEditorState.ts`); the page draws it and sends its keys to it.
 
@@ -219,6 +220,7 @@ The editor's logic is a pure reducer (`src/ui/rowsEditorState.ts`); the page dra
 Add Row, Home Options (Next Up mode, New Releases First, Hide Watched Items) and Reset to Server Default are #1014.
 Apple draws a recipe-specific symbol on an empty filmstrip; Tizen draws one film symbol.
 A failed save ends a grab, where Apple keeps the drag draft ([#1032](https://github.com/Artic0din/Auger-Tizen/issues/1032)).
+A replayed drop lands at the visible position it was dropped at, where Apple's `applyingDragPlacement` places it beside the rows it was dropped between.
 
 ## Show Audiobooks
 
