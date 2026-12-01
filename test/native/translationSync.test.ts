@@ -97,8 +97,6 @@ test("an English app-name message that is missing, or no longer says Silo, stops
     assert.deepEqual(brandCatalog({ "player.error.connectionLost": "Connessione persa" }), { "player.error.connectionLost": "Connessione persa" });
 });
 
-// No listed message in any language at 857d5235 uses Silo for the server ("the server", "this server" instead), so a plain swap is safe.
-// An English one that starts to is held for review rather than renamed to "Auger server".
 test("an English app-name message that names the Silo server or account stops the sync for review (#802)", () => {
     assert.throws(() => brandCatalog({ ...englishNames(), "update.appRequired": "Update Silo to keep using this Silo server." }, true), /update\.appRequired/);
     assert.throws(() => brandCatalog({ ...englishNames(), "update.appRequired": "Silo needs your Silo account." }, true), /update\.appRequired/);

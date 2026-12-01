@@ -1492,7 +1492,7 @@ test("Up Next puts Play Now and the ring on one row, Keep Watching and Close on 
         assert.equal(layout.secondRow[0], layout.secondRow[1], "Keep Watching and Close share a row");
         assert.ok(layout.secondRow[0]! > layout.firstRow[0]!, "the second row sits below the first");
         assert.deepEqual(layout.icons, [true, true, true]);
-        assert.deepEqual(layout.labels, ["Play Now", "Keep Watching", "Close"], "the symbols add no text");
+        assert.deepEqual(layout.labels, ["Play Next Up", "Keep Watching", "Exit Playback"], "the symbols add no text");
         await show(page, { phase: "error", title: "The Movie", error: { kind: "network" }, retryable: true });
         assert.equal(await page.locator('[data-focus="back"] svg').count(), 0, "the error page's Go Back has no symbol");
     } finally { await page.close(); }
@@ -1627,6 +1627,8 @@ test("Up Next shows Stop shuffling beside Auto-play during a shuffle only, and w
         assert.equal(layout.gap, 12, "12 px gap from Auto-play toggle");
         assert.ok(Math.abs(layout.size - 19) < 0.02 && layout.weight === "600", `captionSize semibold: ${JSON.stringify(layout)}`);
         await remote(page, DOWN);
+        assert.equal(await focused(page), "pick-another");
+        await remote(page, DOWN);
         assert.equal(await focused(page), "back");
         await remote(page, DOWN);
         assert.equal(await focused(page), "auto-play");
@@ -1634,6 +1636,7 @@ test("Up Next shows Stop shuffling beside Auto-play during a shuffle only, and w
         assert.equal(await focused(page), "stop-shuffling");
         await remote(page, UP);
         assert.equal(await focused(page), "play-next", "Up from Stop shuffling returns to Play Now");
+        await remote(page, DOWN);
         await remote(page, DOWN);
         await remote(page, DOWN);
         await remote(page, RIGHT);
@@ -1648,6 +1651,25 @@ test("Up Next shows Stop shuffling beside Auto-play during a shuffle only, and w
     } finally { await page.close(); }
 });
 
+// PlayerView's PlayerNextUpScreen(onClose: dismissPlayer) (silo-apple fc86b201, b4da090b PlayerView.swift:136-139): Exit Playback always leaves
+// the player; Keep Watching is its own button, and the remote's Back (tvOS Menu, onExitCommand) still keeps watching.
+test("Up Next's Exit Playback leaves the player, while the remote's Back keeps watching", async () => {
+    const { page } = await open();
+    try {
+        const next = { contentId: "next", fileId: "43", title: "Next", startSeconds: 0, episode: true as const };
+        await show(page, { ...playing(TRACKS), upNext: { next, deck: [next], countdown: 20, status: "Up Next" } });
+        await page.locator('[data-focus="back"]').focus();
+        await remote(page, ENTER);
+        assert.deepEqual(await commands(page), ["back"]);
+        await show(page, { phase: "completion", status: "upNext.headingEnded", state: "ready", retryable: false, next, countdown: 9, autoNext: true });
+        await page.locator('[data-focus="back"]').focus();
+        await remote(page, ENTER);
+        assert.deepEqual(await commands(page), ["back", "back"]);
+        await remote(page, BACK);
+        assert.deepEqual(await commands(page), ["back", "back", "keepWatching"]);
+    } finally { await page.close(); }
+});
+
 test("finished-card countdown has no Cancel autoplay button, walks Close and Auto-play toggle, and keeps Play Now", async () => {
     const { page } = await open();
     const next = { contentId: "next", fileId: "43", title: "Next episode", startSeconds: 0, episode: true as const };
@@ -1655,9 +1677,9 @@ test("finished-card countdown has no Cancel autoplay button, walks Close and Aut
     try {
         await show(page, view);
         assert.equal(await page.locator('[data-focus="cancel-autoplay"]').count(), 0, "Apple TV has no Cancel autoplay button");
-        assert.equal(await page.locator('[data-focus="play-next"]').innerText(), "Play Now");
+        assert.equal(await page.locator('[data-focus="play-next"]').innerText(), "Play Next Up");
         assert.equal(await page.locator(".player-countdown").getAttribute("aria-label"), "Playing next in 10 seconds", "the ring speaks Apple's upNext.playingNextIn");
-        assert.equal(await page.locator('[data-focus="back"]').innerText(), "Close", "Apple's upNext.close");
+        assert.equal(await page.locator('[data-focus="back"]').innerText(), "Exit Playback", "Apple's upNext.close");
         await remote(page, DOWN);
         assert.equal(await focused(page), "back");
         await show(page, { ...view, countdown: 9 });
@@ -5355,7 +5377,7 @@ test("the player takes its layout from the language it shows, not from a page th
     } finally { await page.close(); }
 });
 
-test("Up Next shows a spinner while loading, Shuffling badge above eyebrow, and Pick Another beside Play Now (#778)", async () => {
+test("Up Next shows a spinner while loading, Shuffling badge above eyebrow, and Pick Another on its own row under Play Now (#778)", async () => {
     const { page, logs } = await open();
     try {
         // Loading state: spoke spinner sits beside "Finding the next episode" / "Picking at random".
@@ -5366,17 +5388,21 @@ test("Up Next shows a spinner while loading, Shuffling badge above eyebrow, and 
         assert.equal(await text(page, ".player-shuffle-badge"), "Shuffling Movies");
         assert.equal(await page.locator('[data-focus="pick-another"]').isVisible(), false);
 
-        // Ready state: spinner hides, Pick Another sits beside Play Now and Right moves to it.
+        // Ready state: spinner hides, Pick Another sits on its own row under Play Now (silo-apple 4d661fe1) and Down moves to it.
         const nextPick = { contentId: "movie-2", fileId: "43", title: "Second", startSeconds: 0, shuffleId: "sh1", shuffleScopeLabel: "Breaking Bad · Season 2" };
         await show(page, { phase: "completion", status: "upNext.headingShuffle", state: "ready", next: nextPick, retryable: false, shuffle: true, shuffleScopeLabel: "Breaking Bad · Season 2", countdown: 10, autoNext: true });
         assert.equal(await page.locator(".player-next-spinner").isVisible(), false);
         assert.equal(await text(page, ".player-shuffle-badge"), "Shuffling Breaking Bad · Season 2");
         assert.equal(await page.locator('[data-focus="pick-another"]').isVisible(), true);
         assert.equal(await text(page, '[data-focus="pick-another"]'), "Pick Another");
-        // Focus stayed on Close during resolving; Up moves to Play Now, Right to Pick Another.
+        // Focus stayed on Close during resolving; Up moves to Pick Another, Up again to Play Now, and Down back to Pick Another.
+        await remote(page, UP);
+        assert.equal(await focused(page), "pick-another");
         await remote(page, UP);
         assert.equal(await focused(page), "play-next");
         await remote(page, RIGHT);
+        assert.equal(await focused(page), "play-next", "the ring takes no focus and Pick Another is not beside Play Now");
+        await remote(page, DOWN);
         assert.equal(await focused(page), "pick-another");
         // Countdown redraws must keep focus on Pick Another instead of dropping it back to Play Now.
         await show(page, { phase: "completion", status: "upNext.headingShuffle", state: "ready", next: nextPick, retryable: false, shuffle: true, shuffleScopeLabel: "Breaking Bad · Season 2", countdown: 9, autoNext: true });

@@ -14,10 +14,11 @@ Playback Settings exposes Show Next Up immediately after Auto-Play Next Episode 
 Saving changes this TV's override; Use Profile Setting clears that override and restores the profile's effective timing.
 The editor follows the tvOS-only source at `7baff3ef657757cc0a69202e86dd4bd5c7fcb585`, `TVPlaybackSettingsView.swift:264-288,502-508` and `TVSettingsComponents.swift:72-78`.
 That source revision does not identify the installed Apple build.
-Play Now finalizes the current session before starting its successor.
+Play Next Up finalizes the current session before starting its successor.
 Inside the prompt window, progress and the final stop report the duration, following Apple's completion policy.
 Keep Watching dismisses the panel for this prompt window and resumes playback.
-Back does the same; after EOF it starts the current title's final ten seconds through a fresh authorized playback attempt.
+The remote's Back does the same; after EOF it starts the current title's final ten seconds through a fresh authorized playback attempt.
+Exit Playback always leaves the player, as Stop does (silo-apple `fc86b201`).
 The EOF screen retains the first twelve distinct On Deck candidates in server order, excluding the current title and series.
 On Deck also appears after movies, and its titles require explicit selection.
 
@@ -27,8 +28,8 @@ Autoplay is re-read after the stop handoff, with failures leaving continuation m
 The countdown starts once a playable successor resolves and the stop handoff succeeded or moved to background retry, including across season boundaries.
 When the pre-end panel was already visible, an enabled successor starts after the final stop without a second countdown.
 No successor means no countdown; resolution or stop failures retain the existing retry and Back behavior.
-Cancel stops the timer but preserves Play Now.
-Manual Play Now and timer expiry use the same controller handoff, preventing duplicate starts.
+Cancel stops the timer but preserves Play Next Up.
+Manual Play Next Up and timer expiry use the same controller handoff, preventing duplicate starts.
 Back, destruction, suspension and authority changes cancel continuation.
 Recovery does not start a countdown: the existing transport and recovery callback barriers determine natural completion.
 
