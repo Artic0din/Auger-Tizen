@@ -258,3 +258,37 @@ test("a title reopened after playback cleared the cache joins the rating write s
     assert.deepEqual(ratingWrites(catalog), ['PUT /ratings/movie%3Am0001 {"rating":7}', 'PUT /ratings/movie%3Am0001 {"rating":9}']);
     assert.equal(catalog.rating("movie:m0001"), 9);
 }));
+
+test("a series reopened after playback cleared the cache still offers its next episode, not the one last highlighted", () => openTitle({ title: "series:s1" }, async tv => {
+    const view = () => tv.page.locator('[data-view="item:series:s1"]').last();
+    const next = async () => (await view().locator('[data-focus="next-episode"]').innerText()).replace(/\s+/g, " ");
+    await view().locator('[data-focus="episode:s1e11"]').waitFor();
+    await tv.eventually(async () => !(await next()).includes("Loading"), "the next episode");
+    const first = await next();
+    await view().locator('[data-focus="next-episode"]').focus();
+    await tv.remote(DOWN);
+    await tv.remote(DOWN);
+    await tv.jump(300);
+    await tv.remote(RIGHT);
+    await tv.jump(300);
+    await tv.remote(RIGHT);
+    await tv.jump(2000);
+    assert.notEqual(await next(), first, "highlighting an episode moves Play to it");
+    await tv.remote(BACK);
+    await tv.jump(500);
+    await tv.page.evaluate(() => window.browseHarness.openItem("movie:m0004"));
+    const play = tv.page.locator('[data-view="item:movie:m0004"] [data-focus="play"]');
+    await play.waitFor();
+    await play.focus();
+    await select(tv);
+    await tv.eventually(() => tv.page.evaluate(() => window.browseHarness.plays.length > 0), "playback starts");
+    await tv.page.evaluate(() => window.browseHarness.resume());
+    await tv.jump(500);
+    await tv.remote(BACK);
+    await tv.jump(500);
+    await tv.page.evaluate(() => window.browseHarness.openItem("series:s1"));
+    await view().locator('[data-focus="episode:s1e11"]').waitFor();
+    await tv.jump(2000);
+    await tv.eventually(async () => !(await next()).includes("Loading"), "the next episode again");
+    assert.equal(await next(), first);
+}));

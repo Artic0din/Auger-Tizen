@@ -376,6 +376,13 @@ export class DetailsState {
         this.showRating(score);
     }
 
+    /** Carries a held rating, or takes over a rating write still out, from an earlier page of this title. */
+    restoreRating(previous: DetailsState): void {
+        if (this.detail.id !== previous.detail.id) return;
+        if (this.presentsAlerts && (previous.ratingSync.kind === "held" || previous.ratingSync.kind === "reloading")) this.ratingSync = { kind: "held" };
+        if (previous.ratingSync.kind === "writing") this.followRatingWrite(previous.ratingLead ?? previous);
+    }
+
     private followRatingWrite(lead: DetailsState): void {
         const write = lead.ratingWrite;
         if (write === undefined) return;
@@ -576,9 +583,8 @@ export class DetailsState {
         // alert inherits the hold as a failure that reconciles with a read before any write.
         if (this.detail.id === previous.detail.id) {
             for (const [kind, change] of previous.changes) if (change.held === true) this.changes.set(kind, { target: change.target, pending: false, failed: true, ...(this.presentsAlerts ? { held: true as const } : {}) });
-            if (this.presentsAlerts && (previous.ratingSync.kind === "held" || previous.ratingSync.kind === "reloading")) this.ratingSync = { kind: "held" };
-            if (previous.ratingSync.kind === "writing") this.followRatingWrite(previous.ratingLead ?? previous);
         }
+        this.restoreRating(previous);
         if (this.detail.versions.some(file => file.fileId === previous.failedPlay?.fileId)) this.failedPlay = previous.failedPlay;
         this.previousNextEpisodeState = previous.nextEpisodeState;
         this.focusedEpisodeId = previous.focusedEpisodeId;
