@@ -48,7 +48,7 @@ export class BoxSetRowState extends TitleRowRead<CatalogBoxSetDetail> {
     /** Opens the box set page. The browse owner sets this; the row does not push routes itself. */
     open: (detail: CatalogBoxSetDetail) => void = () => undefined;
 
-    constructor(session: NativeSession, contentId: string, supported: () => Promise<boolean>, changed: () => void) {
+    constructor(session: NativeSession, contentId: string, supported: () => Promise<boolean | undefined>, changed: () => void) {
         super(session, () => boxSetOperations.forItem(contentId), supported, changed);
     }
 }

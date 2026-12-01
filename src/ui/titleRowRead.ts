@@ -6,41 +6,47 @@ import type { RequestSpec } from "../api/http.ts";
 import type { CatalogSearchCapabilities } from "../contracts/v2/discovery.ts";
 import type { NativeSession } from "../session/session.ts";
 
-/** The search capabilities title pages read once per session. Search seeds them with its own read. */
+/**
+ * The search capabilities title pages read once per session. Search seeds them with its newer
+ * read, so a read already out neither replaces that answer nor hands its own to its callers.
+ * Undefined means the read failed, and the next call reads again.
+ */
 export function titlePageCapabilities(read: () => Promise<CatalogSearchCapabilities>): {
-    readonly supports: (feature: "boxSets" | "itemCollections") => Promise<boolean>;
+    readonly supports: (feature: "boxSets" | "itemCollections") => Promise<boolean | undefined>;
     readonly seed: (capability: CatalogSearchCapabilities) => void;
 } {
     let answer: Promise<CatalogSearchCapabilities | undefined> | undefined;
     const features = (): Promise<CatalogSearchCapabilities | undefined> => {
         if (answer !== undefined) return answer;
-        const pending = read().then(capability => {
+        const pending: Promise<CatalogSearchCapabilities | undefined> = read().then(capability => {
+            if (answer !== pending) return answer;
             answer = Promise.resolve(capability);
             return capability;
         }, () => {
-            if (answer === pending) answer = undefined;
+            if (answer !== pending) return answer;
+            answer = undefined;
             return undefined;
         });
         answer = pending;
         return pending;
     };
     return {
-        supports: feature => features().then(capability => capability?.[feature] === true),
+        supports: feature => features().then(capability => capability === undefined ? undefined : capability[feature] === true),
         seed: capability => { answer = Promise.resolve(capability); },
     };
 }
 
-/** A failed reread keeps the row; the server answering 404 removes it. */
+/** A failed reread or capability read keeps the row; a 404 or the capability turning off removes it. */
 export class TitleRowRead<T> {
     value: T | undefined;
     private readonly session: NativeSession;
     private readonly request: () => RequestSpec<T | undefined>;
-    private readonly supported: () => Promise<boolean>;
+    private readonly supported: () => Promise<boolean | undefined>;
     private readonly changed: () => void;
     private controller: AbortController | undefined;
     private generation = 0;
 
-    constructor(session: NativeSession, request: () => RequestSpec<T | undefined>, supported: () => Promise<boolean>, changed: () => void) {
+    constructor(session: NativeSession, request: () => RequestSpec<T | undefined>, supported: () => Promise<boolean | undefined>, changed: () => void) {
         this.session = session;
         this.request = request;
         this.supported = supported;
@@ -71,7 +77,13 @@ export class TitleRowRead<T> {
         try {
             const yes = await this.supported();
             if (!current()) return;
-            if (!yes) return;
+            if (yes !== true) {
+                if (yes === false && this.value !== undefined) {
+                    this.value = undefined;
+                    this.changed();
+                }
+                return;
+            }
             const fresh = await this.session.call({ ...this.request(), profileScoped: true, signal: controller.signal });
             if (!current()) return;
             this.value = fresh;

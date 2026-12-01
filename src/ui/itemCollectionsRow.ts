@@ -29,7 +29,7 @@ export class ItemCollectionsRowState extends TitleRowRead<CatalogItemCollections
     /** Opens a collection. The browse owner sets this; the row does not push routes itself. */
     open: (card: SectionCollectionCard) => void = () => undefined;
 
-    constructor(session: NativeSession, contentId: string, libraryId: string | undefined, supported: () => Promise<boolean>, changed: () => void) {
+    constructor(session: NativeSession, contentId: string, libraryId: string | undefined, supported: () => Promise<boolean | undefined>, changed: () => void) {
         super(session, () => operations.listCatalogItemCollections(contentId, libraryId), supported, changed);
     }
 }
