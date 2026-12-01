@@ -255,7 +255,6 @@ test("a completed Shuffle item refreshes GET /shuffles/{id} before offering its 
     assert.equal(completion(r).next?.contentId, "movie-2");
     assert.equal(completion(r).shuffleScopeLabel, "Movies");
     assert.equal(completion(r).countdown, 10);
-    // Pick Another calls POST /shuffles/sh1/skip with next_content_id.
     r.controller.pickAnother();
     for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
     const skips = r.h.fake.requests.filter(request => request.path === "/shuffles/sh1/skip");
