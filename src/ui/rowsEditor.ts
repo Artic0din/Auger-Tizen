@@ -102,7 +102,7 @@ export function mountRowsEditor(root: HTMLElement, session: NativeSession, optio
     }
 
     const compositeKeys = (event: KeyboardEvent): void => {
-        if (state.options !== undefined) return;
+        if (state.overlay.kind !== "none") return;
         const key = remoteKey(event);
         if (key === "up" || key === "down" || key === "left" || key === "right") {
             event.preventDefault();
@@ -127,7 +127,7 @@ export function mountRowsEditor(root: HTMLElement, session: NativeSession, optio
         if (state.grab !== undefined) page.classList.add("is-grabbing");
         page.append(banner(), ...errors(), body(rows), zoneNode("rows-editor-footer", actions));
         const back = (): void => dispatch({ type: "back" });
-        const optionsFor = state.options;
+        const optionsFor = state.overlay.kind === "row-options" ? state.overlay.id : undefined;
         if (optionsFor === undefined) {
             const focus = target(state.focus);
             host.show({ name: "rows-editor", content: [page], zones: [
@@ -142,7 +142,7 @@ export function mountRowsEditor(root: HTMLElement, session: NativeSession, optio
         page.querySelectorAll("[data-focus]").forEach(node => node.removeAttribute("data-focus"));
         const { panel, items } = optionsPanel(optionsFor);
         const first = items.find(item => item.element.getAttribute("aria-disabled") !== "true") ?? items[0];
-        const opening = before?.options !== optionsFor && first !== undefined ? { zone: OPTIONS, key: first.key } : undefined;
+        const opening = before?.overlay !== state.overlay && first !== undefined ? { zone: OPTIONS, key: first.key } : undefined;
         const scrim = el("div", "rows-editor-scrim");
         scrim.appendChild(panel);
         host.show({ name: "rows-editor", content: [page, scrim], zones: [

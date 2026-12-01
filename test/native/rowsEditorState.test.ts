@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ProfileSectionSetting, SectionOverride } from "../../src/contracts/v2/profileSections.ts";
 import { profileSectionOperations } from "../../src/api/profileSectionOperations.ts";
-import { displayedRows, footerActions, initialEditorState, nextSave, reduceEditor, rowOptions, type EditorAction, type RowsEditorState } from "../../src/ui/rowsEditorState.ts";
+import { canReset, displayedRows, footerActions, initialEditorState, isEntryPresent, nextSave, reduceEditor, resetDue, rowOptions, type AddRowEntry, type EditorAction, type RowsEditorState } from "../../src/ui/rowsEditorState.ts";
 
 function row(id: string, position: number, extra: Partial<ProfileSectionSetting> = {}): ProfileSectionSetting {
     return { id, sectionType: "recently_added", title: id.toUpperCase(), defaultTitle: id.toUpperCase(), featured: false, itemLimit: 20, hidden: false, isCustom: false, customized: false, position, ...extra };
@@ -39,15 +39,15 @@ function nextPutBody(state: RowsEditorState): unknown {
     return profileSectionOperations.replaceProfileSectionOverrides(pending.overrides).body;
 }
 
-test("the editor opens loading with Done, then focuses the first visible row once rows load", () => {
+test("the editor opens loading with Add Row, Options and Done, then focuses the first visible row once rows load", () => {
     const start = initialEditorState();
     assert.equal(start.phase.kind, "loading");
-    assert.deepEqual(footerActions(start), ["done"]);
+    assert.deepEqual(footerActions(start), ["add-row", "options", "done"]);
     assert.deepEqual(start.focus, { zone: "footer", key: "done" });
     const ready = loaded();
     assert.deepEqual(ready.focus, { zone: "rows", key: "a" });
-    assert.deepEqual(footerActions(ready), ["hidden-rows", "done"]);
-    assert.deepEqual(footerActions(loaded([A, B])), ["done"], "Hidden Rows only while a row is hidden");
+    assert.deepEqual(footerActions(ready), ["add-row", "hidden-rows", "options", "done"]);
+    assert.deepEqual(footerActions(loaded([A, B])), ["add-row", "options", "done"], "Hidden Rows only while a row is hidden");
 });
 
 test("a failed load offers Retry and Done, and Retry reads again", () => {
@@ -69,10 +69,10 @@ test("Up and Down walk the visible rows into the footer; Left and Right walk the
     state = run(state, { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "move", direction: "down" });
     assert.deepEqual(state.focus, { zone: "rows", key: "mine" });
     state = run(state, { type: "move", direction: "down" });
-    assert.deepEqual(state.focus, { zone: "footer", key: "hidden-rows" });
+    assert.deepEqual(state.focus, { zone: "footer", key: "add-row" });
     state = run(state, { type: "move", direction: "down" });
-    assert.deepEqual(state.focus, { zone: "footer", key: "hidden-rows" }, "Down in the footer stays");
-    state = run(state, { type: "move", direction: "right" });
+    assert.deepEqual(state.focus, { zone: "footer", key: "add-row" }, "Down in the footer stays");
+    state = run(state, { type: "move", direction: "right" }, { type: "move", direction: "right" }, { type: "move", direction: "right" });
     assert.deepEqual(state.focus, { zone: "footer", key: "done" });
     state = run(state, { type: "move", direction: "right" });
     assert.deepEqual(state.focus, { zone: "footer", key: "done" });
@@ -89,7 +89,7 @@ test("Hidden Rows opens the hidden list into the rows zone and Select on a hidde
     state = run(state, { type: "select", target: { zone: "rows", key: "h" } });
     assert.deepEqual(ids(state.rows), ["a", "b", "c", "h", "mine"]);
     assert.deepEqual(state.focus, { zone: "rows", key: "h" });
-    assert.deepEqual(footerActions(state), ["done"]);
+    assert.deepEqual(footerActions(state), ["add-row", "options", "done"]);
 });
 
 test("Select grabs a row, Up and Down slide it without saving, and Select drops it into a save", () => {
@@ -100,7 +100,7 @@ test("Select grabs a row, Up and Down slide it without saving, and Select drops 
     assert.deepEqual(ids(displayedRows(state)), ["a", "c", "mine", "(h)", "b"], "the hidden row keeps its slot");
     assert.equal(nextSave(state), undefined, "no save while grabbed");
     state = run(state, { type: "move", direction: "left" }, { type: "playPause" });
-    assert.equal(state.options, undefined, "Row Options stay shut while grabbed");
+    assert.equal(state.overlay.kind, "none", "Row Options stay shut while grabbed");
     state = run(state, { type: "select" });
     assert.equal(state.grab, undefined);
     assert.deepEqual(ids(state.rows), ["a", "c", "mine", "(h)", "b"]);
@@ -118,18 +118,18 @@ test("Back cancels a grab without a save", () => {
 
 test("Play/Pause and Right open Row Options on a row, which lists Apple's items, and Back closes them onto the row", () => {
     const opened = run(loaded(), { type: "playPause" });
-    assert.equal(opened.options, "a");
+    assert.deepEqual(opened.overlay, { kind: "row-options", id: "a" });
     assert.deepEqual(rowOptions(opened, "a"), [{ option: "toggle-visibility", enabled: true }, { option: "move-top", enabled: false }, { option: "move-bottom", enabled: true }]);
     assert.deepEqual(rowOptions(opened, "mine").map(item => item.option), ["toggle-visibility", "move-top", "move-bottom", "delete"]);
     assert.deepEqual(rowOptions(opened, "mine")[2], { option: "move-bottom", enabled: false });
     assert.deepEqual(rowOptions(opened, "h"), [{ option: "toggle-visibility", enabled: true }]);
     assert.deepEqual(run(opened, { type: "move", direction: "down" }).focus, { zone: "rows", key: "a" }, "the list ignores keys while Row Options are open");
     const closed = run(opened, { type: "back" });
-    assert.equal(closed.options, undefined);
+    assert.equal(closed.overlay.kind, "none");
     assert.equal(closed.leaving, false);
     assert.deepEqual(closed.focus, { zone: "rows", key: "a" });
-    assert.equal(run(loaded(), { type: "move", direction: "right" }).options, "a");
-    assert.equal(run(loaded(), { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "playPause" }).options, undefined, "not from the footer");
+    assert.deepEqual(run(loaded(), { type: "move", direction: "right" }).overlay, { kind: "row-options", id: "a" });
+    assert.equal(run(loaded(), { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "playPause" }).overlay.kind, "none", "not from the footer");
     assert.deepEqual(run(opened, { type: "chooseOption", option: "move-top" }), opened, "a disabled option does nothing");
 });
 
@@ -137,7 +137,7 @@ test("Row Options hide, show, move to top, move to bottom and delete, each focus
     const hide = run(loaded(), { type: "move", direction: "down" }, { type: "playPause" }, { type: "chooseOption", option: "toggle-visibility" });
     assert.deepEqual(ids(hide.rows), ["a", "(b)", "c", "(h)", "mine"]);
     assert.deepEqual(hide.focus, { zone: "rows", key: "a" });
-    assert.equal(hide.options, undefined);
+    assert.equal(hide.overlay.kind, "none");
 
     const expanded = run(loaded(), { type: "select", target: { zone: "footer", key: "hidden-rows" } }, { type: "playPause" }, { type: "chooseOption", option: "toggle-visibility" });
     assert.deepEqual(ids(expanded.rows), ["a", "b", "c", "h", "mine"]);
@@ -308,4 +308,151 @@ test("library pages write to their own scope", () => {
     assert.equal(spec.method, "PUT");
     assert.equal(spec.path, "/profile/sections?scope=library&library_id=7");
     assert.equal(spec.retry, "never");
+});
+
+const TRENDING: AddRowEntry = { kind: "recipe", key: "trending_on_server", sectionType: "trending_on_server", title: "Trending on Server", config: undefined };
+const MOODS: AddRowEntry = { kind: "recipe", key: "mood_feel_good", sectionType: "mood_collection", title: "Feel-Good", config: { mood: "feel_good" } };
+const RAINY: AddRowEntry = { kind: "collection", key: "user:c1", collectionId: "c1", title: "Rainy days", isUserCollection: true };
+const OSCARS: AddRowEntry = { kind: "collection", key: "lib:oscar", collectionId: "oscar", title: "Oscar Winners", isUserCollection: false };
+const openAddRow: EditorAction = { type: "select", target: { zone: "footer", key: "add-row" } };
+const openOptions: EditorAction = { type: "select", target: { zone: "footer", key: "options" } };
+const add = (entry: AddRowEntry, id = "row-1"): EditorAction => ({ type: "addRow", entry, id });
+const userAdded = (id: string, position: number, type: string, title: string, userConfig?: object) => ({
+    id, section_id: undefined, position, hidden: false, removed: false, section_type: "", title: "", featured: null, item_limit: 20,
+    is_user_added: true, user_section_type: type, user_title: title, config: undefined, user_config: userConfig,
+});
+const KEPT = [
+    { id: "ovr-h", section_id: "h", position: null, hidden: true, removed: false, section_type: "", title: "", featured: null, item_limit: null, is_user_added: false, user_section_type: "", user_title: "", config: undefined, user_config: undefined },
+    userAdded("mine", 4, "collection", "Mine", { user_collection_id: "col-1" }),
+];
+
+test("Add Row opens on the Rows tab with focus there, a tab takes focus, and Back returns focus to Add Row", () => {
+    const opened = run(loaded(), { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "move", direction: "down" }, { type: "select" });
+    assert.deepEqual(opened.overlay, { kind: "add-row", source: "recipes", focus: { zone: "sources", key: "recipes" } });
+    assert.deepEqual(run(opened, { type: "move", direction: "up" }).focus, opened.focus, "the list behind takes no keys");
+    const server = run(opened, { type: "chooseSource", source: "server" });
+    assert.deepEqual(server.overlay, { kind: "add-row", source: "server", focus: { zone: "sources", key: "server" } });
+    const closed = run(server, { type: "back" });
+    assert.equal(closed.overlay.kind, "none");
+    assert.equal(closed.leaving, false);
+    assert.deepEqual(closed.focus, { zone: "footer", key: "add-row" });
+    assert.equal(run(initialEditorState(), openAddRow).overlay.kind, "none", "not before the rows load");
+});
+
+test("a recipe adds a profile row after the page's last position and saves it, once", () => {
+    let state = run(loaded(), openAddRow);
+    assert.equal(isEntryPresent(state, TRENDING), false);
+    state = run(state, add(TRENDING));
+    assert.deepEqual(ids(state.rows), ["a", "b", "c", "(h)", "mine", "row-1"]);
+    assert.deepEqual(state.rows.at(-1), { id: "row-1", sectionType: "trending_on_server", title: "Trending on Server", defaultTitle: "Trending on Server", featured: false, itemLimit: 20, hidden: false, isCustom: true, customized: true, position: 5, config: undefined });
+    assert.deepEqual(state.overlay, { kind: "add-row", source: "recipes", focus: { zone: "entries", key: "trending_on_server" } }, "Add Row stays open on the added card");
+    assert.equal(isEntryPresent(state, TRENDING), true);
+    assert.deepEqual(nextPutBody(state), { overrides: [...KEPT, userAdded("row-1", 5, "trending_on_server", "Trending on Server")] });
+    assert.deepEqual(run(state, add(TRENDING, "row-2")), state, "an added recipe is not added twice");
+    const moods = run(loaded(), openAddRow, add(MOODS));
+    assert.deepEqual(nextPutBody(moods), { overrides: [...KEPT, { ...userAdded("row-1", 5, "mood_collection", "Feel-Good"), user_config: { mood: "feel_good" } }] }, "a preset's config is saved with the row");
+});
+
+test("a recipe that matches a hidden row shows that row instead of adding another", () => {
+    const hiddenTrending = row("t", 3, { sectionType: "trending_on_server", title: "trending on server", hidden: true });
+    const state = run(loaded([A, B, hiddenTrending], []), openAddRow, add(TRENDING));
+    assert.deepEqual(ids(state.rows), ["a", "b", "t"]);
+    assert.equal(isEntryPresent(state, TRENDING), true);
+});
+
+test("your collections and server collections add pinned collection rows with Apple's config keys", () => {
+    const personal = run(loaded(), openAddRow, { type: "chooseSource", source: "personal" }, add(RAINY));
+    assert.deepEqual(personal.rows.at(-1)?.config, { user_collection_id: "c1" });
+    assert.deepEqual(nextPutBody(personal), { overrides: [...KEPT, userAdded("row-1", 5, "collection", "Rainy days", { user_collection_id: "c1" })] });
+    const server = run(loaded(), openAddRow, { type: "chooseSource", source: "server" }, add(OSCARS));
+    assert.deepEqual(nextPutBody(server), { overrides: [...KEPT, userAdded("row-1", 5, "collection", "Oscar Winners", { library_collection_id: "oscar" })] });
+    const pinned: AddRowEntry = { kind: "collection", key: "user:col-1", collectionId: "col-1", title: "Mine", isUserCollection: true };
+    assert.equal(isEntryPresent(loaded(), pinned), true, "My Picks already pins col-1");
+    assert.equal(isEntryPresent(loaded(), { ...pinned, isUserCollection: false }), false, "a server collection of the same id is another row");
+});
+
+test("a row added while a save is out is replayed after that save is refused or lost", () => {
+    let state = run(loaded(), { type: "move", direction: "down" }, { type: "playPause" }, { type: "chooseOption", option: "toggle-visibility" });
+    const sent = nextSave(state, counter());
+    assert.ok(sent !== undefined);
+    state = run(state, { type: "saveStarted", save: sent }, openAddRow, add(RAINY));
+    assert.deepEqual(ids(state.rows), ["a", "(b)", "c", "(h)", "mine", "row-1"]);
+    const refused = run(state, { type: "saveFailed", message: "Not allowed", uncertain: false });
+    assert.deepEqual(ids(refused.rows), ["a", "b", "c", "(h)", "mine", "row-1"], "the hide is undone, the added row stays");
+    assert.equal(refused.overlay.kind, "add-row", "Add Row stays open");
+    assert.deepEqual(nextPutBody(refused), { overrides: [...KEPT, userAdded("row-1", 5, "collection", "Rainy days", { user_collection_id: "c1" })] });
+    const lost = run(state, { type: "saveFailed", message: "Network lost", uncertain: true }, { type: "loaded", rows: [B, A, C, H, row("x", 9, { isCustom: true })], saved: [] });
+    assert.deepEqual(ids(lost.rows), ["b", "a", "c", "(h)", "x", "row-1"]);
+    assert.equal(lost.rows.at(-1)?.position, 10, "after the highest position the server now holds");
+    assert.deepEqual(nextSave(lost)?.rows, lost.rows, "the added row saves next");
+});
+
+test("Options opens with focus, Next Up Mode and Reset are submenus Back returns from, and Back returns focus to Options", () => {
+    const opened = run(loaded(), openOptions);
+    assert.deepEqual(opened.overlay, { kind: "options" });
+    const nextUp = run(opened, { type: "openSubmenu", menu: "next-up" });
+    assert.deepEqual(nextUp.overlay, { kind: "next-up" });
+    assert.deepEqual(run(nextUp, { type: "back" }).overlay, { kind: "options" });
+    assert.equal(run(nextUp, { type: "closeOverlay" }).overlay.kind, "none", "choosing a mode closes Options");
+    const closed = run(opened, { type: "back" });
+    assert.equal(closed.overlay.kind, "none");
+    assert.deepEqual(closed.focus, { zone: "footer", key: "options" });
+    assert.equal(closed.leaving, false);
+    const loading = run(initialEditorState(), openOptions);
+    assert.deepEqual(loading.overlay, { kind: "options" }, "Options open before the rows load");
+    assert.equal(canReset(loading), false);
+    assert.deepEqual(run(loading, { type: "openSubmenu", menu: "reset-confirm" }), loading, "Reset waits for the rows");
+});
+
+test("Reset to Server Default asks first, waits for a save that is out, then reads the layout again from nothing", () => {
+    let state = run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" });
+    const sent = nextSave(state, counter());
+    assert.ok(sent !== undefined);
+    state = run(state, { type: "saveStarted", save: sent }, openOptions, { type: "openSubmenu", menu: "reset-confirm" });
+    assert.deepEqual(state.overlay, { kind: "reset-confirm" });
+    assert.deepEqual(run(state, { type: "back" }).overlay, { kind: "options" }, "Back cancels the reset");
+    state = run(state, { type: "confirmReset" });
+    assert.equal(state.overlay.kind, "none");
+    assert.equal(state.reset, "queued");
+    assert.equal(resetDue(state), false, "it waits for the save that is out");
+    assert.equal(run(state, openAddRow).overlay.kind, "none", "no edits while resetting");
+    assert.equal(run(state, { type: "select", target: { zone: "footer", key: "done" } }).leaving, false, "Done waits out the reset");
+    state = run(state, { type: "saveSucceeded" });
+    assert.equal(nextSave(state), undefined);
+    assert.equal(resetDue(state), true);
+    state = run(state, { type: "resetStarted" });
+    assert.equal(resetDue(state), false);
+    state = run(state, { type: "resetSucceeded" });
+    assert.equal(state.phase.kind, "loading");
+    assert.deepEqual([state.rows, state.baseline, state.saved, state.unsent], [[], [], [], []]);
+    assert.equal(state.changed, true, "the page reloads its rows");
+    assert.deepEqual(state.focus, { zone: "footer", key: "options" }, "focus stays on Options");
+    state = run(state, { type: "loaded", rows: [A, B, C, H], saved: [] });
+    assert.deepEqual(ids(state.rows), ["a", "b", "c", "(h)"]);
+    assert.equal(nextSave(state), undefined);
+    assert.equal(run(state, { type: "back" }).closed, true);
+});
+
+test("a refused reset keeps the edits not yet sent and replays them on the layout read again; a lost one drops them", () => {
+    let state = run(loaded(), { type: "playPause" }, { type: "chooseOption", option: "move-bottom" });
+    const sent = nextSave(state, counter());
+    assert.ok(sent !== undefined);
+    state = run(state, { type: "saveStarted", save: sent }, openAddRow, add(OSCARS), { type: "back" }, openOptions, { type: "openSubmenu", menu: "reset-confirm" }, { type: "confirmReset" }, { type: "saveSucceeded" }, { type: "resetStarted" });
+    const refused = run(state, { type: "resetFailed", message: "Not allowed", uncertain: false });
+    assert.equal(refused.phase.kind, "loading");
+    assert.equal(refused.saveError, "Not allowed");
+    const reloaded = run(refused, { type: "loaded", rows: [B, C, H, MINE, A], saved: [] });
+    assert.deepEqual(ids(reloaded.rows), ["b", "c", "(h)", "mine", "a", "row-1"]);
+    assert.equal(reloaded.saveError, "Not allowed", "the error stays until seen");
+    assert.deepEqual(nextSave(reloaded)?.rows, reloaded.rows);
+    const lost = run(state, { type: "resetFailed", message: "Network lost", uncertain: true }, { type: "loaded", rows: [A, B, C], saved: [] });
+    assert.deepEqual(ids(lost.rows), ["a", "b", "c"]);
+    assert.equal(nextSave(lost), undefined);
+});
+
+test("reset deletes the page's own overrides", () => {
+    for (const [scope, path] of [[{ kind: "home" }, "/profile/sections?scope=home"], [{ kind: "library", libraryId: "7" }, "/profile/sections?scope=library&library_id=7"]] as const) {
+        const spec = profileSectionOperations.resetProfileSectionOverrides(scope);
+        assert.deepEqual([spec.method, spec.path, spec.retry, spec.body], ["DELETE", path, "never", undefined]);
+    }
 });
