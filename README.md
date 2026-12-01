@@ -89,6 +89,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for issue guidelines, validation steps, a
 
 Problems with the server or its API belong in [silo-server](https://github.com/Silo-Server/silo-server/issues/new/choose), not here.
 
+## Support me
+
+Auger is free, open-source software built and maintained independently.
+If it has been useful to you, you can support ongoing development on [Buy Me a Coffee](https://buymeacoffee.com/plaintextlab).
+
 ## Credits
 
 - **Silo.** Auger is an independent client for [Silo](https://siloserver.org).
