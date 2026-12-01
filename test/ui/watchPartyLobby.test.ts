@@ -80,6 +80,25 @@ test("the host's empty lobby is Apple's layout: header, code pill, Options, prom
     } finally { await tv.page.context().close(); }
 });
 
+test("each profile on one account gets its own seat colour, hashed from userId:profileId as tvOS does (#1000)", async () => {
+    // tvOS WatchPartySeat.avatarGradient over WatchPartyMember.id: "1:p-owner" lands on palette 0, "1:p-guest" on palette 5.
+    const expected = { Owner: "linear-gradient(135deg, rgb(90, 74, 138), rgb(43, 36, 80))", Sam: "linear-gradient(135deg, rgb(122, 106, 42), rgb(63, 54, 22))" };
+    for (const role of ["host", "guest"] as const) {
+        const { tv, fake } = await inLobby(role, fake => { fake.guestUserId = "1"; });
+        const discs = async () => Object.fromEntries(await tv.page.locator(".watch-party-seat:not(.watch-party-seat-invite)").evaluateAll(seats => seats.map(seat => [
+            seat.querySelector(".watch-party-seat-name")?.textContent ?? "",
+            getComputedStyle(seat.querySelector(".watch-party-seat-disc") ?? seat).backgroundImage,
+        ])));
+        try {
+            assert.deepEqual(await discs(), expected, `${role} view`);
+            fake.guestReady = true;
+            fake.snapshot();
+            await tv.eventually(async () => (await texts(tv, ".watch-party-presence"))[0] === "2 of 2 ready", "Sam ready");
+            assert.deepEqual(await discs(), expected, `${role} view after Sam is ready`);
+        } finally { await tv.page.context().close(); }
+    }
+});
+
 test("the lobby's remote order: Options, the code and the seats above, the action under, Up and Down between them", async () => {
     const { tv } = await inLobby();
     try {

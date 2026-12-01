@@ -78,6 +78,8 @@ export class FakeWatchParty extends FakeRequests {
     readonly ticketTokens: (string | undefined)[] = [];
     /** Sam is in the room; false for a host waiting for someone to join. */
     guestJoined = true;
+    /** Sam's account; "1" makes Sam another profile on the owner's account. */
+    guestUserId = "2";
     generation = 1;
     /** The vote room's ballot, oldest first. */
     readonly suggestions: FakeSuggestion[] = [];
@@ -214,7 +216,7 @@ export class FakeWatchParty extends FakeRequests {
             ...(this.invitePath === undefined ? {} : { invite_path: this.invitePath }),
             members: [
                 { user_id: "1", profile_id: "p-owner", display_name: "Owner", is_host: true, is_self: host, connected: this.hostConnected },
-                ...(this.guestJoined ? [{ user_id: "2", profile_id: "p-guest", display_name: "Sam", is_host: false, is_self: !host, connected: true, lobby_ready: this.guestReady }] : []),
+                ...(this.guestJoined ? [{ user_id: this.guestUserId, profile_id: "p-guest", display_name: "Sam", is_host: false, is_self: !host, connected: true, lobby_ready: this.guestReady }] : []),
             ],
         };
     }

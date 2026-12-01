@@ -30,7 +30,8 @@ function seat(member: RoomMember, phase: Room["phase"]): HTMLElement {
     const state = seatState(member, phase);
     const node = el("div", "watch-party-seat");
     node.dataset.state = state;
-    const [from, to] = avatarColors(member.userId);
+    // Apple's WatchPartyMember.id, so profiles that share an account get their own colour.
+    const [from, to] = avatarColors(`${member.userId}:${member.profileId}`);
     const disc = el("span", "watch-party-seat-disc", member.displayName.trim().slice(0, 1).toUpperCase());
     disc.style.background = `linear-gradient(135deg, ${from}, ${to})`;
     const ring = document.createElementNS(SVG, "svg");
