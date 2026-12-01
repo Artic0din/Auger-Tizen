@@ -67,7 +67,7 @@ File pointers are repository-relative.
 | Card actions on Select-hold (watched, favourites, watchlist) | ✅ | ✅ | ✅ | Desktop tests only; real Samsung Select repeat/release is unverified. Android: `TvMediaCardActions`. Apple: `TVMediaCard` context menu (`MediaStateMenuItems`) |
 | Live home refresh (events socket) | ➖ | ➖ | ✅ | Android: `HomeRealtimeCoordinator`. Apple: draft spec only (`docs/realtime-updates-spec.md`); no events subscriber |
 | Row headings non-focusable | ✅ | ✅ | ✅ | Tizen and Apple end a row with an Explore all tile. Apple: `MediaRow` header is plain text on tvOS. Android: `TvSectionHeader` title is plain text; only its See all link takes focus |
-| Customise Home and library rows (reorder, hide, add rows and collections, Home options, reset) | 🚧 | ✅ | 🟡 | #1007. Tizen draws rows in server order with no editor and no client for `/api/v2/profile/sections*` or `/api/v2/sections/recipes`. Apple: `TVHomeCustomizeOverlay`, opened from `TVGeneralSettingsView`. Android: `TvHomeSectionsEditor` in Settings moves and hides rows only, stored on the device (`TvHomeSectionPreferences`) |
+| Customise Home and library rows (reorder, hide, add rows and collections, Home options, reset) | 🟡 | ✅ | 🟡 | #1007. Settings › General opens a rows editor for Home and each visible library: reorder, hide, show, move to top or bottom and delete a profile-built row, saved to `/api/v2/profile/sections` ([settings.md](docs/settings.md#home-and-library-rows)). Add Row, Home Options and Reset are #1014. Not yet proven on a Samsung TV. Apple: `TVHomeCustomizeOverlay`, opened from `TVGeneralSettingsView`. Android: `TvHomeSectionsEditor` in Settings moves and hides rows only, stored on the device (`TvHomeSectionPreferences`) |
 
 ## Browse & libraries
 

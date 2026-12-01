@@ -627,7 +627,8 @@ Gating and error handling:
 
 Defined in `src/api/profileSectionOperations.ts`, decoded in `src/contracts/v2/profileSections.ts`.
 All are Bearer plus Profile.
-These read and save the profile's own Home or Library row layout; no screen calls them yet.
+These read and save the profile's own Home or Library row layout.
+The Settings rows editor reads with the first two and saves with replace ([settings.md](settings.md#home-and-library-rows)); reset and recipes have no caller until #1014.
 `scope` is `home`, or `library` with that page's `library_id`.
 
 | Operation | Method and path | Retry |

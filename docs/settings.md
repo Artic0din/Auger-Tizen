@@ -191,6 +191,34 @@ If the platform refuses `play()` for lack of a user gesture, the next remote key
 Desktop Chromium proves the state machine and the hand-off order, not that a TV's `<audio>` plays these formats or that it frees the decoder in time; that needs a Samsung TV.
 S95C checks on 16 and 22 Nov 2026 (#529, main `2ccaadf3`) found the `<audio>` element plays an mp3 theme, loops, fades out over about 350 ms and is released before AVPlay opens, after which AVPlay plays with its audio stream. Sound by ear and the other formats were not checked: the TV stayed muted and the themes were mp3.
 
+## Home and library rows
+
+General's HOME AND LIBRARY ROWS section sits above TOP MENU, as in Apple's `TVGeneralSettingsView.swift:125-143` (silo-apple `b4da090b`).
+It lists Home, then each library the profile sees (hidden libraries are left out), each with the value Customize Rows, and the footer `Reorder, hide, and add rows on Home and library pages.`
+Select opens the rows editor (`src/ui/rowsEditor.ts`), a full-screen page over Settings ported from `TVHomeCustomizeOverlay.swift`.
+The editor's logic is a pure reducer (`src/ui/rowsEditorState.ts`); the page draws it and sends its keys to it.
+
+- Opening reads the page's rows and saved overrides (`getProfileSectionSettings`, `listProfileSectionOverrides`, [native-api-v2.md](native-api-v2.md#profile-sections)).
+  While they load the page shows Loading and Done; a failed read shows its error with Retry and Done.
+- Each row shows up to four posters from the rows the page last loaded (never a new read), a film symbol when none are in memory, its title, Server or Yours, and its item count.
+  Episode stills follow the profile's spoiler setting.
+- The footer holds Hidden Rows (n), only while a row is hidden, and Done.
+  Hidden Rows lists the hidden rows under the visible ones; Select on a hidden row shows it again.
+- Select grabs a row, Up and Down slide it through the visible rows, Select drops it and Back puts it back.
+  Hidden rows keep their place in the page order.
+- Play/Pause (or Right) on a row opens Row Options: Hide Row or Show Row, Move to Top and Move to Bottom (dimmed at either end), and Delete Row for a row the profile built.
+  Row Options take focus while open and return it to the row on Back.
+- Every change saves at once with `replaceProfileSectionOverrides`, built by `layoutOverrides`; a drop saves once, not per step.
+  Saves run one at a time and each sends the latest rows.
+  A refused save restores the order the server last confirmed and shows its error above the rows; a save whose answer was lost reads the layout again.
+- Back or Done leaves once the saves settle, staying open once when a save failed since the last Done so its error is seen.
+  Focus returns to the Settings row that opened the editor.
+- When Settings closes after a save, Home and library pages read their rows again (the browse cache is cleared and their routes marked stale).
+
+Add Row, Home Options (Next Up mode, New Releases First, Hide Watched Items) and Reset to Server Default are #1014.
+Apple draws a recipe-specific symbol on an empty filmstrip; Tizen draws one film symbol.
+A refused save also drops changes made while it was out, and ends a grab, where Apple replays them; the server's order still shows.
+
 ## Show Audiobooks
 
 General ends with Apple's TOP MENU section: a Show Audiobooks switch and the footer `Adds an Audiobooks tab when an audiobook library is available.` (`TVGeneralSettingsView.swift`).

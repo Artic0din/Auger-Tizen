@@ -2542,3 +2542,78 @@ button.watch-party-seat-invite { box-sizing: content-box; padding: 0; margin: 0;
 .details-personal-rating-label { font-size: calc(21px * var(--silo-sf-cap-scale)); font-weight: 600; opacity: .72; }
 .details-personal-rating .details-personal-rating-star { width: 19px; height: 19px; margin-inline-end: -2px; fill: var(--silo-rating-star); stroke: var(--silo-rating-star); stroke-width: 1.6; stroke-linejoin: round; }
 @media (prefers-reduced-motion: reduce) { .details-rating :is(.details-rating-star, .details-rating-chevron) { transition: none; } }
+
+/* Customize Rows (silo-apple b4da090b TVHomeCustomizeOverlay.swift): an opaque page with a faint top glow (:85-92),
+   88 px Skyline safe area, 52 top, 44 bottom and 22 between the banner, rows and footer (:190, :251-253).
+   Text sizes are Apple's points times --silo-sf-cap-scale. */
+.browse.rows-editor { position: fixed; inset: 0; z-index: 30; box-sizing: border-box; height: 100vh; padding: 0; overflow: hidden; background: linear-gradient(to bottom, rgba(255,255,255,.06), transparent 50%), var(--silo-background); }
+.rows-editor-page { box-sizing: border-box; display: flex; flex-direction: column; gap: 22px; height: 100vh; padding: 52px 88px 44px; }
+.rows-editor-page svg { flex-shrink: 0; }
+/* compressedStatusBanner (:286-332). */
+.rows-editor-banner { display: flex; align-items: center; gap: 18px; padding: 18px 26px; border-radius: 20px; background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); transition: box-shadow var(--silo-fast) ease-in-out; }
+.rows-editor-banner.is-moving { box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.55); }
+.rows-editor-banner-icon { width: 30px; height: 30px; color: rgba(255,255,255,.85); }
+.rows-editor-banner.is-moving .rows-editor-banner-icon { color: #fff; }
+.rows-editor-banner-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; }
+.rows-editor-title { margin: 0; font-size: calc(30px * var(--silo-sf-cap-scale)); font-weight: 700; color: #fff; }
+.rows-editor-subtitle { margin: 0; font-size: calc(20px * var(--silo-sf-cap-scale)); font-weight: 500; color: rgba(255,255,255,.7); }
+.rows-editor-saving { display: flex; align-items: center; gap: 10px; font-size: calc(18px * var(--silo-sf-cap-scale)); font-weight: 500; color: rgba(255,255,255,.7); }
+.rows-editor-saving .marquee-spinner { width: 20px; height: 20px; border-width: 2.4px; }
+/* bannerErrors (:203-221). */
+.rows-editor-error { display: flex; align-items: center; gap: 12px; align-self: flex-start; padding: 10px 20px; border-radius: 12px; background: rgba(255,255,255,.08); font-size: calc(20px * var(--silo-sf-cap-scale)); font-weight: 500; color: rgba(255,255,255,.9); }
+.rows-editor-error-icon { width: 22px; height: 22px; color: #ffd60a; }
+.rows-editor-status { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 16px; font-size: calc(24px * var(--silo-sf-cap-scale)); font-weight: 500; color: rgba(255,255,255,.65); }
+.rows-editor-status p { margin: 0; text-align: center; }
+.rows-editor-status .marquee-spinner { width: 34px; height: 34px; border-width: 3.6px; }
+.rows-editor-failed { gap: 14px; color: rgba(255,255,255,.75); }
+.rows-editor-failed-icon { width: 44px; height: 44px; color: rgba(255,255,255,.6); }
+/* rowStackView (:336-441): 12 between rows, 32 of bleed so a scaled row is not clipped, faded at both ends. */
+.rows-editor-list { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; margin: -16px -32px; padding: 32px; overflow-y: auto; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
+.rows-editor-hidden-header { display: flex; align-items: center; gap: 10px; padding-block-start: 14px; padding-inline-start: 10px; font-family: var(--silo-mono); font-size: 16px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: rgba(255,255,255,.5); }
+.rows-editor-hidden-icon { width: 20px; height: 20px; }
+/* TVArrangeRowCard (:1075-1172). */
+.rows-editor .rows-editor-row { display: flex; align-items: center; flex-shrink: 0; gap: 22px; width: 100%; margin: 0; padding: 14px 24px; box-sizing: border-box; border: 0; border-radius: 18px; background: rgba(255,255,255,.09); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); color: #fff; text-align: start; transition: transform var(--silo-fast) ease-out, background-color var(--silo-fast) ease-out, opacity var(--silo-fast) ease-out; }
+.rows-editor .rows-editor-row.is-hidden { background: rgba(255,255,255,.04); opacity: .55; }
+.rows-editor .rows-editor-row:focus { outline: none; background: rgba(255,255,255,.95); box-shadow: inset 0 0 0 2px #fff, 0 6px 14px rgba(0,0,0,.4); color: #000; opacity: 1; transform: scale(1.008); }
+.rows-editor .rows-editor-row.is-grabbed { background: #fff; box-shadow: inset 0 0 0 3.5px #fff, 0 10px 24px rgba(255,255,255,.28); color: #000; transform: scale(1.022); }
+.rows-editor-handle { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 34px; color: rgba(255,255,255,.45); }
+.rows-editor-row:focus .rows-editor-handle, .rows-editor-row.is-grabbed .rows-editor-handle { color: rgba(0,0,0,.8); }
+.rows-editor-handle-icon { width: 24px; height: 24px; }
+.rows-editor-chevron { width: 18px; height: 16px; color: #000; }
+.rows-editor-chevron.is-end { opacity: .25; }
+.rows-editor-filmstrip { display: flex; gap: 6px; flex-shrink: 0; width: 194px; height: 68px; overflow: hidden; }
+.rows-editor-filmstrip.is-empty { align-items: center; justify-content: center; border-radius: 10px; background: rgba(255,255,255,.1); color: rgba(255,255,255,.8); }
+.rows-editor-row:focus .rows-editor-filmstrip.is-empty, .rows-editor-row.is-grabbed .rows-editor-filmstrip.is-empty { background: rgba(0,0,0,.1); color: rgba(0,0,0,.8); }
+.rows-editor-filmstrip-symbol { width: 28px; height: 28px; }
+.rows-editor-poster { position: relative; flex-shrink: 0; width: 44px; height: 66px; overflow: hidden; border-radius: 7px; background: var(--silo-surface-variant); box-shadow: inset 0 0 0 .75px rgba(255,255,255,.14); }
+.rows-editor-poster .browse-art-image, .rows-editor-poster .browse-art-thumbhash { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.rows-editor-row-copy { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; }
+.rows-editor-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(25px * var(--silo-sf-cap-scale)); font-weight: 600; }
+.rows-editor-badge { flex-shrink: 0; padding: 3px 10px; border-radius: 999px; background: rgba(255,255,255,.12); font-size: calc(14px * var(--silo-sf-cap-scale)); font-weight: 700; color: rgba(255,255,255,.7); }
+.rows-editor-badge.is-custom { background: rgba(255,255,255,.3); color: #fff; }
+.rows-editor-row:focus .rows-editor-badge, .rows-editor-row.is-grabbed .rows-editor-badge { background: rgba(0,0,0,.1); color: rgba(0,0,0,.75); }
+.rows-editor-row:focus .rows-editor-badge.is-custom, .rows-editor-row.is-grabbed .rows-editor-badge.is-custom { background: #000; color: #fff; }
+.rows-editor-row-count { flex-shrink: 0; font-size: calc(17px * var(--silo-sf-cap-scale)); font-weight: 500; font-variant-numeric: tabular-nums; color: rgba(255,255,255,.58); }
+.rows-editor-row:focus .rows-editor-row-count, .rows-editor-row.is-grabbed .rows-editor-row-count { color: rgba(0,0,0,.62); }
+.rows-editor-cue { display: flex; align-items: center; gap: 12px; flex-shrink: 0; margin-inline-start: 16px; }
+.rows-editor-show { font-size: calc(17px * var(--silo-sf-cap-scale)); font-weight: 500; color: rgba(0,0,0,.65); }
+.rows-editor-row:not(:focus) .rows-editor-show { display: none; }
+.rows-editor-eye { width: 24px; height: 24px; color: rgba(255,255,255,.75); }
+.rows-editor-row.is-hidden .rows-editor-eye { color: rgba(255,255,255,.35); }
+.rows-editor-row:focus .rows-editor-eye, .rows-editor-row.is-grabbed .rows-editor-eye { color: rgba(0,0,0,.8); }
+.rows-editor-move-icon { box-sizing: border-box; width: 44px; height: 34px; padding: 7px 0; border-radius: 999px; background: rgba(0,0,0,.82); color: #fff; }
+/* footerBar (:453-494): glass pills, Done a little brighter; dimmed while a row is grabbed. */
+.rows-editor-footer { display: flex; gap: 18px; padding-top: 4px; transition: opacity var(--silo-fast) ease-out; }
+.rows-editor-page.is-grabbing .rows-editor-footer { opacity: .35; }
+.rows-editor .rows-editor-pill { display: flex; align-items: center; gap: 10px; margin: 0; padding: 15px 26px; border: 0; border-radius: 999px; background: rgba(255,255,255,.1); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); color: rgba(255,255,255,.9); font-size: calc(22px * var(--silo-sf-cap-scale)); font-weight: 600; transition: transform var(--silo-fast) ease-out; }
+.rows-editor .rows-editor-pill.is-done { background: rgba(255,255,255,.18); }
+.rows-editor .rows-editor-pill:focus { outline: none; background: #fff; box-shadow: inset 0 0 0 2px #fff; color: #000; transform: scale(1.04); }
+.rows-editor-pill-icon { width: 22px; height: 22px; }
+/* The Row Options popover sits at the trailing edge over a 32% dim (:97-120). */
+.rows-editor-scrim { position: fixed; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; padding-inline-end: 96px; background: rgba(0,0,0,.32); }
+.rows-editor-scrim .rows-editor-options-panel { position: static; max-height: 900px; }
+.rows-editor-option-section { margin-top: 12px; }
+.rows-editor-option-section::before { content: ""; position: absolute; top: -7px; inset-inline: 18px; height: 1px; background: rgba(255,255,255,.12); }
+@media (prefers-reduced-motion: reduce) {
+    .rows-editor .rows-editor-row, .rows-editor .rows-editor-pill, .rows-editor-banner, .rows-editor-footer { transition: none; }
+}
