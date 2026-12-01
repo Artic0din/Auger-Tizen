@@ -45,6 +45,7 @@ export function mountWatchPartyRoomPanel(root: HTMLElement, options: WatchPartyR
     let closed = false;
     let unsubscribe: (() => void) | undefined;
     let lastFocused: HTMLElement | undefined;
+    let shown: readonly { readonly node: HTMLElement; readonly markup: string }[] = [];
 
     const onCaptureKey = (event: KeyboardEvent): void => {
         if (event.key === "Tab" || (remoteKey(event, overlay) === "back" && event.repeat)) {
@@ -104,7 +105,22 @@ export function mountWatchPartyRoomPanel(root: HTMLElement, options: WatchPartyR
             onReturnToPlayback: dismiss,
             playbackEnded: options.playbackEnded(),
         });
-        host.show(view, refocus ? undefined : host.focused());
+        // The hub notifies on every playback and room tick. A node drawn as before stays, so its focused row keeps its
+        // element and focus animation; its listeners came from an identical draw, so they act on the values it shows.
+        const kept = new Map<Element, HTMLElement>();
+        const drawn = view.content.map((node, index) => {
+            const markup = node.outerHTML;
+            const previous = shown[index];
+            if (previous === undefined || previous.node === node || previous.markup !== markup) return { node, markup };
+            const fresh = [node, ...node.querySelectorAll("*")];
+            const live = [previous.node, ...previous.node.querySelectorAll("*")];
+            if (fresh.length !== live.length || fresh.some((element, at) => element.tagName !== live[at]?.tagName)) return { node, markup };
+            fresh.forEach((element, at) => { const match = live[at]; if (match instanceof HTMLElement) kept.set(element, match); });
+            return previous;
+        });
+        shown = drawn;
+        const zones = view.zones.map(zone => ({ ...zone, items: zone.items.map(item => ({ ...item, element: kept.get(item.element) ?? item.element })) }));
+        host.show({ ...view, content: drawn.map(({ node }) => node), zones }, refocus ? undefined : host.focused());
     };
 
     window.addEventListener("keydown", onCaptureKey, true);
