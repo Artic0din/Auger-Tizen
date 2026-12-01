@@ -46,6 +46,10 @@ async function setupApp(setup?: (rig: Rig) => void): Promise<Rig> {
     setup?.(rig);
 
     await tv.page.emulateMedia({ reducedMotion: "reduce" });
+    await tv.page.evaluate(() => {
+        window.appHarness.audiobooksEnabled = true;
+        window.appHarness.mount();
+    });
     await tv.page.fill("#signin-address", "silo.example.test");
     await tv.page.getByRole("button", { name: "Connect", exact: true }).click();
     await tv.page.locator('[data-screen="code"]').waitFor();

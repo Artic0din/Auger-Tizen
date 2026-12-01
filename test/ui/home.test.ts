@@ -2669,7 +2669,8 @@ journey("failed detail lookup, episode series backfill, audiobook square cover, 
         if (path.startsWith("/catalog/items/movie%3Am0005")) return problem(500, "internal", "Unavailable");
         return route(method, path, profile, body);
     };
-}, undefined, { beforeMount: tv => {
+}, undefined, { beforeMount: async tv => {
+    await tv.page.evaluate(() => { window.browseHarness.audiobooksEnabled = true; });
     void tv.page.route("**/art/404-cover.svg", route => route.abort());
 } });
 

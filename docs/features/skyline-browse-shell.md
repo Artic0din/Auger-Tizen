@@ -5,7 +5,9 @@ Applies the [Skyline design guide](https://github.com/Silo-Server/silo-apple/blo
 ## Top bar, roots, and menus
 
 - **Fixed root bar:** follows Apple `TVRootDestination.visibleRoots` (`Home · Movies · Series · Music · Audiobooks · For You · Calendar`), with Search (58 px) on the left and the Profile avatar on the right (balanced spacer keeps roots centered at x=960). Saved server menu order and custom library shortcuts do not alter the bar (`src/ui/navigation.ts`).
-- **Library visibility:** Movies, Series, and Music appear only when a matching visible library exists (mixed video libraries appear under both Movies and Series). Music opens an explicit unavailable page with Back. Audiobooks requires Settings > General > Show Audiobooks plus a visible audiobook library; turning the switch off from Audiobooks returns focus to Home.
+- **Library visibility:** Movies, Series, and Music appear only when a matching visible library exists (mixed video libraries appear under both Movies and Series).
+  Music opens an explicit unavailable page with Back.
+  Audiobooks requires `AUDIOBOOKS_ENABLED`, Settings > General > Show Audiobooks, plus a visible audiobook library; by default `AUDIOBOOKS_ENABLED` is `false`, so audiobook libraries, cards, and tabs remain hidden (and turning the switch off from Audiobooks returns focus to Home when enabled).
 - **Anchored library cascade:** focusing a library tab opens its centered panel at y=132 after 250 ms without fetching. Single-library tabs open Recommended, Browse, and Collections directly; multi-library tabs list up to six scrolling library rows (`360 px`) with a Right flyout (150 ms dwell) for modes. Explicit activation commits one library, never a merged scope. Selected library scopes persist per `(serverId, profileId, mediaType)` in `PublicStorage` (never credentials).
 - **For You and Profile menus:** For You opens Watchlist and Favorites. Profile (`TVProfileDropdown`) lists History, capability-gated Requests (opens a root hub under the top bar; see [requests.md](requests.md)), capability + opt-in Watch Party ([watch-party.md](watch-party.md)), divider, Settings, the profile row, Change Account ([change-account.md](change-account.md)), and red Sign Out (confirmation via `TVSettingsConfirmationOverlay`). The profile row shows Add Profile when the open account's cached list holds one profile and `max_profiles` is absent or greater than one, Switch Profile when the count is not one, and hides when count is one and `max_profiles <= 1` (`ProfileMenuRow.row`). Optional `max_profiles` from `GET /api/v2/profiles` caches beside the count (an absent limit clears it); selecting Add Profile re-reads profiles and routes by that fresh list.
 - **Add Profile vs Switch Profile return:** Switch Profile replaces the root with Who's watching (no Back to Browse). Cancelling Add Profile's form or unverified PIN prompt restores the retained page (Movies Browse returns to Sort; Home and other roots return to the avatar); completing creation or renewing PIN authority resets to fresh Home.
@@ -26,7 +28,10 @@ Applies the [Skyline design guide](https://github.com/Silo-Server/silo-apple/blo
 
 ## Text Search
 
-- **Capability negotiation:** before the first non-empty query, reads `GET /catalog/search/capabilities` (failing visibly with Try Again on error). Uses `type=video_with_episodes` only when `allowed`, `state="available"`, and `video_with_episodes_scope: true`; otherwise `type=video`. Optional `people_media_scope: true` enables `GET /catalog/people?q&media_scope&limit=20`; optional `box_sets: true` enables `GET /catalog/box-sets` on All and Movies.
+- **Capability negotiation:** before the first non-empty query, reads `GET /catalog/search/capabilities` (failing visibly with Try Again on error).
+  Uses `type=video_with_episodes` only when `allowed`, `state="available"`, and `video_with_episodes_scope: true`; otherwise `type=video`.
+  While `AUDIOBOOKS_ENABLED` is `false`, Search stays video-only (`video` / `video_with_episodes`), omits the Audiobooks filter pill, and filters out any returned audiobook cards.
+  Optional `people_media_scope: true` enables `GET /catalog/people?q&media_scope&limit=20`; optional `box_sets: true` enables `GET /catalog/box-sets` on All and Movies.
 - **Querying and paging:** debounces 300 ms after edits (TV Done searches immediately), cancelling obsolete reads while keeping prior results visible until replacements land. Titles use `GET /catalog` (`limit=60`), appending continuously within eight rows of the end (`TVCatalogGrid.onNearEnd`) and restarting once on `invalid_cursor`.
 - **Layout and supplements:** 1444 px column (6 columns Compact/Standard, 5 columns Large), capsule All/Movies/Series filters (only when nonblank; centred 80 px under the field, Apple TV's gap under its one-row keyboard, which the Samsung keyboard does not occupy, #1018), People rail above titles (failure does not hide usable titles), and an independent 12-card `Available to request` rail (`requestOperations.search`, trimmed query length > 1, enabled Requests capability). Opening Search starts empty on the input; Back from Details restores query, depth, and focused card. When the Samsung IME opens (`visualViewport` height <= 824 px), Search switches to the compact keyboard-up header ([tv-focus.md](../tv-focus.md#samsung-remote-specifics)).
 
@@ -36,7 +41,7 @@ Details hero entry, action row, popovers, inline season/episode rail, directiona
 
 - Movie and Series Details share Home's 1228.8×756 backdrop frame and `TVDetailPageSurface` 42% base wash; Detail artwork requests negotiate `460 px` poster and `200 px` cast widths consistently across re-reads, and episode rails request `still_width = 360 * DPR`.
 - Cast & Crew caps at 24 deduplicated entries opening [person-filmography.md](person-filmography.md). Trailers & More lists local extras (playing from zero, resolving missing file IDs via `/versions` on Select) and YouTube cards (Select stays on card; no verified Samsung YouTube handoff).
-- Audiobooks open their own detail page (cover, author/narrator, chapters, inert playback actions until audiobook playback ships).
+- Audiobooks open their own detail page when `AUDIOBOOKS_ENABLED` is enabled (hidden by default).
 
 ## Preplay audio, subtitles and resume
 
@@ -49,8 +54,8 @@ Details hero entry, action row, popovers, inline season/episode rail, directiona
 
 Settings shares `FocusHost` across the category rail, control pane, and pickers (category focus previews without network requests; Back returns picker -> pane -> rail -> Browse avatar).
 
-- **General:** TV User, Profile at Launch ([profile-launch.md](profile-launch.md)), App Language ([translation.md](../translation.md)), Title Pages ([title-art.md](title-art.md)), Theme Music, Cards & Posters (Show Advisory Age, Poster Size), Home and Library Rows ([settings.md](../settings.md#home-and-library-rows)), and Show Audiobooks.
-- **Playback:** [saved playback defaults](../playback/playback-quality.md#saved-playback-settings) (Resolution, Maximum Bitrate, Lower quality when buffering, conditional Learned limit, Connection speed, Audio Language, HDR, Episodes controls, Spoilers, Video/Audiobooks skip intervals, Reset).
+- **General:** TV User, Profile at Launch ([profile-launch.md](profile-launch.md)), App Language ([translation.md](../translation.md)), Title Pages ([title-art.md](title-art.md)), Theme Music, Cards & Posters (Show Advisory Age, Poster Size), Home and Library Rows ([settings.md](../settings.md#home-and-library-rows)), and Show Audiobooks (when `AUDIOBOOKS_ENABLED` is true).
+- **Playback:** [saved playback defaults](../playback/playback-quality.md#saved-playback-settings) (Resolution, Maximum Bitrate, Lower quality when buffering, conditional Learned limit, Connection speed, Audio Language, HDR, Episodes controls, Spoilers, Video skip intervals, Audiobooks skip intervals when `AUDIOBOOKS_ENABLED` is true, Reset).
 - **Subtitles:** Language, Behavior, Show Forced Subtitles, conditional Metadata Language, and Appearance ([subtitle-appearance.md](../playback/subtitle-appearance.md)).
 - **Server:** Active Server info, [Accounts](change-account.md), About, and Extra Features ([watch-party.md](watch-party.md)).
 - See [docs/settings.md](../settings.md) for the complete Settings contract, styling, and AVPlay exclusions, and [docs/evidence/simulator-evidence.md](../evidence/simulator-evidence.md) for signed `.wgt` and Apple TV comparison gates.

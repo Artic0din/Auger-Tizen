@@ -1,5 +1,6 @@
 import { type Route, type RouteHandlers, newRoute, newPages, pageLoadingView } from "./browseRoutes.ts";
 import type { RecommendationRow } from "../contracts/v2/recommendations.ts";
+import { AUDIOBOOKS_ENABLED } from "./audiobookPreference.ts";
 import { homeView, errorView, failureError, emptyStateOwner } from "./browseViews.ts";
 import type { View } from "./browseFocus.ts";
 import { destinationOf } from "./browseModel.ts";
@@ -9,16 +10,16 @@ import { translate } from "../i18n/translate.ts";
 const SPARKLES_TV_ICON = '<svg viewBox="0 0 48 48" fill="none"><rect x="3" y="7" width="42" height="29" rx="5" stroke="currentColor" stroke-width="3"/><path d="M16 42h16" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path fill="currentColor" d="M21 13.5q1.4 6.6 8 8-6.6 1.4-8 8-1.4-6.6-8-8 6.6-1.4 8-8ZM32 11q.8 3.2 4 4-3.2.8-4 4-.8-3.2-4-4 3.2-.8 4-4Z"/></svg>';
 
 /** Rows with at least one card this client opens; RecommendationsViewModel.sortedNonEmptySections. */
-export function browsableRows(rows: readonly RecommendationRow[] | undefined): RecommendationRow[] | undefined {
-    return rows?.filter(row => row.items.some(card => destinationOf(card) !== undefined));
+export function browsableRows(rows: readonly RecommendationRow[] | undefined, audiobooksEnabled = AUDIOBOOKS_ENABLED): RecommendationRow[] | undefined {
+    return rows?.filter(row => row.items.some(card => destinationOf(card, audiobooksEnabled) !== undefined));
 }
 
 /**
  * Rows to show: none once a read answered 401. Apple's failed token refresh posts siloSessionExpired, which leaves the
  * page for sign-in whatever rows it holds (HTTPClient.swift:2354-2357, ContentView.swift:220-232).
  */
-export function shownRows(current: Extract<Route, { kind: "for_you" }>): RecommendationRow[] | undefined {
-    return current.failure !== undefined && current.error?.signIn === true ? undefined : browsableRows(current.data);
+export function shownRows(current: Extract<Route, { kind: "for_you" }>, audiobooksEnabled = AUDIOBOOKS_ENABLED): RecommendationRow[] | undefined {
+    return current.failure !== undefined && current.error?.signIn === true ? undefined : browsableRows(current.data, audiobooksEnabled);
 }
 
 /**
@@ -26,7 +27,7 @@ export function shownRows(current: Extract<Route, { kind: "for_you" }>): Recomme
  * Explore all; otherwise ErrorView, then a clear page focus owner while loading, then EmptyStateView.
  */
 export function recommendationsView(current: Extract<Route, { kind: "for_you" }>, handlers: RouteHandlers): View {
-    const rows = shownRows(current);
+    const rows = shownRows(current, handlers.context.audiobooksEnabled);
     if (rows !== undefined && rows.length > 0) {
         const view = homeView([], rows, handlers.context, {
             canExpand: () => false,

@@ -194,7 +194,7 @@ S95C checks on 16 and 22 Nov 2026 (#529, main `2ccaadf3`) found the `<audio>` el
 ## Home and library rows
 
 General's HOME AND LIBRARY ROWS section sits above TOP MENU, as in Apple's `TVGeneralSettingsView.swift:125-143` (silo-apple `b4da090b`).
-It lists Home, then each library the profile sees (hidden libraries are left out), each with the value Customize Rows.
+It lists Home, then each library the profile sees (hidden libraries are left out, and audiobook libraries are excluded while `AUDIOBOOKS_ENABLED` is `false`), each with the value Customize Rows.
 Apple's footer line, `Reorder, hide, and add rows on Home and library pages.` (`home.customize.settingsDescription`), follows them.
 Select opens the rows editor (`src/ui/rowsEditor.ts`), a full-screen page over Settings ported from `TVHomeCustomizeOverlay.swift`.
 The editor's logic is a pure reducer (`src/ui/rowsEditorState.ts`); the page draws it and sends its keys to it.
@@ -227,7 +227,7 @@ It opens on the Rows tab with focus there, reads all three sources each time it 
   Admin-only recipes, collection rows and Next Up (which Next Up Mode governs) are left out.
   When the read fails or lists nothing, Apple's curated recipes stand in, in Apple's English.
 - **Your Collections** lists the profile's collections and those shared with it (`listCollections`, `GET /collections`).
-- **Server Collections** lists the collections of each library the profile sees, or of the page's own library on a library page (`getLibraryCollections`), sorted by title with the library's name and item count.
+- **Server Collections** lists the collections of each visible non-audiobook library while `AUDIOBOOKS_ENABLED` is `false` (or each visible library when enabled), or of the page's own library on a library page (`getLibraryCollections`), sorted by title with the library's name and item count.
   A household member's personal collection shown in a library's personal group is offered here and saved as a personal collection; the profile's own are left to Your Collections.
 - Each tab shows Loading, its error with Retry, or No Collections in place of its cards; a failed library keeps the others listed above its error.
 - Select on a card adds its row at once, after the page's highest position, and marks the card added; a card already on the page (a visible row of that recipe and settings, or that pinned collection) adds nothing.
@@ -259,7 +259,9 @@ A replayed drop lands beside the rows it was dropped between, as Apple's `applyi
 
 ## Show Audiobooks
 
-General ends with Apple's TOP MENU section: a Show Audiobooks switch and the footer `Adds an Audiobooks tab when an audiobook library is available.` (`TVGeneralSettingsView.swift`).
+All audiobook UI surfaces are gated behind `AUDIOBOOKS_ENABLED` (`src/ui/audiobookPreference.ts`, `false` by default).
+While `AUDIOBOOKS_ENABLED` is `false`, Settings hides the **Show Audiobooks** switch (`TOP MENU`), hides audiobook libraries under **Customize Rows** and **Add Row**, hides the Playback **Audiobooks** skip-interval group, and `ShowAudiobooks` ignores any stored `localStorage` flag (`silo.nav.showAudiobooks:*`).
+When enabled, General ends with Apple's TOP MENU section: a Show Audiobooks switch and the footer `Adds an Audiobooks tab when an audiobook library is available.` (`TVGeneralSettingsView.swift`).
 `nav.show_audiobooks` is `client_local`, default off.
 The choice is stored on this TV for the current server, account and profile, and is never sent to the server, as Apple's `AppNavPreferences` does.
 TOP MENU is the last section in General, as in Apple's `TVGeneralSettingsView`.

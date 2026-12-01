@@ -282,3 +282,75 @@ test("Search Request supplement notifies refusal callback, responds to invalidat
     assert.deepEqual(search.snapshot().requests, []);
     search.retire();
 });
+
+test("Search drops audiobook filter and strips returned audiobook cards when audiobooksEnabled is false", async () => {
+    const h = await setup();
+    const movieCard = (id: string, title: string) => ({ content_id: id, type: "movie", title, year: 2024 });
+    const bookCard = (id: string, title: string) => ({ content_id: id, type: "audiobook", title, year: 2020 });
+    h.catalog.itemReplies.push(
+        { status: 200, body: { items: [movieCard("movie:1", "Dune"), bookCard("audiobook:dune", "Dune Book")], total: 3, total_exact: true, page: { has_more: true, next_cursor: "c1" } } },
+        // An audiobook-only intermediate page is skipped when audiobooks are disabled.
+        { status: 200, body: { items: [bookCard("audiobook:2", "Dune Messiah")], total: 3, total_exact: true, page: { has_more: true, next_cursor: "c2" } } },
+        { status: 200, body: { items: [movieCard("movie:2", "Dune Part Two")], total: 3, total_exact: true, page: { has_more: false } } },
+    );
+
+    const search = createSearch({
+        session: h.core.session,
+        clock: h.clock,
+        audiobooksEnabled: () => false,
+        requestsEnabled: () => false,
+    });
+    search.arrive("push");
+    search.submit("Dune", false);
+    await settle();
+    assert.deepEqual(search.snapshot().page?.items.map(i => i.id), ["movie:1"]);
+
+    search.loadMore();
+    await settle();
+    assert.deepEqual(search.snapshot().page?.items.map(i => i.id), ["movie:1", "movie:2"]);
+
+    const searchPathsBefore = h.fake.requests.filter(r => r.path.startsWith("/catalog?")).length;
+    search.setFilter("audiobook");
+    await settle();
+    assert.equal(search.snapshot().filter, undefined, "audiobook filter is ignored while disabled");
+    assert.equal(h.fake.requests.filter(r => r.path.startsWith("/catalog?")).length, searchPathsBefore, "no extra request issued when filter stayed undefined");
+
+    h.catalog.itemReplies.push({ status: 200, body: { items: [bookCard("audiobook:dune", "Dune Book")], total: 1, total_exact: true, page: { has_more: false } } });
+    const optedIn = createSearch({
+        session: h.core.session,
+        clock: h.clock,
+        audiobooksEnabled: () => true,
+        requestsEnabled: () => false,
+    });
+    optedIn.arrive("push");
+    optedIn.submit("Dune", false);
+    optedIn.setFilter("audiobook");
+    await settle();
+    assert.equal(optedIn.snapshot().filter, "audiobook");
+    assert.deepEqual(optedIn.snapshot().page?.items.map(i => i.id), ["audiobook:dune"]);
+    search.retire();
+    optedIn.retire();
+});
+
+test("Search skips an audiobook-only initial page when another page exists and tracks totalExact across depth refreshes", async () => {
+    const h = await setup();
+    const movieCard = (id: string, title: string) => ({ content_id: id, type: "movie", title, year: 2024 });
+    const bookCard = (id: string, title: string) => ({ content_id: id, type: "audiobook", title, year: 2020 });
+    h.catalog.itemReplies.push(
+        { status: 200, body: { items: [bookCard("audiobook:1", "Book One")], total: 2, total_exact: true, page: { has_more: true, next_cursor: "c1" } } },
+        { status: 200, body: { items: [movieCard("movie:2", "Dune Part Two")], total: 2, total_exact: true, page: { has_more: false } } },
+    );
+
+    const search = createSearch({
+        session: h.core.session,
+        clock: h.clock,
+        audiobooksEnabled: () => false,
+        requestsEnabled: () => false,
+    });
+    search.arrive("push");
+    search.submit("Dune", false);
+    await settle();
+    assert.deepEqual(search.snapshot().page?.items.map(i => i.id), ["movie:2"]);
+    assert.equal(search.snapshot().page?.totalExact, false);
+    search.retire();
+});

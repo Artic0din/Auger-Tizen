@@ -6,6 +6,8 @@ import type { CatalogPage } from "../contracts/v2/catalog.ts";
 import type { Person } from "../contracts/v2/details.ts";
 import type { CatalogQueryRequest, MediaScope } from "../contracts/v2/discovery.ts";
 import type { NativeSession } from "../session/session.ts";
+import { AUDIOBOOKS_ENABLED } from "./audiobookPreference.ts";
+import { filterCatalogPage } from "./browseModel.ts";
 import { createForegroundRunner, idleFocusReader, type Arrival, type FocusReader, type ForegroundRunner, type ForegroundSlot, type Paint, type RouteEntry } from "./browseEnv.ts";
 import type { FocusTarget } from "./browseFocus.ts";
 import type { BrowseSignal } from "./browseSignals.ts";
@@ -111,6 +113,7 @@ export interface PersonOptions {
     readonly focus?: FocusReader;
     readonly foreground?: ForegroundRunner;
     readonly isBlocked?: () => boolean;
+    readonly audiobooksEnabled?: boolean;
     readonly onChange?: (paint?: Paint) => void;
 }
 
@@ -144,6 +147,7 @@ export interface PersonModule extends RouteEntry {
 
 export function createPerson(options: PersonOptions): PersonModule {
     const { id, title, session } = options;
+    const audiobooksEnabled = options.audiobooksEnabled ?? AUDIOBOOKS_ENABLED;
     const clock = options.clock ?? systemClock;
     const focusReader = options.focus ?? idleFocusReader;
     const foreground = options.foreground ?? createForegroundRunner(clock);
@@ -259,20 +263,30 @@ export function createPerson(options: PersonOptions): PersonModule {
             let items = append ? [...(page?.items ?? [])] : [];
             const nextCursors = append ? cursors.slice(0, targetIndex + 1) : [undefined];
             let fetched: CatalogPage | undefined;
+            let rawCount = 0;
+            let limitIndex = targetIndex;
             let finalIndex = targetIndex;
+            let totalExact = !append || page?.totalExact === true;
             let restarted = false;
 
-            for (let position = append ? targetIndex : 0; position <= targetIndex; position++) {
+            for (let position = append ? targetIndex : 0; position <= limitIndex; position++) {
                 let startsOver = false;
                 try {
-                    fetched = await session.call({ ...operations.queryCatalogItems(personQuery(id, filter, nextCursors[position])), profileScoped: true, signal: slot.signal });
+                    const raw = await session.call({ ...operations.queryCatalogItems(personQuery(id, filter, nextCursors[position])), profileScoped: true, signal: slot.signal });
+                    rawCount = raw.items.length;
+                    fetched = filterCatalogPage(raw, audiobooksEnabled);
+                    totalExact = totalExact && fetched.totalExact;
                 } catch (err) {
                     if (slot.signal.aborted || position === 0 || !(err instanceof ApiError) || err.problemId !== "invalid_cursor") throw err;
                     // Apple nextCatalogPage replaces the list with a fresh first page once.
-                    fetched = await session.call({ ...operations.queryCatalogItems(personQuery(id, filter)), profileScoped: true, signal: slot.signal });
+                    const rawRestart = await session.call({ ...operations.queryCatalogItems(personQuery(id, filter)), profileScoped: true, signal: slot.signal });
+                    rawCount = rawRestart.items.length;
+                    fetched = filterCatalogPage(rawRestart, audiobooksEnabled);
+                    totalExact = fetched.totalExact;
                     startsOver = true;
                     restarted = true;
                     position = 0;
+                    limitIndex = 0;
                     items = [];
                     nextCursors.splice(0, nextCursors.length, undefined);
                 }
@@ -288,6 +302,10 @@ export function createPerson(options: PersonOptions): PersonModule {
                 }));
                 nextCursors[position + 1] = fetched.nextCursor;
                 finalIndex = position;
+                // Skip pages whose entire content was unsupported audiobook items while another page remains.
+                if (!startsOver && position >= limitIndex && fetched.items.length === 0 && rawCount > 0 && fetched.nextCursor !== undefined) {
+                    limitIndex++;
+                }
                 if (startsOver || fetched.nextCursor === undefined) break;
             }
 
@@ -302,7 +320,7 @@ export function createPerson(options: PersonOptions): PersonModule {
             if (fetched !== undefined) {
                 const currentFocus = focusReader.focused();
                 const oldIndex = page?.items.findIndex(item => item.id === currentFocus?.key) ?? -1;
-                const merged: CatalogPage = { ...fetched, items };
+                const merged: CatalogPage = { ...fetched, items, totalExact };
                 const nearby = targetIndex === committedIndex && currentFocus?.zone === "grid" && oldIndex >= 0 && !merged.items.some(item => item.id === currentFocus.key)
                     ? merged.items[Math.min(oldIndex, merged.items.length - 1)]
                     : undefined;

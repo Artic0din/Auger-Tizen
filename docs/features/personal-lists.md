@@ -4,7 +4,8 @@ The Skyline For You dropdown opens Watchlist and Favorites; the profile dropdown
 Watchlist and Favorites retain the selected underlying root tab.
 Their first Back focuses that tab while the list remains; the second leaves the list with the menu closed.
 Saved lists append 24-card server pages using opaque continuations.
-Favorites filters Movies, TV Shows, and (when audiobooks are shown in navigation and search) Audiobooks locally without changing stored list order.
+Favorites filters Movies, TV Shows, and (when `AUDIOBOOKS_ENABLED` is true and audiobooks are shown in navigation and search) Audiobooks locally without changing stored list order.
+While `AUDIOBOOKS_ENABLED` is `false`, Watchlist, Favorites, and History strip any returned audiobook cards so lists and whole-list empty states stay video-only.
 History appends unfiltered 60-card catalog pages and uses the TV safe area plus 48-point content padding.
 All lists preserve native source ordering.
 Moving focus never fetches data.

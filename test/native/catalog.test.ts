@@ -271,8 +271,9 @@ test("libraries: supported kinds, audiobooks included, in server order, minus th
         { id: "15", name: "Home videos", type: "mixed" as const, sortOrder: 2 },
         { id: "16", name: "Audio", type: "audiobooks" as const, sortOrder: 4 },
     ];
-    assert.deepEqual(visibleLibraries(libraries, ["15"]).map((library) => library.id), ["12", "13", "16"]);
-    assert.deepEqual(visibleLibraries(libraries, ["16"]).map((library) => library.id), ["12", "15", "13"], "a hidden audiobook library is dropped");
+    assert.deepEqual(visibleLibraries(libraries, ["15"]).map((library) => library.id), ["12", "13"]);
+    assert.deepEqual(visibleLibraries(libraries, ["15"], true).map((library) => library.id), ["12", "13", "16"]);
+    assert.deepEqual(visibleLibraries(libraries, ["16"], true).map((library) => library.id), ["12", "15", "13"], "a hidden audiobook library is dropped");
 });
 
 test("artwork: references resolve against the server; only HTTPS is drawn; nothing is added to the URL", () => {

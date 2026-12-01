@@ -5,6 +5,7 @@ import { WireError } from "../../src/contracts/v2/wire.ts";
 import type { Paint } from "../../src/ui/browseEnv.ts";
 import type { FocusTarget } from "../../src/ui/browseFocus.ts";
 import { createPerson } from "../../src/ui/person.ts";
+import { filmographyCountLabel } from "../../src/ui/personFilmography.ts";
 import { ManualClock, settle } from "./support/clock.ts";
 import { FakeDetails } from "./support/fakeDetails.ts";
 import { FakeSilo, problem, type Reply } from "./support/fakeSilo.ts";
@@ -384,4 +385,50 @@ test("retry clears metadataFailure and reloads both metadata and filmography", a
     assert.equal(person.snapshot().metadataFailure, undefined);
     assert.equal(person.snapshot().person?.bio, "Bio");
     person.retire();
+});
+
+test("Person filters audiobook credits, adjusts filmography totals and empty states, and skips audiobook-only first pages when disabled", async () => {
+    const h = await setup();
+    const movie = (id: string, title: string) => ({ content_id: id, type: "movie", title, year: 2024 });
+    const book = (id: string, title: string) => ({ content_id: id, type: "audiobook", title, year: 2020 });
+
+    h.catalog.personReplies.push({ status: 200, body: { window_cursor: "w", items: [movie("movie:m1", "Arrival"), book("audiobook:b1", "Dune")], total: 2, total_exact: true, page: { has_more: false } } });
+    const person = createPerson({ id: "7", title: "River Vale", session: h.core.session, clock: h.clock });
+    person.arrive("push");
+    await settle();
+    const mixed = person.snapshot().page!;
+    assert.deepEqual(mixed.items.map(c => c.id), ["movie:m1"]);
+    assert.equal(mixed.totalExact, false);
+    assert.equal(filmographyCountLabel(mixed), "1 title");
+
+    // Audiobook-only first page advances to the next page carrying video credits.
+    h.catalog.personReplies.push(
+        { status: 200, body: { window_cursor: "w", items: [book("audiobook:b1", "Dune")], total: 2, total_exact: true, page: { has_more: true, next_cursor: "c1" } } },
+        { status: 200, body: { window_cursor: "w", items: [movie("movie:m2", "Heat")], total: 2, total_exact: true, page: { has_more: false } } },
+    );
+    person.markStale();
+    person.arrive("reshow");
+    await settle();
+    assert.deepEqual(person.snapshot().page?.items.map(c => c.id), ["movie:m2"]);
+
+    // Audiobook-only terminal page yields empty items so empty state replaces the grid.
+    h.catalog.personReplies.push({ status: 200, body: { window_cursor: "w", items: [book("audiobook:b1", "Dune")], total: 1, total_exact: true, page: { has_more: false } } });
+    person.markStale();
+    person.arrive("reshow");
+    await settle();
+    const emptyPage = person.snapshot().page!;
+    assert.deepEqual(emptyPage.items, []);
+    assert.equal(filmographyCountLabel(emptyPage), undefined);
+    person.retire();
+
+    // Opted-in keeps audiobook credits and exact server totals.
+    h.catalog.personReplies.push({ status: 200, body: { window_cursor: "w", items: [movie("movie:m1", "Arrival"), book("audiobook:b1", "Dune")], total: 2, total_exact: true, page: { has_more: false } } });
+    const optedIn = createPerson({ id: "7", title: "River Vale", session: h.core.session, clock: h.clock, audiobooksEnabled: true });
+    optedIn.arrive("push");
+    await settle();
+    const optedPage = optedIn.snapshot().page!;
+    assert.deepEqual(optedPage.items.map(c => c.id), ["movie:m1", "audiobook:b1"]);
+    assert.equal(optedPage.totalExact, true);
+    assert.equal(filmographyCountLabel(optedPage), "2 titles");
+    optedIn.retire();
 });

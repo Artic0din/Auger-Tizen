@@ -45,6 +45,7 @@ export function itemCollectionsRow(row: ItemCollectionsRowState, context: ViewCo
         title = content.collection.title;
         // Unscoped, as the collection's page opens them: a collection's titles can live in other libraries.
         items = content.items.flatMap(card => cardItem(card, { ...context, posterWidth }) ?? []);
+        if (items.length === 0) return undefined;
         items.push(exploreAllCard(title, "item-collections-explore", false, () => row.open(content.collection)));
     } else {
         title = translate("detail.alsoIn");

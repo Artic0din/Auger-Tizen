@@ -19,7 +19,7 @@ let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser.close(); });
 
-async function setup(devicePlayback = false, accountRole?: string | null) {
+async function setup(devicePlayback = false, accountRole?: string | null, audiobooksEnabled = false) {
     const tv = await openTv(browser, { app: "browse", ...(process.env.SETTINGS_CAPTURE_DIR === undefined ? {} : { video: process.env.SETTINGS_CAPTURE_DIR }) });
     tv.fake.catalog = new FakeCatalog();
     const settings = new FakeSettings(tv.fake);
@@ -31,7 +31,10 @@ async function setup(devicePlayback = false, accountRole?: string | null) {
     await tv.jump(5000);
     await tv.eventually(async () => await tv.page.evaluate(() => window.browseHarness.loginPhase) === "signed_in", "sign in");
     await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
-    await tv.page.evaluate(() => window.browseHarness.mount(true));
+    await tv.page.evaluate(enabled => {
+        window.browseHarness.audiobooksEnabled = enabled;
+        window.browseHarness.mount(true);
+    }, audiobooksEnabled);
     await tv.page.locator('[data-view="home"]').waitFor();
     // Home reads title art and poster badges when it loads; let those settle before scripting settings replies.
     await tv.eventually(async () => ["keys=ui.title_art", "keys=ui.card_overlays"].every(key => tv.fake.requests.some(request => request.path.startsWith("/settings/values/effective?") && request.path.includes(key))), "Home settings reads");
@@ -1453,7 +1456,7 @@ test("Playback restores video skip intervals after episodes and focus moves do n
         await openSettings(tv);
         await tv.page.locator('[data-focus="playback"]').click();
         assert.equal(await tv.page.locator('[data-focus="seek-back"], [data-focus="seek-forward"]').count(), 2);
-        assert.deepEqual(await tv.page.locator(".settings-section-header").allTextContents(), ["QUALITY", "STREAMING", "EPISODES", "SPOILERS", "VIDEO", "AUDIOBOOKS"]);
+        assert.deepEqual(await tv.page.locator(".settings-section-header").allTextContents(), ["QUALITY", "STREAMING", "EPISODES", "SPOILERS", "VIDEO"]);
         const requests = tv.fake.requests.length;
         await tv.page.locator('[data-focus="quality"]').focus();
         await tv.remote(40); await tv.remote(40);
@@ -1463,7 +1466,7 @@ test("Playback restores video skip intervals after episodes and focus moves do n
 });
 
 test("Playback offers audiobook skip intervals in their own group, saved apart from video's", async () => {
-    const { tv, settings } = await setup();
+    const { tv, settings } = await setup(false, undefined, true);
     try {
         await openSettings(tv);
         await tv.page.locator('[data-focus="playback"]').click();
@@ -1813,7 +1816,7 @@ test("Playback shows HDR after the Streaming rows and never shows or writes Dolb
         assert.equal(order.includes("dolby-vision"), false, order.join(","));
         assert.equal(await tv.page.getByRole("switch", { name: "Dolby Vision", exact: true }).count(), 0);
         assert.ok(audio >= 0 && audio < hdr && order[hdr + 1] === "still-watching", order.join(","));
-        assert.deepEqual(await tv.page.locator(".settings-section-header").allTextContents(), ["QUALITY", "STREAMING", "EPISODES", "SPOILERS", "VIDEO", "AUDIOBOOKS", "RESET"]);
+        assert.deepEqual(await tv.page.locator(".settings-section-header").allTextContents(), ["QUALITY", "STREAMING", "EPISODES", "SPOILERS", "VIDEO", "RESET"]);
         assert.equal(await tv.page.locator('[data-focus="hdr"] .settings-row-value').innerText(), "On");
         assert.equal(await tv.page.getByRole("switch", { name: "HDR", exact: true }).getAttribute("aria-checked"), "true");
         // TVPlaybackSettingsView.swift:248-258, after the STREAMING rows. The first sentence of

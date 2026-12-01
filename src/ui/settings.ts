@@ -25,7 +25,7 @@ import { pairedProfileDescription, pairedProfileLabel, profileSelectionCaption }
 import { bitrateLabel, bufferingQualityModes, bufferingQualityTitle, qualityFooter } from "./qualitySettings.ts";
 import { ConnectionSpeed, learnedLimitText } from "./connectionSpeed.ts";
 import { signOutConfirmationCopy } from "./signOutConfirmation.ts";
-import type { ShowAudiobooks } from "./audiobookPreference.ts";
+import { AUDIOBOOKS_ENABLED, type ShowAudiobooks } from "./audiobookPreference.ts";
 import { EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ExperimentalFeatures } from "../session/experimentalFeatures.ts";
 import { applyLayoutDirection } from "../i18n/direction.ts";
 import { translate, translateTv, type MessageKey } from "../i18n/translate.ts";
@@ -59,7 +59,7 @@ const SKIP_PICKER_TITLES = { "seek-back": "settings.skipIntervals.picker.videoBa
 const pickerTitle = (picker: Picker): string => translate(picker in SKIP_PICKER_TITLES ? SKIP_PICKER_TITLES[picker as keyof typeof SKIP_PICKER_TITLES] : PICKER_LABELS[picker]);
 const onOffText = (on: boolean): string => translate(on ? "settings.on" : "settings.off");
 const BITRATE_CHOICES = [200000, 100000, 60000, 40000, 20000, 15000, 10000, 6000, 4000, 2000, 1500];
-export interface SettingsActions { readonly showAudiobooks?: ShowAudiobooks; readonly stillWatching?: StillWatchingPreference; readonly playerSettings?: PlayerSettingsFlusher; readonly profileName: string; readonly profileAvatarUrl?: string | undefined; readonly profileAvatarText?: string | undefined; readonly accountName?: string | undefined; readonly switchProfile: () => void; readonly signOut?: () => void; readonly serverName?: string | undefined; readonly switchServer?: (back: () => void) => void; /** True when this sign-out removes the saved server. Unreadable account lists return false. */ readonly removesServer?: () => boolean; /** Home and library pages whose rows General customizes, and each page's rows as last loaded for artwork. */ readonly homeRows?: { readonly libraries: () => readonly UserLibrary[]; readonly sections: (scope: ProfileSectionsScope) => readonly HomeSection[] } }
+export interface SettingsActions { readonly audiobooksEnabled?: boolean; readonly showAudiobooks?: ShowAudiobooks; readonly stillWatching?: StillWatchingPreference; readonly playerSettings?: PlayerSettingsFlusher; readonly profileName: string; readonly profileAvatarUrl?: string | undefined; readonly profileAvatarText?: string | undefined; readonly accountName?: string | undefined; readonly switchProfile: () => void; readonly signOut?: () => void; readonly serverName?: string | undefined; readonly switchServer?: (back: () => void) => void; /** True when this sign-out removes the saved server. Unreadable account lists return false. */ readonly removesServer?: () => boolean; /** Home and library pages whose rows General customizes, and each page's rows as last loaded for artwork. */ readonly homeRows?: { readonly libraries: () => readonly UserLibrary[]; readonly sections: (scope: ProfileSectionsScope) => readonly HomeSection[] } }
 export interface SettingsScreen { destroy(): void }
 
 function settingsChevron(): SVGSVGElement {
@@ -242,6 +242,9 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         get busy() { return state.busy; },
         retry: () => { void state.retry(); },
     };
+    const audiobooksEnabled = actions?.audiobooksEnabled ?? actions?.showAudiobooks?.supported ?? AUDIOBOOKS_ENABLED;
+    const customizableLibraries = (): readonly UserLibrary[] =>
+        (actions?.homeRows?.libraries() ?? []).filter(library => audiobooksEnabled || library.type !== "audiobooks");
     // TVGeneralSettingsView's Customize Rows: a full-screen editor over Settings, which returns to its row when it leaves.
     const customizeRows = (page: RowsEditorPage, key: string): void => {
         const homeRows = actions?.homeRows;
@@ -249,7 +252,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         host.stop(); container.hidden = true;
         rowsEditor = mountRowsEditor(root, session, {
             page, sections: homeRows.sections(page.scope), baseUrl: session.http.base.baseUrl, spoilers: spoilers?.settings ?? { hidesImages: false, hidesOverviews: false },
-            libraries: homeRows.libraries(), preferences: homePreferences,
+            libraries: customizableLibraries(), preferences: homePreferences,
             close: changed => {
                 rowsEditor = undefined;
                 rowsChanged ||= changed;
@@ -1250,12 +1253,12 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
                     rows.push(retryHeld, discardHeld);
                     body.append(el("h3", "settings-section-header", translate("settings.heldChange.headerTv")), retryHeld.element, discardHeld.element, warning);
                 }
-                // Apple TVPlaybackSettingsView: a Video group, then an Audiobooks group, each offered only with its pair. The Video help line is Android TV's
+                // Apple TVPlaybackSettingsView: a Video group, then an Audiobooks group when enabled, each offered only with its pair. The Video help line is Android TV's
                 // `footerVideo`, not Apple TV's `footerVideoAppleTv`, which names the Siri Remote that a Samsung TV does not have.
-                const skipGroups = [
+                const skipGroups: readonly { readonly header: string; readonly ids: readonly Picker[]; readonly footer: string }[] = [
                     { header: translate("settings.playback.tvHeader.video"), ids: ["seek-back", "seek-forward"], footer: translate("settings.skipIntervals.footerVideo") },
-                    { header: translate("settings.playback.tvHeader.audiobooks"), ids: ["audiobook-seek-back", "audiobook-seek-forward"], footer: translate("settings.skipIntervals.footerAudiobook") },
-                ] as const;
+                    ...(audiobooksEnabled ? [{ header: translate("settings.playback.tvHeader.audiobooks"), ids: ["audiobook-seek-back", "audiobook-seek-forward"], footer: translate("settings.skipIntervals.footerAudiobook") } as const] : []),
+                ];
                 for (const group of skipGroups) {
                     const skipRows = group.ids.filter(id => state.definitions.some(def => def.key === PICKER_KEYS[id]));
                     if (skipRows.length === 0) continue;
@@ -1298,7 +1301,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             // TVGeneralSettingsView.swift:125-143: Home, then each library the profile sees, then the footer line.
             const pages: readonly (readonly [string, string, RowsEditorPage])[] = [
                 ["customize-rows:home", translate("tab.home"), { scope: { kind: "home" } }],
-                ...actions.homeRows.libraries().map(library => [`customize-rows:${library.id}`, library.name, { scope: { kind: "library", libraryId: library.id }, name: library.name }] as const),
+                ...customizableLibraries().map(library => [`customize-rows:${library.id}`, library.name, { scope: { kind: "library", libraryId: library.id }, name: library.name }] as const),
             ];
             body.appendChild(el("h3", "settings-section-header", translate("home.customize.tvSettingsHeader")));
             for (const [key, title, page] of pages) {
@@ -1309,7 +1312,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             }
             body.appendChild(el("p", "settings-value", translate("home.customize.settingsDescription")));
         }
-        if (category === "general" && actions?.showAudiobooks !== undefined) {
+        if (category === "general" && audiobooksEnabled && actions?.showAudiobooks !== undefined) {
             // TVGeneralSettingsView TOP MENU: a client_local opt-in, stored on this TV per profile.
             const audiobooks = actions.showAudiobooks;
             const on = audiobooks.value;
