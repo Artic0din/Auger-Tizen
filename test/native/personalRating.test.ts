@@ -489,6 +489,32 @@ test("a profile change while a reopened title follows a rating write sends nothi
     } finally { reopened.stop(); }
 });
 
+test("after A, B, A, the value picked last is saved whichever page of the title it was picked on", async () => {
+    const h = await setup(4);
+    const second = new DetailsState(h.state.detail, h.core.session, () => undefined, async () => undefined);
+    second.presentsAlerts = true;
+    try {
+        const answer = h.fake.hold("/ratings/movie%3Am0001");
+        rate(h.state, 2);
+        await h.clock.advance(0);
+        h.state.stop();
+        second.restore(h.state);
+        second.start("personal");
+        rate(second, 1);
+        second.stop();
+        h.state.start("personal");
+        rate(h.state, 2);
+        const last = h.state.userRating;
+        answer.release();
+        await h.clock.advance(0);
+        assert.equal(h.catalog.rating("movie:m0001"), last, "the earlier page's queued value cannot land after the newer choice");
+        assert.equal(h.state.userRating, last);
+        assert.equal(second.userRating, last);
+        assert.equal(h.state.pending, false);
+        assert.equal(second.pending, false);
+    } finally { second.stop(); h.state.stop(); }
+});
+
 test("a read answered while a rating write is out cannot put the older rating back", async () => {
     const h = await setup(4);
     try {

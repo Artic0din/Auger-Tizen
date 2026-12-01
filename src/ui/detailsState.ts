@@ -204,6 +204,8 @@ export class DetailsState {
     private confirmedRating: number | undefined;
     private ratingSync: RatingSync = { kind: "idle" };
     private ratingWrite: Promise<RatingOutcome> | undefined;
+    /** The earlier page of this title whose write run this page waits on; its queue is the title's one queue. */
+    private ratingLead: DetailsState | undefined;
     /** Bumped by every rating change, so a Details read sent before it cannot put the older rating back. */
     ratingRevision = 0;
     readonly ratingEditor = new RatingEditor();
@@ -318,6 +320,13 @@ export class DetailsState {
         }
         this.ratingRevision++;
         this.showRating(score);
+        const lead = this.ratingLead;
+        if (lead !== undefined && lead.ratingSync.kind === "writing") {
+            lead.ratingSync.queued = { score };
+            lead.ratingRevision++;
+            lead.showRating(score);
+            return;
+        }
         if (this.ratingSync.kind === "writing") { this.ratingSync.queued = { score }; return; }
         this.ratingSync = { kind: "writing" };
         this.ratingWrite = this.sendRatings(score);
@@ -367,17 +376,19 @@ export class DetailsState {
         this.showRating(score);
     }
 
-    private followRatingWrite(previous: DetailsState, write: Promise<RatingOutcome>): void {
+    private followRatingWrite(lead: DetailsState): void {
+        const write = lead.ratingWrite;
+        if (write === undefined) return;
+        this.ratingLead = lead;
         this.ratingSync = { kind: "writing" };
-        this.confirmedRating = previous.confirmedRating;
-        this.showRating(previous.userRating);
+        this.confirmedRating = lead.confirmedRating;
+        this.showRating(lead.userRating);
         this.ratingWrite = write.then(outcome => {
-            this.confirmedRating = previous.confirmedRating;
+            this.ratingLead = undefined;
+            this.confirmedRating = lead.confirmedRating;
             this.detail = { ...this.detail, userRating: this.confirmedRating };
             this.ratingRevision++;
             if (outcome !== "applied") return this.settleRatingFailure(outcome);
-            const queued = this.ratingSync.kind === "writing" ? this.ratingSync.queued : undefined;
-            if (queued !== undefined) { this.ratingSync = { kind: "writing" }; return this.sendRatings(queued.score); }
             this.ratingSync = { kind: "idle" };
             this.showRating(this.confirmedRating);
             this.changed();
@@ -566,7 +577,7 @@ export class DetailsState {
         if (this.detail.id === previous.detail.id) {
             for (const [kind, change] of previous.changes) if (change.held === true) this.changes.set(kind, { target: change.target, pending: false, failed: true, ...(this.presentsAlerts ? { held: true as const } : {}) });
             if (this.presentsAlerts && (previous.ratingSync.kind === "held" || previous.ratingSync.kind === "reloading")) this.ratingSync = { kind: "held" };
-            if (previous.ratingSync.kind === "writing" && previous.ratingWrite !== undefined) this.followRatingWrite(previous, previous.ratingWrite);
+            if (previous.ratingSync.kind === "writing") this.followRatingWrite(previous.ratingLead ?? previous);
         }
         if (this.detail.versions.some(file => file.fileId === previous.failedPlay?.fileId)) this.failedPlay = previous.failedPlay;
         this.previousNextEpisodeState = previous.nextEpisodeState;
