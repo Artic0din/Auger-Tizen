@@ -25,7 +25,7 @@ export async function readSectionCatalog(
     let target = append ? items.length + LOAD_MORE_LEAD : Math.max(LOAD_MORE_LEAD, previous?.page.items.length ?? 0);
     let totalExact = !append || previous?.page.totalExact === true;
     let restarted = false;
-    let pagesRead = 0;
+    let thinPages = 0;
     for (;;) {
         if (signal.aborted) throw new ApiError({ kind: "aborted" });
         if (cursor !== undefined) {
@@ -43,7 +43,7 @@ export async function readSectionCatalog(
                 cursors = new Set();
                 items = [];
                 initialCount = 0;
-                pagesRead = 0;
+                thinPages = 0;
                 totalExact = true;
                 target = Math.max(LOAD_MORE_LEAD, previous?.page.items.length ?? 0);
                 continue;
@@ -55,7 +55,7 @@ export async function readSectionCatalog(
             throw error;
         }
         if (signal.aborted) throw new ApiError({ kind: "aborted" });
-        pagesRead++;
+        if (page.items.length < LOAD_MORE_LEAD) thinPages++;
         totalExact = totalExact && page.totalExact;
         const seen = new Set(items.map(card => card.id));
         for (const card of page.items) {
@@ -65,7 +65,7 @@ export async function readSectionCatalog(
         }
         cursor = page.nextCursor;
         if (cursor !== undefined && cursors.has(cursor)) throw new ApiError({ kind: "invalid_response", path: "catalog.page.next_cursor" });
-        if (cursor === undefined || items.length >= target || (pagesRead >= MAX_THIN_PAGES && items.length > initialCount)) {
+        if (cursor === undefined || items.length >= target || (thinPages >= MAX_THIN_PAGES && items.length > initialCount)) {
             return { page: { ...page, items, totalExact }, cursors, unavailable: false };
         }
     }

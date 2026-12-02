@@ -45,6 +45,24 @@ test("thin pages stop after four reads once visible cards have arrived", async (
     assert.equal(result.page.nextCursor, "next-4");
 });
 
+test("refreshing a five-page full section restores all five pages without tripping the thin-page cap", async () => {
+    const batch = (index: number): string[] => Array.from({ length: 6 }, (_, offset) => `m${index}-${offset}`);
+    const previous = {
+        page: page(Array.from({ length: 30 }, (_, index) => `old-${index}`), "p5"),
+        cursors: new Set(["p1", "p2", "p3", "p4"]),
+        unavailable: false,
+    };
+    const calls: (string | undefined)[] = [];
+    const result = await readSectionCatalog(previous, false, async cursor => {
+        calls.push(cursor);
+        const index = calls.length;
+        return page(batch(index), index < 6 ? `p${index}` : undefined);
+    }, signal());
+    assert.deepEqual(calls, [undefined, "p1", "p2", "p3", "p4"]);
+    assert.equal(result.page.items.length, 30);
+    assert.equal(result.page.nextCursor, "p5");
+});
+
 test("duplicate-only pages cannot stall the load-more trigger", async () => {
     const before = await readSectionCatalog(undefined, false, async () => page(["a", "b", "c", "d", "e", "f"], "second"), signal());
     const calls: (string | undefined)[] = [];

@@ -2013,8 +2013,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
      * The page reads its titles by collection id, so a library the viewer cannot list stands in by id alone.
      */
     const openCollection = (card: SectionCollectionCard, page: UserLibrary | undefined): void => {
-        const knownNonAudiobook = page !== undefined && page.id === card.libraryId && page.type !== "audiobooks";
-        if (!allowAudiobooks && card.source === "library" && card.libraryId !== undefined && !knownNonAudiobook && (!librariesKnown() || audiobookLibraryIds().has(card.libraryId))) return;
+        if (!allowAudiobooks && card.source === "library" && card.libraryId !== undefined && audiobookLibraryIds().has(card.libraryId)) return;
         const personal = card.source === "user";
         const libraryId = card.libraryId ?? "";
         const library: UserLibrary = personal ? NO_LIBRARY : page?.id === libraryId ? page : serverLibrary(libraryId) ?? { id: libraryId, name: "", type: "unknown", sortOrder: 0 };

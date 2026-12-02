@@ -561,6 +561,7 @@ test("hidden audiobooks withhold unknown Home library collections until librarie
         const userCollection = { id: "u-mix", source: "user", title: "Shared List", item_count: 61 };
         household.sections.push(
             { id: "mixed-two", sectionType: "continue_watching", title: "Mixed Two", items: ["movie:m0001", "audiobook:dune"], totalCount: 2 },
+            { id: "nu-dismiss", sectionType: "next_up", title: "Next Up Dismiss", items: ["episode:s1e12"] },
             { id: "audio-colls", sectionType: "collection_posters", title: "Audio Collections Only", items: [], collections: [audioCollection] },
             { id: "mixed-colls", sectionType: "collection_posters", title: "Mixed Collections", items: [], collections: [audioCollection, movieCollection, userCollection] },
         );
@@ -571,6 +572,10 @@ test("hidden audiobooks withhold unknown Home library collections until librarie
         const route = catalog.route.bind(catalog);
         catalog.route = (method, path, profile, body) => {
             const pathname = new URL(path, "https://fake.invalid").pathname;
+            if (method === "PUT" && pathname.startsWith("/home/dismissals/")) {
+                household.sections = household.sections.filter(section => section.id !== "nu-dismiss");
+                return { status: 204 };
+            }
             if (pathname === "/catalog/items/movie%3Am0001/collections") {
                 return {
                     status: 200,
@@ -610,10 +615,25 @@ test("hidden audiobooks withhold unknown Home library collections until librarie
         assert.equal(await tv.page.locator('[data-focus="collection:library:c-movies"]').count(), 0, "unknown library collection waits for library metadata");
         assert.equal(await tv.page.getByText("Audio Collections Only", { exact: true }).count(), 0);
 
+        // Dismiss a Next Up card while /user/libraries is still held, holding the follow-up /home/sections reread
+        // so releasing /user/libraries proves pendingHomeSections itself kept the dismissal.
+        const rereadSections = tv.fake.hold("/home/sections", true);
+        const rereadLibraries = tv.fake.hold("/user/libraries", true);
+        await tv.page.locator('[data-section="nu-dismiss"] [data-focus="episode:s1e12"]').focus();
+        await tv.down(ENTER);
+        await tv.jump(650);
+        await tv.up(ENTER);
+        await tv.page.getByRole("menu").waitFor();
+        await tv.page.getByRole("menu").getByRole("menuitem", { name: "Remove from Next Up" }).click();
+        await tv.eventually(async () => await tv.page.locator('[data-section="nu-dismiss"] [data-focus="episode:s1e12"]').count() === 0, "dismissed card leaves Next Up before libraries load");
+
         librariesHold.release();
+        rereadLibraries.release();
         await tv.page.locator('[data-view="home"] [data-focus="collection:library:c-movies"]').waitFor();
+        assert.equal(await tv.page.locator('[data-section="nu-dismiss"] [data-focus="episode:s1e12"]').count(), 0, "dismissed card stays removed after late library metadata restores pending Home collections");
         assert.equal(await tv.page.locator('[data-view="home"] [data-focus="collection:library:c-audio"]').count(), 0, "audiobook library collection stays hidden on Home");
         assert.equal(await tv.page.getByText("Audio Collections Only", { exact: true }).count(), 0);
+        rereadSections.release();
 
         // Open the multi-page mixed user collection: page 0 drops 1 audiobook (59+ items), page 1 shows 60 items (not 61).
         await tv.page.locator('[data-view="home"] [data-focus="collection:user:u-mix"]').click();
