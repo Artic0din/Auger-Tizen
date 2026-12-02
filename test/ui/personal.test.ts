@@ -286,7 +286,7 @@ test("History count uses exact totals and ignores server estimates", async () =>
 });
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser.close(); });
-async function setup(record = false, poster: boolean | "compact" = false, configure?: (tv: Tv) => void): Promise<{ tv: Tv; catalog: PersonalCatalog }> {
+async function setup(record = false, poster: boolean | "compact" = false, configure?: (tv: Tv) => void, allowAudiobooks = false): Promise<{ tv: Tv; catalog: PersonalCatalog }> {
     const tv = await openTv(browser, { app: "browse", ...(!record || process.env.PERSONAL_VIDEO === undefined ? {} : { video: process.env.PERSONAL_VIDEO }) });
     const catalog = new PersonalCatalog();
     tv.fake.catalog = catalog;
@@ -299,7 +299,7 @@ async function setup(record = false, poster: boolean | "compact" = false, config
     await tv.jump(5000);
     await tv.eventually(async () => await tv.page.evaluate(() => window.browseHarness.loginPhase === "signed_in"), "login");
     await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
-    await tv.page.evaluate(() => window.browseHarness.mount());
+    await tv.page.evaluate(allow => { window.browseHarness.allowAudiobooks = allow; window.browseHarness.mount(); }, allowAudiobooks);
     await tv.page.locator('[data-view="home"]').waitFor();
     return { tv, catalog };
 }
@@ -972,12 +972,24 @@ test("Watchlist and Favorites read without /capabilities/personal-lists, recover
     } finally { await tv.page.context().close(); }
 });
 
+for (const allowAudiobooks of [false, true]) test(`History ${allowAudiobooks ? "shows" : "drops"} an audiobook the server returns ${allowAudiobooks ? "with" : "without"} allowAudiobooks (#1079)`, async () => {
+    const { tv, catalog } = await setup(false, false, active => {
+        (active.fake.catalog as PersonalCatalog).add({ id: "audiobook:ab1", type: "audiobook", title: "Northern Drift", libraryId: "14", year: 2024 });
+    }, allowAudiobooks);
+    try {
+        const body = catalog.route("POST", "/catalog/query", "p-owner", { source: "history", limit: 60 })?.body as Record<string, unknown>;
+        const book = catalog.route("GET", `/catalog/items/${encodeURIComponent("audiobook:ab1")}`, "p-owner")?.body;
+        catalog.pageReplies.push({ status: 200, body: { ...body, items: [book, ...(body.items as unknown[])] } });
+        await openList(tv, "history");
+        assert.equal(await tv.page.locator('[data-view="personal:history"] [data-focus="audiobook:ab1"]').count(), allowAudiobooks ? 1 : 0);
+    } finally { await tv.page.context().close(); }
+});
 test("Favorites adds an Audiobooks filter with book.closed empty state when audiobooks are enabled", async () => {
     const { tv, catalog } = await setup(false, false, active => {
         const fakeCatalog = active.fake.catalog as PersonalCatalog;
         fakeCatalog.add({ id: "audiobook:ab1", type: "audiobook", title: "Northern Drift", libraryId: "14", year: 2024 });
         fakeCatalog.excluded.add("audiobook:ab1");
-    });
+    }, true);
     try {
         // With Show Audiobooks off, only Movies and TV Shows appear in Favorites.
         await openList(tv, "favorites");
@@ -1117,7 +1129,7 @@ test("delayed library load adds Audiobooks filter without dropping Favorites gri
         const index = ownerLibraries.findIndex(library => library.type === "audiobooks");
         assert.ok(index >= 0);
         removedAudiobookLibrary = ownerLibraries.splice(index, 1);
-    });
+    }, true);
     try {
         await tv.page.locator('[data-focus="profiles"]').click();
         await tv.page.locator('[data-focus="settings"]').click();

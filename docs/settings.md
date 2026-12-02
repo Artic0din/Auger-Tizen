@@ -259,6 +259,11 @@ A replayed drop lands beside the rows it was dropped between, as Apple's `applyi
 
 ## Show Audiobooks
 
+The Samsung TV app hides audiobooks.
+Browse leaves its `allowAudiobooks` option off, so Settings shows no TOP MENU section, no audiobook library under Customize Rows, and no Audiobooks skip intervals in Playback.
+A stored `nav.show_audiobooks` choice is ignored.
+The audiobook code stays in place behind that option, which only its tests turn on; the rest of this section describes it.
+
 General ends with Apple's TOP MENU section: a Show Audiobooks switch and the footer `Adds an Audiobooks tab when an audiobook library is available.` (`TVGeneralSettingsView.swift`).
 `nav.show_audiobooks` is `client_local`, default off.
 The choice is stored on this TV for the current server, account and profile, and is never sent to the server, as Apple's `AppNavPreferences` does.

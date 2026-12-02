@@ -136,7 +136,10 @@ export function resultsView(route: Extract<Route, { kind: "libraryResults" }>, g
             button.element.setAttribute("aria-busy", String(shuffle?.starting === true));
         }
         const page = route.pages.page;
-        const count = page?.totalExact && page.total !== undefined && page.nextCursor === undefined ? page.total : route.pages.index * 60 + (page?.items.length ?? 0);
+        const prior = route.pages.counts !== undefined && route.pages.counts.length >= route.pages.index
+            ? route.pages.counts.slice(0, route.pages.index).reduce((sum, n) => sum + n, 0)
+            : route.pages.index * 60;
+        const count = page?.totalExact && page.total !== undefined && page.nextCursor === undefined ? page.total : prior + (page?.items.length ?? 0);
         const more = page?.nextCursor !== undefined;
         const controls = button === undefined ? [] : [button];
         const actions = zoneNode("browse-actions collection-detail-actions", controls);

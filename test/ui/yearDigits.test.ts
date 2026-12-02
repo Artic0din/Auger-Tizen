@@ -143,7 +143,7 @@ test("in Arabic an audiobook's credits line and its narration rows read their ye
         await tv.jump(5000);
         await tv.eventually(() => tv.page.evaluate(() => window.browseHarness.loginPhase === "signed_in"), "login");
         await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
-        await tv.page.evaluate(() => window.browseHarness.mount(true));
+        await tv.page.evaluate(() => { window.browseHarness.allowAudiobooks = true; window.browseHarness.mount(true); });
         await tv.page.locator('[data-view="home"]').waitFor();
         await tv.eventually(async () => await tv.page.evaluate(() => document.documentElement.getAttribute("lang")) === "ar", "ar language applied");
         await afterPaint(tv);

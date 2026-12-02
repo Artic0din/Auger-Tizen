@@ -24,12 +24,13 @@ The TV interface follows the [Skyline design guide](https://github.com/Silo-Serv
 - Supported media keys (Play/Pause, Play, Pause, Stop, Rewind, Fast Forward) register independently; Enter works on every remote.
 - Player Up focuses visible transport controls. Left and Right preview a seek without changing playback; Enter commits the source position and Back cancels.
 - Rewind, Fast Forward, transport buttons, and Left/Right previews use the Profile's separate saved video skip intervals (defaulting to 10 s back and 30 s forward on supported Servers; 10 s each way on unsupported Servers).
-- The Skyline bar groups visible Libraries into Movies, Series, and opt-in Audiobooks tabs (alongside Home, For You, and Calendar roots) with anchored Library and Profile menus, remembering Library scope per Server, Profile, and content type ([Skyline browse shell](features/skyline-browse-shell.md)).
+- The Skyline bar groups visible Libraries into Movies and Series tabs (alongside Home, For You, and Calendar roots) with anchored Library and Profile menus, remembering Library scope per Server, Profile, and content type ([Skyline browse shell](features/skyline-browse-shell.md)).
 - Card focus updates the passive preview without fetching details; scrolling retargets immediately and honors Reduced Motion.
 
 ## Playback and recovery
 
 - Sidecar text subtitles (WebVTT, SRT, and ASS/SSA dialogue text) render in an app overlay; embedded bitmap subtitles are unclaimed. A failed subtitle file shows "Subtitle data couldn't be loaded. Turn subtitles off and on to retry." until the track loads or changes.
+- Audiobooks are hidden: no Audiobooks tab, Search or Favorites filter, audiobook Settings, or audiobook card in any row or grid. The audiobook code below stays behind Browse's `allowAudiobooks` option, which the app leaves off ([Show Audiobooks](settings.md#show-audiobooks)).
 - Audiobook playback continues when minimized with Back, returns through the top-bar Now Playing shortcut or the book's Detail page without creating a second session, suppresses Detail theme music while active, and stops cleanly before video playback opens AVPlay or when profiles switch.
 - The Server burns embedded subtitles into video when Transcode is allowed.
 - Movie and episode Details persist explicit audio and subtitle choices on the Server (`PUT /audio-prefs/{key}`, `PUT /subtitle-prefs/{key}`) and clear them on Auto (`DELETE`); version selection remains visit-only and pins its source through playback ([preplay behavior](features/skyline-browse-shell.md#preplay-audio-subtitles-and-resume)).

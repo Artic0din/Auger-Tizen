@@ -46,6 +46,8 @@ async function setupApp(setup?: (rig: Rig) => void): Promise<Rig> {
     setup?.(rig);
 
     await tv.page.emulateMedia({ reducedMotion: "reduce" });
+    // The app hides audiobooks; these tests mount it with the opt-in that keeps the audiobook code reachable.
+    await tv.page.evaluate(() => window.appHarness.mount(true, true));
     await tv.page.fill("#signin-address", "silo.example.test");
     await tv.page.getByRole("button", { name: "Connect", exact: true }).click();
     await tv.page.locator('[data-screen="code"]').waitFor();
