@@ -42,6 +42,10 @@ export interface Pages {
     index: number;
     /** cursors[i] opens page i; page 0 has none. */
     cursors: (string | undefined)[];
+    /** Visible item counts per page index, carried across cursor turns when client-side filtering strips items. */
+    counts?: number[];
+    /** True once any visited page in this cursor sequence had an inexact total. */
+    inexact?: boolean;
 }
 
 export type RouteData =
@@ -78,7 +82,7 @@ export function newRoute(data: RouteData): Route {
 }
 
 export function newPages(): Pages {
-    return { page: undefined, index: 0, cursors: [undefined] };
+    return { page: undefined, index: 0, cursors: [undefined], counts: [], inexact: false };
 }
 
 export function hasData(current: Route): boolean {

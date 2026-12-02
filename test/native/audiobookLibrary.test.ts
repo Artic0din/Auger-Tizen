@@ -138,6 +138,13 @@ test("hidden audiobooks leave rows and pages without audiobook cards, dropping o
         ["mixed-collections", [], undefined, ["c2", "c3"]],
     ]);
     assert.equal(shown[2], untouched, "a row with no audiobook is passed through");
+    const withheld = withoutAudiobookRows([
+        row("audio-collections", [], { sectionType: "collection_posters", collections: [audioCollection] }),
+        row("mixed-collections", [], { sectionType: "collection_posters", collections: [audioCollection, movieCollection, userCollection] }),
+    ], new Set(), true);
+    assert.deepEqual(withheld.map(section => [section.id, section.collections?.map(c => c.id)]), [
+        ["mixed-collections", ["c3"]],
+    ], "unknown library collections stay hidden until library metadata arrives, while personal collections remain");
     const page = { items: [book, movie], nextCursor: "n", total: 2, totalExact: true };
     assert.deepEqual(withoutAudiobookCards(page), { items: [movie], nextCursor: "n", total: 2, totalExact: false });
     const videoPage = { ...page, items: [movie] };

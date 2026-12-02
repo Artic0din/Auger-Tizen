@@ -3,6 +3,7 @@ import type { Card, CatalogPage } from "../contracts/v2/catalog.ts";
 
 const SECTION_PAGE_SIZE = 60;
 const LOAD_MORE_LEAD = 6;
+const MAX_THIN_PAGES = 4;
 
 export interface SectionSnapshot {
     readonly page: CatalogPage;
@@ -18,11 +19,13 @@ export async function readSectionCatalog(
     signal: AbortSignal,
 ): Promise<SectionSnapshot> {
     let items: Card[] = append ? [...(previous?.page.items ?? [])] : [];
+    let initialCount = items.length;
     let cursor = append ? previous?.page.nextCursor : undefined;
     let cursors = new Set(append ? previous?.cursors : undefined);
     let target = append ? items.length + LOAD_MORE_LEAD : Math.max(LOAD_MORE_LEAD, previous?.page.items.length ?? 0);
     let totalExact = !append || previous?.page.totalExact === true;
     let restarted = false;
+    let pagesRead = 0;
     for (;;) {
         if (signal.aborted) throw new ApiError({ kind: "aborted" });
         if (cursor !== undefined) {
@@ -39,6 +42,8 @@ export async function readSectionCatalog(
                 cursor = undefined;
                 cursors = new Set();
                 items = [];
+                initialCount = 0;
+                pagesRead = 0;
                 totalExact = true;
                 target = Math.max(LOAD_MORE_LEAD, previous?.page.items.length ?? 0);
                 continue;
@@ -50,6 +55,7 @@ export async function readSectionCatalog(
             throw error;
         }
         if (signal.aborted) throw new ApiError({ kind: "aborted" });
+        pagesRead++;
         totalExact = totalExact && page.totalExact;
         const seen = new Set(items.map(card => card.id));
         for (const card of page.items) {
@@ -59,7 +65,7 @@ export async function readSectionCatalog(
         }
         cursor = page.nextCursor;
         if (cursor !== undefined && cursors.has(cursor)) throw new ApiError({ kind: "invalid_response", path: "catalog.page.next_cursor" });
-        if (cursor === undefined || items.length >= target) {
+        if (cursor === undefined || items.length >= target || (pagesRead >= MAX_THIN_PAGES && items.length > initialCount)) {
             return { page: { ...page, items, totalExact }, cursors, unavailable: false };
         }
     }

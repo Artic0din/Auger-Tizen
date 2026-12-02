@@ -41,15 +41,20 @@ export function withoutAudiobookCards<P extends CatalogPage>(page: P): P {
 /**
  * Rows without audiobook cards or audiobook-library collections. A row left empty by that is dropped;
  * a row the server sent empty stays. Stripping items adjusts `totalCount` so mixed rows do not grow a
- * false Explore all card or stale count.
+ * false Explore all card or stale count. When `hideUnknownLibraryCollections` is true (before library
+ * metadata has loaded), library-sourced collections are withheld until their library type is known.
  */
-export function withoutAudiobookRows<S extends HomeSection>(sections: readonly S[], audiobookLibraryIds: ReadonlySet<string> = NO_AUDIOBOOK_LIBRARIES): S[] {
+export function withoutAudiobookRows<S extends HomeSection>(
+    sections: readonly S[],
+    audiobookLibraryIds: ReadonlySet<string> = NO_AUDIOBOOK_LIBRARIES,
+    hideUnknownLibraryCollections = false,
+): S[] {
     return sections.flatMap(section => {
         const items = section.items.filter(card => card.type !== "audiobook");
         const itemsChanged = items.length !== section.items.length;
-        const collections = section.collections === undefined || audiobookLibraryIds.size === 0
+        const collections = section.collections === undefined || (!hideUnknownLibraryCollections && audiobookLibraryIds.size === 0)
             ? section.collections
-            : section.collections.filter(card => !isAudiobookLibraryCollection(card, audiobookLibraryIds));
+            : section.collections.filter(card => !(hideUnknownLibraryCollections && card.source === "library") && !isAudiobookLibraryCollection(card, audiobookLibraryIds));
         const collectionsChanged = collections !== undefined && section.collections !== undefined && collections.length !== section.collections.length;
         if (!itemsChanged && !collectionsChanged) return [section];
         if (items.length === 0 && (collections?.length ?? 0) === 0) return [];

@@ -33,6 +33,18 @@ test("a section starts with 60 and reads thin pages until six cards arrive", asy
     assert.equal(result.page.nextCursor, "third");
 });
 
+test("thin pages stop after four reads once visible cards have arrived", async () => {
+    const calls: (string | undefined)[] = [];
+    const result = await readSectionCatalog(undefined, false, async cursor => {
+        calls.push(cursor);
+        const index = calls.length;
+        return page(index === 1 ? ["a"] : [], `next-${index}`);
+    }, signal());
+    assert.deepEqual(calls, [undefined, "next-1", "next-2", "next-3"]);
+    assert.deepEqual(result.page.items.map(item => item.id), ["a"]);
+    assert.equal(result.page.nextCursor, "next-4");
+});
+
 test("duplicate-only pages cannot stall the load-more trigger", async () => {
     const before = await readSectionCatalog(undefined, false, async () => page(["a", "b", "c", "d", "e", "f"], "second"), signal());
     const calls: (string | undefined)[] = [];

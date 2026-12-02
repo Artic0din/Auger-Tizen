@@ -549,48 +549,90 @@ for (const allowAudiobooks of [false, true]) audiobookTest(`For You ${allowAudio
     assert.equal(await tv.page.locator('.browse [data-focus^="audiobook:"]').count() > 0, allowAudiobooks, "audiobook cards");
 }, audiobookRecommendations, allowAudiobooks);
 
-audiobookTest("hidden audiobooks drop stale mixed-row Explore All, audiobook library collection rows, and Details collection audiobook previews (#1079)", async tv => {
-    await tv.page.locator('[data-section="mixed-two"] [data-focus="movie:m0001"]').waitFor();
-    assert.equal(await tv.page.locator('[data-section="mixed-two"] [data-focus^="audiobook:"]').count(), 0);
-    assert.equal(await tv.page.locator('[data-section="mixed-two"] [data-focus="expand:mixed-two"]').count(), 0, "stripped mixed row does not spawn a false Explore all card");
-    await tv.eventually(async () => await tv.page.getByText("Audio Collections Only", { exact: true }).count() === 0, "audiobook-library-only collection row is removed once libraries load");
-    assert.equal(await tv.page.locator('[data-focus="collection:library:c-audio"]').count(), 0, "audiobook library collection card is hidden");
-    assert.equal(await tv.page.locator('[data-focus="collection:library:c-movies"]').count(), 1, "video library collection card stays");
+test("hidden audiobooks withhold unknown Home library collections until libraries load, and count multi-page collections accurately (#1079)", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    try {
+        const catalog = new FakeAudiobooks();
+        catalog.searchCapabilities = { ...catalog.searchCapabilities, item_collections: true };
+        const household = catalog.households.get("p-owner");
+        assert.ok(household !== undefined);
+        const audioCollection = { id: "c-audio", source: "library", title: "Book Series", item_count: 3, library_id: "14" };
+        const movieCollection = { id: "c-movies", source: "library", title: "Film Series", item_count: 2, library_id: "12" };
+        const userCollection = { id: "u-mix", source: "user", title: "Shared List", item_count: 61 };
+        household.sections.push(
+            { id: "mixed-two", sectionType: "continue_watching", title: "Mixed Two", items: ["movie:m0001", "audiobook:dune"], totalCount: 2 },
+            { id: "audio-colls", sectionType: "collection_posters", title: "Audio Collections Only", items: [], collections: [audioCollection] },
+            { id: "mixed-colls", sectionType: "collection_posters", title: "Mixed Collections", items: [], collections: [audioCollection, movieCollection, userCollection] },
+        );
+        const page0Items = [
+            { content_id: "audiobook:dune", type: "audiobook", title: "Dune" },
+            ...Array.from({ length: 59 }, (_, index) => ({ content_id: `movie:m${String(index + 1).padStart(4, "0")}`, type: "movie", title: `Movie ${index + 1}` })),
+        ];
+        const route = catalog.route.bind(catalog);
+        catalog.route = (method, path, profile, body) => {
+            const pathname = new URL(path, "https://fake.invalid").pathname;
+            if (pathname === "/catalog/items/movie%3Am0001/collections") {
+                return {
+                    status: 200,
+                    body: {
+                        items: [userCollection],
+                        preview_items: [
+                            { content_id: "audiobook:dune", type: "audiobook", title: "Dune" },
+                            { content_id: "movie:m0002", type: "movie", title: "Movie 0002" },
+                        ],
+                    },
+                };
+            }
+            if (method === "POST" && pathname === "/catalog/query" && body?.source === "user_collection" && body?.collection_id === "u-mix") {
+                return body.cursor === "p2"
+                    ? { status: 200, body: { window_cursor: "u-mix", items: [{ content_id: "movie:m0061", type: "movie", title: "Movie 61" }], total: 61, total_exact: true, page: { has_more: false } } }
+                    : { status: 200, body: { window_cursor: "u-mix", items: page0Items, total: 61, total_exact: true, page: { has_more: true, next_cursor: "p2" } } };
+            }
+            return route(method, path, profile, body);
+        };
+        tv.fake.catalog = catalog;
+        await tv.page.emulateMedia({ reducedMotion: "reduce" });
+        await tv.page.evaluate(() => window.browseHarness.connect());
+        await tv.eventually(async () => tv.fake.devices.size > 0, "a device code");
+        tv.fake.approve([...tv.fake.devices.keys()][0] ?? "");
+        await tv.jump(5000);
+        await tv.eventually(async () => (await tv.page.evaluate(() => window.browseHarness.loginPhase)) === "signed_in", "sign-in");
+        assert.equal(await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner")), "selected");
 
-    await tv.page.locator('[data-section="mixed-two"] [data-focus="movie:m0001"]').click();
-    await tv.page.locator('[data-detail-section="collections"]').waitFor();
-    assert.equal(await tv.page.locator('[data-detail-section="collections"] [data-focus^="audiobook:"]').count(), 0, "audiobook preview cards stay out of Details collection rows");
-    assert.equal(await tv.page.locator('[data-detail-section="collections"] [data-focus="movie:m0002"]').count(), 1, "video preview card stays in Details collection row");
-}, catalog => {
-    catalog.searchCapabilities = { ...catalog.searchCapabilities, item_collections: true };
-    const household = catalog.households.get("p-owner");
-    assert.ok(household !== undefined);
-    household.sections.push(
-        { id: "mixed-two", sectionType: "continue_watching", title: "Mixed Two", items: ["movie:m0001", "audiobook:dune"], totalCount: 2 },
-        { id: "audio-colls", sectionType: "collection_posters", title: "Audio Collections Only", items: [], collections: [{ id: "c-audio", source: "library", title: "Book Series", item_count: 3, library_id: "14" }] },
-        { id: "mixed-colls", sectionType: "collection_posters", title: "Mixed Collections", items: [], collections: [
-            { id: "c-audio", source: "library", title: "Book Series", item_count: 3, library_id: "14" },
-            { id: "c-movies", source: "library", title: "Film Series", item_count: 2, library_id: "12" },
-        ] },
-    );
-    const route = catalog.route.bind(catalog);
-    catalog.route = (method, path, profile, body) => {
-        const pathname = new URL(path, "https://fake.invalid").pathname;
-        if (pathname === "/catalog/items/movie%3Am0001/collections") {
-            return {
-                status: 200,
-                body: {
-                    items: [{ id: "u-mix", source: "user", title: "Shared List", item_count: 2 }],
-                    preview_items: [
-                        { content_id: "audiobook:dune", type: "audiobook", title: "Dune" },
-                        { content_id: "movie:m0002", type: "movie", title: "Movie 0002" },
-                    ],
-                },
-            };
-        }
-        return route(method, path, profile, body);
-    };
-}, false);
+        // Hold /user/libraries so Home renders before library types are known.
+        const librariesHold = tv.fake.hold("/user/libraries", true);
+        await tv.page.evaluate(() => { window.browseHarness.allowAudiobooks = false; window.browseHarness.mount(); });
+        await tv.page.locator('[data-section="mixed-two"] [data-focus="movie:m0001"]').waitFor();
+        assert.equal(await tv.page.locator('[data-section="mixed-two"] [data-focus^="audiobook:"]').count(), 0);
+        assert.equal(await tv.page.locator('[data-section="mixed-two"] [data-focus="expand:mixed-two"]').count(), 0, "stripped mixed row does not spawn a false Explore all card");
+        assert.equal(await tv.page.locator('[data-focus="collection:user:u-mix"]').count(), 1, "personal collection renders immediately");
+        assert.equal(await tv.page.locator('[data-focus="collection:library:c-audio"]').count(), 0, "audiobook library collection is never shown before libraries load");
+        assert.equal(await tv.page.locator('[data-focus="collection:library:c-movies"]').count(), 0, "unknown library collection waits for library metadata");
+        assert.equal(await tv.page.getByText("Audio Collections Only", { exact: true }).count(), 0);
+
+        librariesHold.release();
+        await tv.page.locator('[data-view="home"] [data-focus="collection:library:c-movies"]').waitFor();
+        assert.equal(await tv.page.locator('[data-view="home"] [data-focus="collection:library:c-audio"]').count(), 0, "audiobook library collection stays hidden on Home");
+        assert.equal(await tv.page.getByText("Audio Collections Only", { exact: true }).count(), 0);
+
+        // Open the multi-page mixed user collection: page 0 drops 1 audiobook (59+ items), page 1 shows 60 items (not 61).
+        await tv.page.locator('[data-view="home"] [data-focus="collection:user:u-mix"]').click();
+        await tv.page.locator('.collection-detail-actions .browse-text').waitFor();
+        assert.equal(await tv.page.locator('.collection-detail-actions .browse-text').innerText(), "59+ items");
+        await tv.page.locator('[data-focus="next"]').click();
+        await tv.eventually(async () => (await tv.page.locator('.collection-detail-actions .browse-text').innerText()) === "60 items", "later collection page counts actual visible items");
+        await tv.remote(BACK);
+        await showing(tv, "home");
+
+        await tv.page.locator('[data-section="mixed-two"] [data-focus="movie:m0001"]').click();
+        await tv.page.locator('[data-detail-section="collections"]').waitFor();
+        assert.equal(await tv.page.locator('[data-detail-section="collections"] [data-focus^="audiobook:"]').count(), 0, "audiobook preview cards stay out of Details collection rows");
+        assert.equal(await tv.page.locator('[data-detail-section="collections"] [data-focus="movie:m0002"]').count(), 1, "video preview card stays in Details collection row");
+        assert.deepEqual(tv.console, [], "the page logs nothing");
+    } finally {
+        await tv.page.context().close();
+    }
+});
 
 audiobookTest("with Show Audiobooks off, Search offers no Audiobooks filter and keeps to a video scope", async tv => {
     await tv.page.locator('[data-focus="search"]').click();
