@@ -66,8 +66,8 @@ export class FakeSettings {
         if (pathname === "/settings/contract/capabilities") return { status: 200, body: { api_version: 1, revision: "opaque-24", manifest_revision: this.revision, state: "available", allowed: this.allowed, scopes: this.scopes, supports_batched_effective: this.supportsBatchedEffective, supports_atomic_shortcuts: this.supportsAtomicShortcuts, client_families: this.clientFamilies } };
         if (pathname === "/settings/contract") {
             const contract = fixture("settings_contract_ok");
-            // A server at revision N serves a contract of at least N, as the client requires.
-            contract.revision = Math.max(Number(contract.revision), this.revision);
+            // A server at revision N serves its contract and values at revision N.
+            contract.revision = this.revision;
             if (this.remainingRows && Array.isArray(contract.definitions)) {
                 const extra = fixture("settings_rows_216");
                 if (Array.isArray(extra.definitions)) {
