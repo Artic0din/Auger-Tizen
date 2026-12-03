@@ -6,6 +6,17 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.26.5] - 2026-12-02
+
+### Fixes
+
+- **Interface**: Hide audiobooks from the Samsung TV app ([#1083](https://github.com/Artic0din/Auger-Tizen/pull/1083), [`1f603f78`](https://github.com/Artic0din/Auger-Tizen/commit/1f603f78))
+
+### Documentation
+
+- **README**: Add Buy Me a Coffee support section and funding config ([#1085](https://github.com/Artic0din/Auger-Tizen/pull/1085), [`6bcfdf75`](https://github.com/Artic0din/Auger-Tizen/commit/6bcfdf75))
+- **Features**: Reconcile FEATURES.md with src and open issues ([#1078](https://github.com/Artic0din/Auger-Tizen/pull/1078), [`cf51b6cb`](https://github.com/Artic0din/Auger-Tizen/commit/cf51b6cb))
+
 ## [0.26.4] - 2026-12-01
 
 ### Fixes

@@ -2669,8 +2669,9 @@ journey("failed detail lookup, episode series backfill, audiobook square cover, 
         if (path.startsWith("/catalog/items/movie%3Am0005")) return problem(500, "internal", "Unavailable");
         return route(method, path, profile, body);
     };
-}, undefined, { beforeMount: tv => {
+}, undefined, { beforeMount: async tv => {
     void tv.page.route("**/art/404-cover.svg", route => route.abort());
+    await tv.page.evaluate(() => { window.browseHarness.allowAudiobooks = true; });
 } });
 
 journey("For You initial loading shows the Auger wordmark and spinner without exposing innerText (#992)", async tv => {

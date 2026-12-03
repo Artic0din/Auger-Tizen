@@ -23,7 +23,7 @@ let exits = 0;
 let exitFails = false;
 const registeredKeys: string[] = [];
 
-const mount = (withPlayer = true): void => {
+const mount = (withPlayer = true, allowAudiobooks = false): void => {
     accountsScreen?.destroy();
     accountsScreen = undefined;
     app?.destroy();
@@ -45,6 +45,7 @@ const mount = (withPlayer = true): void => {
             }
             exits++;
         },
+        ...(allowAudiobooks ? { allowAudiobooks: true } : {}),
     });
 };
 

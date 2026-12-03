@@ -81,7 +81,7 @@ async function failingSave(language: Language, interval: typeof INTERVALS[number
         await tv.jump(5000);
         await tv.eventually(() => tv.page.evaluate(() => window.browseHarness.loginPhase === "signed_in"), "login");
         await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
-        await tv.page.evaluate(() => window.browseHarness.mount(true));
+        await tv.page.evaluate(() => { window.browseHarness.allowAudiobooks = true; window.browseHarness.mount(true); });
         await tv.page.locator('[data-view="home"]').waitFor();
         // The profile menu opens in the language the top bar shows, so wait for the language's file to land.
         if (language !== "en") await tv.eventually(async () => (await tv.page.locator(".skyline-roots [data-focus]").allInnerTexts()).includes(translate("topBar.forYou", undefined, language)), `the ${language} top bar`);
@@ -143,7 +143,7 @@ test("a skip save error shown before the language file lands is translated when 
         await tv.jump(5000);
         await tv.eventually(() => tv.page.evaluate(() => window.browseHarness.loginPhase === "signed_in"), "login");
         await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
-        await tv.page.evaluate(() => window.browseHarness.mount(true));
+        await tv.page.evaluate(() => { window.browseHarness.allowAudiobooks = true; window.browseHarness.mount(true); });
         await tv.page.locator('[data-view="home"]').waitFor();
         await tv.page.locator('[data-focus="profiles"]').focus();
         await tv.page.keyboard.press("Enter");

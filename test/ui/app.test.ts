@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
+import { FakeAudiobooks } from "../native/support/fakeAudiobooks.ts";
 import { FakeCatalog } from "../native/support/fakeCatalog.ts";
 import { FakePlayback } from "../native/support/fakePlayback.ts";
 import { FakeSettings } from "../native/support/fakeSettings.ts";
@@ -63,6 +64,30 @@ appTest("unvisited offline For You uses Apple's centred error", async tv => {
     await tv.page.locator('[data-view="for_you"] .details-failure').waitFor();
     await tv.page.getByRole("button", { name: "Try Again", exact: true }).waitFor();
 });
+
+appTest("the shipped app shows no audiobooks, even with Show Audiobooks stored on for the profile (#1079)", async tv => {
+    tv.fake.catalog = new FakeAudiobooks();
+    await signIn(tv);
+    // The stored choice is keyed by the same server, account and profile as the Home snapshot.
+    await tv.eventually(() => tv.page.evaluate(() => localStorage.getItem("silo.browseSnapshots.v1") !== null), "Home snapshot");
+    await tv.page.evaluate(() => {
+        const scope = (JSON.parse(localStorage.getItem("silo.browseSnapshots.v1") ?? "{}") as { scope: string }).scope;
+        localStorage.setItem(`silo.nav.showAudiobooks:${scope}`, "true");
+    });
+    await tv.page.locator('[data-focus="profiles"]').click();
+    await tv.page.locator('[data-focus="switch-profile"]').click();
+    await tv.page.locator('[data-focus="profile:p-owner"]').click();
+    await tv.page.locator('[data-view="home"], [data-screen="remember-profile"]').first().waitFor();
+    if (await tv.screen() === "remember-profile") await tv.page.locator('[data-focus="ask-every-launch"]').click();
+    await tv.page.locator('[data-view="home"] [data-focus="movie:m0001"]').first().waitFor();
+    assert.ok(await tv.page.evaluate(() => Object.entries(localStorage).some(([key, value]) => key.startsWith("silo.nav.showAudiobooks:") && value === "true")));
+    assert.equal(await tv.page.locator('.skyline-roots [data-focus="audiobooks"]').count(), 0, "no Audiobooks tab");
+    assert.equal(await tv.page.locator('.browse [data-focus^="audiobook:"]').count(), 0, "no audiobook card on Home");
+    await tv.page.locator('[data-focus="profiles"]').click();
+    await tv.page.locator('[data-focus="settings"]').click();
+    await tv.page.locator('[data-focus="customize-rows:home"]').waitFor();
+    assert.equal(await tv.page.locator('[data-focus="show-audiobooks"], [data-focus="customize-rows:14"]').count(), 0, "no Show Audiobooks switch or audiobook library rows");
+}, true);
 
 appTest("cold saved session rejected by the server returns to sign-in", async tv => {
     await signIn(tv, true);

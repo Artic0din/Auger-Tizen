@@ -1256,7 +1256,8 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
                     { header: translate("settings.playback.tvHeader.video"), ids: ["seek-back", "seek-forward"], footer: translate("settings.skipIntervals.footerVideo") },
                     { header: translate("settings.playback.tvHeader.audiobooks"), ids: ["audiobook-seek-back", "audiobook-seek-forward"], footer: translate("settings.skipIntervals.footerAudiobook") },
                 ] as const;
-                for (const group of skipGroups) {
+                // The Audiobooks group shows only where Browse offers audiobooks, which it marks by passing the Show Audiobooks choice.
+                for (const group of actions?.showAudiobooks === undefined ? skipGroups.slice(0, 1) : skipGroups) {
                     const skipRows = group.ids.filter(id => state.definitions.some(def => def.key === PICKER_KEYS[id]));
                     if (skipRows.length === 0) continue;
                     body.appendChild(el("h3", "settings-section-header", group.header));

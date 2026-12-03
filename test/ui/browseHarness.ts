@@ -32,6 +32,8 @@ export interface BrowseHarness {
     offerSwitchServer: boolean;
     /** Offers audiobook playback on the next mount (defaults to true). */
     offerAudiobookPlayback: boolean;
+    /** Mounts with `allowAudiobooks`, as only tests of the hidden audiobook code do (defaults to false, as the app). */
+    allowAudiobooks: boolean;
     lastKeyPrevented: boolean | undefined;
     connect(): Promise<void>;
     selectProfile(id: string, pin?: string): Promise<string>;
@@ -121,6 +123,7 @@ const harness: BrowseHarness = {
     coverBack: undefined,
     offerSwitchServer: false,
     offerAudiobookPlayback: true,
+    allowAudiobooks: false,
     lastKeyPrevented: undefined,
     async connect() {
         const result = await connect("https://silo.example.test", {
@@ -174,6 +177,7 @@ const harness: BrowseHarness = {
             ...(profileName === undefined ? {} : { profileName }),
             publicStorage,
             themeOutput: grant => recordingTheme(grant.url),
+            ...(harness.allowAudiobooks ? { allowAudiobooks: true } : {}),
             onPlay: (request) => {
                 themeEvents.push("player");
                 harness.plays.push(request);
