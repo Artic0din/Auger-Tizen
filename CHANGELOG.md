@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.27.0] - 2026-12-03
+
+### Features
+
+- **Home**: Live refresh Home rows over the events socket ([#1082](https://github.com/Artic0din/Auger-Tizen/pull/1082), [`cd03023b`](https://github.com/Artic0din/Auger-Tizen/commit/cd03023b))
+
 ## [0.26.5] - 2026-12-02
 
 ### Fixes
