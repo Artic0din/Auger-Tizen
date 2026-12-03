@@ -537,6 +537,10 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     let homeLoadInFlight = false;
     let homeLoadToken = 0;
     let homeAccessToken = 0;
+    let pendingHomeRefusal: {
+        readonly error: ApiError;
+        readonly libraries: { readonly all: UserLibrary[]; readonly visible: UserLibrary[] } | undefined;
+    } | undefined;
     const isDocumentVisible = (): boolean => !document.hidden && document.visibilityState === "visible";
     let calendarLibrariesStale = false;
     let homeLibrariesFailed = false;
@@ -591,11 +595,15 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             const origin = menuOrigin;
             menuOrigin = undefined;
             if (!torn && !playing && origin !== undefined && top() === origin.route) {
+                if (origin.route === home && pendingHomeRefusal !== undefined && !isHomeOverlayOpen()) {
+                    notifyHomeOverlayClosed();
+                    return;
+                }
                 origin.route.focus = origin.focus;
                 showRoute(origin.route, origin.focus);
                 render(origin.focus);
             }
-            homeRealtime?.notifyOverlayClosed();
+            notifyHomeOverlayClosed();
         },
         pendingElsewhere: () => detailWork?.pending === true,
         canAlert: () => !torn && !playing && settingsScreen === undefined && !requestMenu.active,
@@ -1441,6 +1449,12 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             return;
         }
         if (isHomeOverlayOpen()) {
+            const sectionsRefused = result.sectionsError instanceof ApiError
+                && (result.sectionsError.status === 403 || result.sectionsError.status === 404);
+            if (sectionsRefused && result.sectionsError instanceof ApiError) {
+                pendingHomeRefusal = { error: result.sectionsError, libraries: result.libraries };
+                return;
+            }
             homeRealtime?.defer({
                 reason: request.reason,
                 refreshLibraries: request.refreshLibraries,
@@ -1466,6 +1480,10 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             && (result.sectionsError.status === 403 || result.sectionsError.status === 404);
         if (result.sections === undefined && result.libraries === undefined && !sectionsRefused) return;
         const focus = host.focused();
+        if (sectionsRefused && result.sectionsError instanceof ApiError) {
+            applyHomeRefusal(result.sectionsError, result.libraries);
+            return;
+        }
         if (result.libraries !== undefined) {
             homeLibrariesFailed = false;
             knownLibrariesLoaded = true;
@@ -1474,19 +1492,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             pendingHomeLibraries = result.libraries.visible;
             shell.update(result.libraries.visible);
         }
-        if (sectionsRefused && result.sectionsError instanceof ApiError) {
-            if (home.kind === "home") {
-                home.data = undefined;
-                home.failure = failureText(result.sectionsError, home) ?? "Something went wrong. Try again.";
-                const state = errorState(result.sectionsError);
-                const body = failureBody(result.sectionsError, home);
-                home.error = body === undefined ? state : { ...state, route: body };
-            }
-            if (result.libraries === undefined) shell.update([]);
-            render();
-            return;
-        }
         if (result.sections !== undefined) {
+            pendingHomeRefusal = undefined;
             const activeLibraries = result.libraries?.visible ?? pendingHomeLibraries ?? (home.kind === "home" ? home.data?.libraries : undefined) ?? [];
             const visibleSections = filterHomeSections(home, result.sections);
             if (home.kind === "home") {
@@ -1515,6 +1522,44 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             else refreshChrome(focus);
         }
     };
+    function applyHomeRefusal(
+        error: ApiError,
+        libraries: { readonly all: UserLibrary[]; readonly visible: UserLibrary[] } | undefined,
+    ): void {
+        pendingHomeRefusal = undefined;
+        if (top() === home) {
+            homeLoadToken++;
+            homeLoadInFlight = false;
+            foreground.abort();
+        }
+        if (libraries !== undefined) {
+            homeLibrariesFailed = false;
+            knownLibrariesLoaded = true;
+            knownAudiobookLibraryIds = new Set(libraries.all.filter(library => library.type === "audiobooks").map(library => library.id));
+            rememberLibraryTabs(libraries.visible);
+            pendingHomeLibraries = libraries.visible;
+            shell.update(libraries.visible);
+        } else {
+            shell.update([]);
+        }
+        if (home.kind === "home") {
+            home.data = undefined;
+            home.failure = failureText(error, home) ?? "Something went wrong. Try again.";
+            const state = errorState(error);
+            const body = failureBody(error, home);
+            home.error = body === undefined ? state : { ...state, route: body };
+        }
+        render();
+    }
+    function notifyHomeOverlayClosed(): void {
+        if (torn) return;
+        if (pendingHomeRefusal !== undefined && !isHomeOverlayOpen() && !playing && top() === home) {
+            const refusal = pendingHomeRefusal;
+            applyHomeRefusal(refusal.error, refusal.libraries);
+            return;
+        }
+        homeRealtime?.notifyOverlayClosed();
+    }
     homeRealtime = new HomeRealtimeCoordinator({
         session,
         clock,
@@ -1536,7 +1581,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         onAccessChanged: () => {
             if (torn) return;
             homeAccessToken++;
-            if (homeLoadInFlight) {
+            if (homeLoadInFlight || top() === home) {
                 homeLoadToken++;
                 homeLoadInFlight = false;
                 foreground.abort();
@@ -1936,6 +1981,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 }, quiet);
                 return;
             case "home": {
+                pendingHomeRefusal = undefined;
                 presentation.ensure();
                 const artworkQuery = homeArtworkQuery(imageCapability, window.devicePixelRatio);
                 if (current.kind === "home") readHomeLibraries(current);
@@ -2272,6 +2318,12 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     const replaceTop = (next: Route): void => { browseStack.replaceTop(next); };
 
     const showRoute = (current: Route, focus: FocusTarget | undefined, arrival: Arrival = "push"): void => {
+        if (current === home && pendingHomeRefusal !== undefined && !isHomeOverlayOpen()) {
+            const refusal = pendingHomeRefusal;
+            syncHomeRealtime();
+            applyHomeRefusal(refusal.error, refusal.libraries);
+            return;
+        }
         if (current.kind === "home" && current.data === undefined) {
             const sections = cache.peek(operations.listHomeSections());
             if (sections !== undefined) {
@@ -2513,11 +2565,11 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             && !(current.kind === "library" && current.discovery?.panel !== undefined) && shuffleFailure?.route !== current) {
             syncOfflineRefresh(current);
             host.updateZones(shell.syncChrome(lastRoot.baseZones), focus);
-            if (!shell.confirmationOpen) homeRealtime?.notifyOverlayClosed();
+            if (!shell.confirmationOpen) notifyHomeOverlayClosed();
             return;
         }
         render(focus);
-        if (!shell.confirmationOpen) homeRealtime?.notifyOverlayClosed();
+        if (!shell.confirmationOpen) notifyHomeOverlayClosed();
     };
 
     const draw = (focus?: FocusTarget): void => {
@@ -2679,7 +2731,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 // Capability loss may have replaced Requests with Home while the menu was open.
                 if (top() === current) render(origin);
                 else render(host.focused());
-                homeRealtime?.notifyOverlayClosed();
+                notifyHomeOverlayClosed();
             },
         });
     };
@@ -2922,7 +2974,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     host.listen();
                 });
                 syncHomeRealtime();
-                homeRealtime?.notifyOverlayClosed();
+                notifyHomeOverlayClosed();
                 const spoilersAfterSettings = episodeSpoilers?.settings;
                 if (spoilersBeforeSettings?.hidesImages !== spoilersAfterSettings?.hidesImages || spoilersBeforeSettings?.hidesOverviews !== spoilersAfterSettings?.hidesOverviews) shell.repaint();
                 probeWatchParty();
@@ -3101,7 +3153,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             if (requestMenu.active) requestMenu.close();
         },
         notifyOverlayClosed() {
-            if (!torn) homeRealtime?.notifyOverlayClosed();
+            notifyHomeOverlayClosed();
         },
     };
 }

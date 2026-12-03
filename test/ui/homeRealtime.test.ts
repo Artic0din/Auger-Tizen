@@ -1470,3 +1470,87 @@ test("explicit 403 refusal on quiet Home sections refresh clears revoked cards i
         await tv.page.context().close();
     }
 });
+
+test("pre-4001 artwork upgrade response cannot erase a newer 403 Home refusal", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        const origRoute = catalog.route.bind(catalog);
+        catalog.route = (method, path, profile, body) => path !== "/images/capabilities" ? origRoute(method, path, profile, body) : {
+            status: 200,
+            body: {
+                revision: "r1", state: "available", allowed: true, param: "image_size",
+                sizes: ["small", "medium", "large", "original"], widths: {}, original_max_width_px: 3840,
+                episode_still_provenance: true, episode_parent_artwork: true, extended_item_artwork: true,
+                season_list_artwork_param: "include_artwork", storage_backend: "local", delivery: "server",
+                slot_width_params: { poster: "poster_width", backdrop: "backdrop_width", logo: "logo_width", still: "still_width", photo: "photo_width" },
+            },
+        };
+        const capHold = tv.fake.hold("/images/capabilities", true);
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+
+        // Release capabilities so upgradeHomeArtwork starts a foreground load(home, ...), and hold that artwork read.
+        const artworkHold = tv.fake.hold("/home/sections", true);
+        const homeBefore = homeReads(tv);
+        capHold.release();
+        await tv.eventually(async () => homeReads(tv) >= homeBefore + 1 && tv.fake.heldReplies === 1, "artwork upgrade read held");
+
+        // Trigger 4001 whose replacement returns 403; release the older artwork 200 afterward.
+        catalog.failNext("/home/sections", problem(403, "forbidden", "Profile access denied"));
+        events.scriptTicket(problem(403, "forbidden", "Profile access denied"));
+        await events.close(tv, 4001, "access_changed", 0);
+        await tv.eventually(async () => await tv.page.locator('[data-view="home:failed"]').count() === 1, "403 error screen rendered");
+
+        artworkHold.release();
+        await tv.eventually(async () => tv.fake.heldReplies === 0 && tv.pendingReplies === 0, "stale artwork response drained");
+        await afterPaint(tv);
+
+        assert.equal(await tv.page.locator('[data-view="home:failed"] [data-focus="retry"]').count(), 1, "403 error screen and Try Again survive stale artwork 200");
+        assert.equal(await tv.page.locator(".home-loading").count(), 0, "no spinner regression");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("403 refusal received while Card Actions is open is preserved and applied on dismissal even if later reads return 500", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+
+        // Start a quiet refresh that will return 403 while Card Actions is open.
+        catalog.failNext("/home/sections", problem(403, "forbidden", "Profile access denied"));
+        const held403 = tv.fake.hold("/home/sections", true);
+        events.scriptTicket(problem(404, "not_found", "Events disabled"));
+        await events.close(tv, 4001, "access_changed", 0);
+        await tv.eventually(async () => tv.fake.heldReplies === 1, "403 quiet refresh held in flight");
+
+        const card = tv.page.locator('[data-section="resume/opaque"] [data-focus="movie:m0001"]');
+        await card.focus();
+        await tv.down(ENTER);
+        await tv.jump(SELECT_HOLD_MS);
+        await tv.up(ENTER);
+        await tv.page.getByRole("menu").waitFor();
+
+        // Release the 403 while the menu is open, and make any subsequent Home read return 500.
+        catalog.failNext("/home/sections", problem(500, "internal", "Follow-up 500"));
+        held403.release();
+        await tv.eventually(async () => tv.fake.heldReplies === 0 && tv.pendingReplies === 0, "403 settled while menu open");
+        assert.equal(await tv.page.getByRole("menu").count(), 1, "Card Actions stays open until viewer dismisses it");
+
+        await tv.remote(BACK);
+        await tv.eventually(async () => await tv.page.getByRole("menu").count() === 0, "Card Actions closed");
+        await afterPaint(tv);
+
+        assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 1, "preserved 403 refusal rendered immediately on dismissal");
+        assert.equal(await tv.page.locator('[data-focus="episode:s1e12"]').count(), 0, "stale cards cleared");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
