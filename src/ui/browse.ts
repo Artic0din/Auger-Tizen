@@ -1264,13 +1264,22 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         rememberedLibraryTabs.set(libraryTabsKey, visible.map(library => ({ ...library })));
     };
     let pendingHomeLibraries: UserLibrary[] | undefined = rememberedLibraryTabs.get(libraryTabsKey)?.map(library => ({ ...library }));
+    let knownHiddenLibraries: readonly string[] | undefined = cache.peek(operations.hiddenLibraries());
     const readVisibleLibraries = (signal: AbortSignal): Promise<{ all: UserLibrary[]; visible: UserLibrary[] }> =>
         Promise.all([
             read(operations.listUserLibraries(), signal),
-            read(operations.hiddenLibraries(), signal).catch((error: unknown) => {
-                if (error instanceof ApiError && !error.aborted) return [];
-                throw error;
-            }),
+            read(operations.hiddenLibraries(), signal).then(
+                hidden => {
+                    knownHiddenLibraries = hidden;
+                    return hidden;
+                },
+                (error: unknown) => {
+                    if (error instanceof ApiError && !error.aborted) {
+                        return knownHiddenLibraries ?? cache.peek(operations.hiddenLibraries()) ?? [];
+                    }
+                    throw error;
+                },
+            ),
         ]).then(([all, hidden]) => ({ all, visible: visibleLibraries(all, hidden) }));
     const readHomeLibraries = (current: Extract<Route, { kind: "home" }>): void => {
         homeLibraries?.abort();
@@ -1389,21 +1398,12 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         if (profileId === undefined) return;
         const loadToken = homeLoadToken;
         const artworkQuery = homeArtworkQuery(imageCapability, window.devicePixelRatio);
+        if (request.refreshLibraries) {
+            homeLibraries?.abort();
+            homeLibraries = undefined;
+        }
         if (request.reason === "access_changed") {
             cache.invalidate();
-        } else if (request.reason === "catalog" || request.reason === "catch_up") {
-            const specs: RequestSpec<unknown>[] = [
-                operations.listHomeSections(),
-                operations.recommendations(),
-                operations.listUserLibraries(),
-                operations.hiddenLibraries(),
-            ];
-            for (const id of request.invalidatedIds ?? []) {
-                specs.push(operations.getCatalogItem(id), operations.listSeriesSeasons(id), operations.getAudiobook(id));
-            }
-            cache.discardMany(specs);
-        } else if (request.reason === "user_state") {
-            cache.discard(operations.listHomeSections());
         }
         let result: {
             readonly sections: HomeSection[] | undefined;
@@ -1433,6 +1433,16 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         }
         if (result.librariesFailed) homeLibrariesFailed = true;
         if (result.sections === undefined && result.libraries === undefined) return;
+        const onlineSections = result.sections !== undefined && !cache.isOffline(operations.listHomeSections());
+        const onlineLibraries = result.libraries !== undefined && !cache.isOffline(operations.listUserLibraries());
+        const onlineRefresh = onlineSections || onlineLibraries;
+        if (onlineRefresh && request.refreshLibraries && request.reason !== "access_changed") {
+            const staleSpecs: RequestSpec<unknown>[] = [operations.recommendations()];
+            for (const id of request.invalidatedIds ?? []) {
+                staleSpecs.push(operations.getCatalogItem(id), operations.listSeriesSeasons(id), operations.getAudiobook(id));
+            }
+            cache.discardMany(staleSpecs);
+        }
         const focus = host.focused();
         if (result.libraries !== undefined) {
             homeLibrariesFailed = false;
@@ -1442,7 +1452,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             pendingHomeLibraries = result.libraries.visible;
             shell.update(result.libraries.visible);
         }
-        if (request.reason === "catalog" || request.reason === "access_changed" || request.reason === "catch_up") {
+        if (onlineRefresh && (request.refreshLibraries || request.reason === "access_changed")) {
             browseStack.publish({ kind: "catalog.changed" });
         }
         if (result.sections !== undefined) {
@@ -1793,6 +1803,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     const active = host.focused();
                     state.data = { query: data.query, days: data.days };
                     if (data.libraries !== undefined) {
+                        knownHiddenLibraries = data.libraries[1];
                         const libraries = visibleLibraries(data.libraries[0], data.libraries[1]);
                         rememberLibraryTabs(libraries);
                         pendingHomeLibraries = libraries;

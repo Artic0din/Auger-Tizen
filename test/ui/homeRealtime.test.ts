@@ -10,6 +10,7 @@ import { problem, type Reply } from "../native/support/fakeSilo.ts";
 import {
     afterPaint,
     homeDetailsRead,
+    jumpUntil,
     launchBrowser,
     openTv,
     pauseTvClock,
@@ -883,24 +884,46 @@ test("live refresh library failure keeps Home updates and existing tabs intact, 
         await events.send(tv, { type: "event", channel: "catalog", event: "catalog.library.changed", data: { library_id: "13" } });
         await tv.jump(1000);
         await tv.eventually(async () => await tv.page.locator('[data-focus="series"]').count() === 0 && tv.pendingReplies === 0, "subsequent library refresh recovers");
+
+        // A transient hidden-libraries preference error on a later refresh keeps Series hidden instead of unhiding it.
+        const hiddenReadsBefore = tv.fake.requests.filter(r => r.path.startsWith("/settings/values/effective")).length;
+        catalog.failNext("/settings/values/effective", problem(500, "internal", "Preferences temporarily unavailable"));
+        const libsBeforeHiddenError = libraryReads(tv);
+        await events.send(tv, { type: "event", channel: "catalog", event: "catalog.library.changed", data: { library_id: "12" } });
+        await tv.jump(1000);
+        await tv.eventually(
+            async () => libraryReads(tv) === libsBeforeHiddenError + 1 && tv.pendingReplies === 0,
+            "refresh with failed hidden-libraries read settled",
+        );
+        await afterPaint(tv);
+        assert.equal(
+            tv.fake.requests.filter(r => r.path.startsWith("/settings/values/effective")).length > hiddenReadsBefore,
+            true,
+            "hidden-libraries failure was requested",
+        );
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "hidden Series tab stays hidden when preference read fails");
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();
     }
 });
 
-test("failed Home sections after 4001 access_changed still removes revoked library tabs while keeping existing rows", async () => {
+test("failed Home sections after 4001 access_changed still removes server-revoked library tabs while keeping existing rows", async () => {
     const tv = await openTv(browser, { app: "browse" });
     const catalog = new FakeHome();
     const events = new FakeEventsServer();
     try {
-        const settings = await signInBrowse(tv, catalog, events);
+        await signInBrowse(tv, catalog, events);
         await settleInitialSubscribe(tv, events);
         assert.equal(await tv.page.locator('[data-focus="series"]').count(), 1);
         const cardsBefore = await homeCardKeys(tv, "resume/opaque");
 
-        // Revoke Series library AND fail /home/sections during 4001 access_changed.
-        settings.profile().set(HIDDEN_KEY, [13, 15]);
+        // Revoke Series library server-side on /user/libraries AND fail /home/sections during 4001 access_changed.
+        const owner = catalog.households.get("p-owner");
+        assert.ok(owner !== undefined);
+        const seriesIdx = owner.libraries.findIndex(lib => lib.id === "13");
+        assert.notEqual(seriesIdx, -1);
+        owner.libraries.splice(seriesIdx, 1);
         catalog.failNext("/home/sections", problem(500, "internal", "Sections busy"));
 
         const homeBefore = homeReads(tv);
@@ -912,7 +935,7 @@ test("failed Home sections after 4001 access_changed still removes revoked libra
         );
         await afterPaint(tv);
 
-        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "revoked Series tab removed even when /home/sections fails");
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "server-revoked Series tab removed even when /home/sections fails");
         assert.deepEqual(await homeCardKeys(tv, "resume/opaque"), cardsBefore, "existing Home rows stay rendered");
         assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 0, "no error wall");
         assert.equal(await tv.page.locator(".home-loading").count(), 0, "no spinner");
@@ -1031,6 +1054,152 @@ test("routine catalog event invalidates affected item cache while preserving unr
         await tv.jump(35_000);
         await tv.page.locator('[data-focus="retry"]').waitFor();
         assert.equal(await tv.page.locator('[data-focus="more"]').count(), 0, "affected detail was evicted from cache");
+        await tv.page.unroute("**/api/v2/**");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("quiet library refresh aborts stale in-flight foreground library read so old tabs and cache cannot overwrite newer state", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        tv.fake.catalog = catalog;
+        new FakeSettings(tv.fake);
+        await events.attach(tv);
+        await tv.page.emulateMedia({ reducedMotion: "reduce" });
+        await tv.page.evaluate(() => window.browseHarness.connect());
+        await tv.eventually(async () => tv.fake.devices.size > 0, "device code");
+        tv.fake.approve([...tv.fake.devices.keys()][0] ?? "");
+        await tv.jump(5000);
+        await tv.eventually(
+            async () => await tv.page.evaluate(() => window.browseHarness.loginPhase) === "signed_in",
+            "signed in",
+        );
+        await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
+
+        // Hold initial foreground /user/libraries (which still includes Series) while /home/sections completes.
+        const staleLibHold = tv.fake.hold("/user/libraries", true);
+        await tv.page.evaluate(() => window.browseHarness.mount());
+        await tv.page.locator('[data-view="home"] [data-section]').first().waitFor();
+        await tv.eventually(async () => tv.fake.heldReplies === 1, "foreground /user/libraries held");
+
+        // Revoke Series server-side, then let subscribed catch-up run and supersede the older foreground library read.
+        const owner = catalog.households.get("p-owner");
+        assert.ok(owner !== undefined);
+        const seriesIdx = owner.libraries.findIndex(lib => lib.id === "13");
+        assert.notEqual(seriesIdx, -1);
+        owner.libraries.splice(seriesIdx, 1);
+
+        await events.acceptSubscribe(tv, 0);
+        await tv.jump(1200);
+        await tv.eventually(
+            async () => libraryReads(tv) >= 2 && await tv.page.locator('[data-focus="movies"]').count() === 1,
+            "catch-up applied newer library list",
+        );
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "revoked Series tab absent after catch-up");
+
+        // Releasing the stale foreground library reply must not restore Series or overwrite saved library snapshots.
+        staleLibHold.release();
+        await tv.eventually(async () => tv.fake.heldReplies === 0 && tv.pendingReplies === 0, "stale foreground reply drained");
+        await afterPaint(tv);
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "stale foreground library read never restores Series");
+
+        // Prove saved BrowseCache snapshot also kept the newer revoked library list by remounting offline.
+        await pauseTvClock(tv);
+        await tv.page.route("**/api/v2/**", route => route.abort("connectionrefused"));
+        await tv.page.evaluate(() => { window.browseHarness.destroy(); window.browseHarness.mount(); });
+        await tv.page.locator('[data-view="home"] [data-section]').first().waitFor();
+        await jumpUntil(tv, 1000, () => tv.page.evaluate(() => window.browseHarness.cacheOffline()), "offline mount cache fallback");
+        assert.equal(await tv.page.locator('[data-focus="movies"]').count(), 1, "offline mount restores Movies tab");
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "saved BrowseCache snapshot keeps revoked library list");
+        await tv.page.unroute("**/api/v2/**");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("user_state event during reconnect catch-up debounce window still refreshes libraries and marks retained routes stale", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+
+        await tv.page.locator('[data-focus="movies"]').click();
+        await tv.page.locator('[data-view="library:12"] .browse-card').first().waitFor();
+        const movieReadsBefore = tv.fake.requests.filter(r => r.path.startsWith("/library/12/")).length;
+
+        await tv.page.locator('[data-focus="home"]').click();
+        await tv.page.locator('[data-view="home"] [data-section]').first().waitFor();
+        await pauseTvClock(tv);
+
+        const libsBefore = libraryReads(tv);
+        await events.acceptSubscribe(tv, 1);
+        await tv.jump(200);
+        await events.send(tv, {
+            type: "event",
+            channel: "user_state",
+            event: "user_state.changed",
+            data: { profile_id: "p-owner", change: "progress" },
+        }, 1);
+        await tv.jump(1000);
+        await tv.eventually(
+            async () => libraryReads(tv) >= libsBefore + 1 && tv.pendingReplies === 0,
+            "merged catch_up + user_state still refreshes libraries",
+        );
+
+        await tv.page.locator('[data-focus="movies"]').click();
+        await tv.eventually(
+            async () => tv.fake.requests.filter(r => r.path.startsWith("/library/12/")).length > movieReadsBefore && tv.pendingReplies === 0,
+            "retained Movies tab refetches after merged catch_up + user_state",
+        );
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("visibility return while offline preserves saved Home and library snapshots for offline relaunch", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+
+        // Go offline, background, and foreground Home to trigger visibility catch-up without network.
+        await pauseTvClock(tv);
+        let rejected = 0;
+        await tv.page.route("**/api/v2/**", route => { rejected++; return route.abort("connectionrefused"); });
+        await tv.page.evaluate(() => {
+            Object.defineProperty(document, "hidden", { configurable: true, value: true });
+            Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await tv.page.evaluate(() => {
+            Object.defineProperty(document, "hidden", { configurable: true, value: false });
+            Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await tv.jump(1000);
+        await jumpUntil(tv, 1000, () => tv.page.evaluate(() => window.browseHarness.cacheOffline()), "offline visibility catch-up settled");
+        await tv.jump(32);
+
+        assert.equal(rejected > 0, true, "offline catch-up attempted reads");
+        assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 0, "offline catch-up keeps Home rendered");
+        assert.equal(await tv.page.locator('[data-focus="movies"]').count(), 1, "Movies tab stays rendered");
+
+        // Fresh mount while still offline still restores Home rows and library tabs from preserved snapshots.
+        await tv.page.evaluate(() => { window.browseHarness.destroy(); window.browseHarness.mount(); });
+        await tv.page.locator('[data-view="home"] [data-section]').first().waitFor();
+        await jumpUntil(tv, 1000, () => tv.page.evaluate(() => window.browseHarness.cacheOffline()), "offline relaunch settled");
+        assert.equal(await tv.page.locator('[data-focus="movies"]').count(), 1, "offline relaunch restores Movies tab");
+        assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 0, "offline relaunch never hits error wall");
         await tv.page.unroute("**/api/v2/**");
         assert.deepEqual(tv.console, []);
     } finally {
