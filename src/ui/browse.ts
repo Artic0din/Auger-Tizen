@@ -1432,17 +1432,21 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             return;
         }
         if (result.librariesFailed) homeLibrariesFailed = true;
-        if (result.sections === undefined && result.libraries === undefined) return;
         const onlineSections = result.sections !== undefined && !cache.isOffline(operations.listHomeSections());
         const onlineLibraries = result.libraries !== undefined && !cache.isOffline(operations.listUserLibraries());
         const onlineRefresh = onlineSections || onlineLibraries;
-        if (onlineRefresh && request.refreshLibraries && request.reason !== "access_changed") {
+        const catalogInvalidation = request.reason === "catalog" || (onlineRefresh && request.refreshLibraries);
+        if (catalogInvalidation && request.reason !== "access_changed") {
             const staleSpecs: RequestSpec<unknown>[] = [operations.recommendations()];
             for (const id of request.invalidatedIds ?? []) {
                 staleSpecs.push(operations.getCatalogItem(id), operations.listSeriesSeasons(id), operations.getAudiobook(id));
             }
             cache.discardMany(staleSpecs);
         }
+        if (catalogInvalidation || request.reason === "access_changed") {
+            browseStack.publish({ kind: "catalog.changed" });
+        }
+        if (result.sections === undefined && result.libraries === undefined) return;
         const focus = host.focused();
         if (result.libraries !== undefined) {
             homeLibrariesFailed = false;
@@ -1451,9 +1455,6 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             rememberLibraryTabs(result.libraries.visible);
             pendingHomeLibraries = result.libraries.visible;
             shell.update(result.libraries.visible);
-        }
-        if (onlineRefresh && (request.refreshLibraries || request.reason === "access_changed")) {
-            browseStack.publish({ kind: "catalog.changed" });
         }
         if (result.sections !== undefined) {
             const activeLibraries = result.libraries?.visible ?? pendingHomeLibraries ?? (home.kind === "home" ? home.data?.libraries : undefined) ?? [];

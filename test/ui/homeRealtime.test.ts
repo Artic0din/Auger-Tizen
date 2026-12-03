@@ -936,9 +936,21 @@ test("failed Home sections after 4001 access_changed still removes server-revoke
         await afterPaint(tv);
 
         assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "server-revoked Series tab removed even when /home/sections fails");
-        assert.deepEqual(await homeCardKeys(tv, "resume/opaque"), cardsBefore, "existing Home rows stay rendered");
+        assert.deepEqual(await homeCardKeys(tv, "resume/opaque"), cardsBefore, "existing Home rows stay rendered while /home/sections fails");
         assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 0, "no error wall");
         assert.equal(await tv.page.locator(".home-loading").count(), 0, "no spinner");
+
+        // Once the immediate 4001 reconnect subscribes and /home/sections recovers, server-filtered rows drop the revoked episode.
+        const cw = owner.sections.find(s => s.id === "resume/opaque");
+        assert.ok(cw !== undefined);
+        cw.items = cw.items.filter(id => id !== "episode:s1e12");
+        await events.acceptSubscribe(tv, 1);
+        await tv.jump(1200);
+        await tv.eventually(
+            async () => !(await homeCardKeys(tv, "resume/opaque")).includes("episode:s1e12") && tv.pendingReplies === 0,
+            "reconnect catch-up removes revoked episode once /home/sections recovers",
+        );
+        assert.deepEqual(await homeCardKeys(tv, "resume/opaque"), ["movie:m0001"]);
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();
@@ -1031,7 +1043,10 @@ test("routine catalog event invalidates affected item cache while preserving unr
         await tv.page.locator('[data-view="home"]').waitFor();
         await settleInitialSubscribe(tv, events, 2);
 
-        // Send a routine catalog event targeting movie:m0005 only.
+        // Send a routine catalog event targeting movie:m0005 while both /home/sections and /user/libraries fail with 500:
+        // catalog invalidation must still evict movie:m0005 and keep unrelated movie:m0004 cached.
+        catalog.failNext("/home/sections", problem(500, "internal", "Home busy"));
+        catalog.failNext("/user/libraries", problem(500, "internal", "Libraries busy"));
         const homeBefore = homeReads(tv);
         await events.send(tv, {
             type: "event",
@@ -1040,9 +1055,9 @@ test("routine catalog event invalidates affected item cache while preserving unr
             data: { library_id: "12", content_id: "movie:m0005", change: "updated" },
         });
         await tv.jump(1000);
-        await tv.eventually(async () => homeReads(tv) === homeBefore + 1 && tv.pendingReplies === 0, "selective catalog refresh landed");
+        await tv.eventually(async () => homeReads(tv) === homeBefore + 1 && tv.pendingReplies === 0, "failed selective catalog refresh settled");
 
-        // Cut network: unrelated movie:m0004 opens from cache, while affected movie:m0005 was evicted.
+        // Cut network: unrelated movie:m0004 opens from cache, while affected movie:m0005 was still evicted despite the 500s.
         await tv.page.route("**/api/v2/**", route => route.abort("connectionrefused"));
         await tv.page.locator('[data-section="hero/opaque"] [data-focus="movie:m0004"]').click();
         await tv.jump(35_000);
@@ -1053,7 +1068,7 @@ test("routine catalog event invalidates affected item cache while preserving unr
         await tv.page.locator('[data-section="because/opaque"] [data-focus="movie:m0005"]').click();
         await tv.jump(35_000);
         await tv.page.locator('[data-focus="retry"]').waitFor();
-        assert.equal(await tv.page.locator('[data-focus="more"]').count(), 0, "affected detail was evicted from cache");
+        assert.equal(await tv.page.locator('[data-focus="more"]').count(), 0, "affected detail was evicted from cache even when refresh returned 500");
         await tv.page.unroute("**/api/v2/**");
         assert.deepEqual(tv.console, []);
     } finally {
