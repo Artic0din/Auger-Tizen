@@ -140,6 +140,11 @@ export class Skyline {
     private panelLibrary: UserLibrary | undefined;
     private panelTitle = "";
     private confirmation = false;
+
+    /** True while the Sign Out confirmation dialog is open over Skyline. */
+    get confirmationOpen(): boolean {
+        return this.confirmation;
+    }
     private avatarReference: string | undefined;
     private avatarText: string | undefined;
     private readonly tools = el("div", "skyline-tools");

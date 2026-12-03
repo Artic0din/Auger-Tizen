@@ -293,6 +293,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
             closed = true;
             accounts = undefined;
             back();
+            browse?.notifyOverlayClosed();
             flushDeferredWatchParty();
         });
     };
@@ -383,6 +384,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
             onPlay: (request) => { void play(server, active, content, request); },
             onPlayAudiobook: (request) => playAudiobook(active, content, request),
             onWatchPartyContext: (context, hub) => { handleWatchPartyContext(server, active, content, context, hub); },
+            isExternalOverlayOpen: appOverlayActive,
             ...(options.core.clock === undefined ? {} : { clock: options.core.clock }),
         });
         const host = options.player === undefined
@@ -573,7 +575,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
             audiobookHost = undefined;
             options.exit();
             destroy();
-        }, () => { exitDialog = undefined; flushDeferredWatchParty(); window.setTimeout(() => reconcileStartup?.(), 0); });
+        }, () => { exitDialog = undefined; browse?.notifyOverlayClosed(); flushDeferredWatchParty(); window.setTimeout(() => reconcileStartup?.(), 0); });
     };
 
     const onAudiobookMediaKey = (event: KeyboardEvent): void => {

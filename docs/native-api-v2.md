@@ -646,6 +646,21 @@ The Settings rows editor reads with the first two, saves with replace, resets wi
 - The replace body sends only `SectionOverrideWrite` members: never `created_at` or `updated_at`, no `section_id` for a row the profile built, and no `config` or `user_config` when none is saved, because `{}` saves an explicitly empty one.
 - `layoutOverrides` (`src/ui/profileHomeLayout.ts`) builds that body from an edited row list, as Apple's `ProfileHomeLayout.overrides`: positions are written only once the profile orders the page.
 
+### Realtime events (Home)
+
+Defined in `src/api/eventsOperations.ts`, decoded in `src/contracts/v2/events.ts`, and driven by `HomeRealtimeCoordinator` (`src/ui/homeRealtime.ts`) from `src/ui/browse.ts`.
+Contracts and lifecycle follow upstream `silo-server` `866af599`, `silo-android` (`HomeRealtimeCoordinator`, `9a443da1`), and `silo-apple` (`HomeWatchStateRealtime`, `199deab1`).
+
+| Operation | Method and path | Retry |
+| --- | --- | --- |
+| `eventsSocketTicket` | `POST /events/ws-ticket` | `never` (Bearer plus Profile) |
+| events socket | `GET /events/ws?channels=user_state,catalog` (`ws:` / `wss:` over API root) | managed reconnect |
+
+- **Ticket mint and subprotocol auth:** before dialing, `HomeRealtimeCoordinator` captures `session.authorityGeneration` and `session.activeProfile.id` and mints a single-use ticket (`protocol === "silo.events.v2"`, subprotocol-safe token characters, `expires_in` 1–30 s, `max_connection_seconds` 1–300 s). The WebSocket offers `["silo.events.v2", "silo.ticket.<ticket>"]` via subprotocols only (never in the query string) and checks that the server negotiates `silo.events.v2` (`1000` `"protocol_error"` close and retry on mismatch). Expired tickets are discarded without dialing, and tickets are never reused.
+- **Subscribe and frame handling:** sends `{"type":"subscribe","channels":["user_state","catalog"]}` on open (or on `hello` with `required_action !== "none"`). Server frames are decoded defensively without throwing. On `subscribed` confirming `user_state` or `catalog`, reconnect backoff resets and a catch-up REST refresh schedules after initial Home load completes. `user_state.changed` triggers a refresh only when `data.profile_id` matches the active Profile ID; any `catalog` event invalidates Home and library caches and refreshes both sections and library tabs.
+- **Close codes, rotation, and degradation:** proactively closes and rotates before `max_connection_seconds` or on `4003` (`lifetime_ended`) with a fresh ticket and no backoff. `access_changed` frames or `4001` closes invalidate Home/library caches, immediately refetch sections and libraries without debounce, and reconnect with zero backoff. `4002` (`credential_invalid`) stops reconnecting. `4004` (`authority_unavailable`), transport failures, or transient ticket errors back off exponentially from `1 s` up to `30 s`, honoring server `Retry-After` capped at `60 s`. Permanent `401`, `403`, `404`, `405`, or `501` ticket refusals degrade silently to pull-only REST without showing any error banner.
+- **Coalescing, lifecycle, and Authority fencing:** `user_state` and `catalog` events coalesce behind a `1 s` trailing debounce with at most one follow-up refresh if events arrive mid-flight. The socket connects only while Home is the top route, playback is inactive, and the document is visible (`!document.hidden && document.visibilityState === "visible"`). Backgrounding, leaving Home, playback takeover, or any `NativeSession` Authority change aborts in-flight mints/refreshes, closes the socket, cancels pending timers, and discards prior-Authority frames/responses. Returning visible on Home reconnects and schedules a catch-up refresh even when the events socket is unsupported. Quiet refreshes preserve FocusHost `{ zone, key }` and scroll offsets, defer while overlays (`CardActions`, `RequestRecordMenu`, `Settings`, Sign Out confirmation, `app.ts` `ExitDialog`) are open, and leave existing rows visible if a quiet REST read fails.
+
 ## Failure handling summary
 
 | Situation | Behaviour | Where |
