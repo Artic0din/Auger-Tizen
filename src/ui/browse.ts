@@ -1353,12 +1353,15 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         || settingsScreen !== undefined
         || shell.confirmationOpen
         || (options.isExternalOverlayOpen?.() ?? false);
-    const readQuietly = <T>(promise: Promise<T>, signal: AbortSignal): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false }> =>
+    const readQuietly = <T>(
+        promise: Promise<T>,
+        signal: AbortSignal,
+    ): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: ApiError | SessionError }> =>
         promise.then(
             value => ({ ok: true as const, value }),
             (error: unknown) => {
                 if (signal.aborted || (error instanceof ApiError && error.aborted)) throw error;
-                if (error instanceof ApiError || error instanceof SessionError) return { ok: false as const };
+                if (error instanceof ApiError || error instanceof SessionError) return { ok: false as const, error };
                 throw error;
             },
         );
@@ -1367,12 +1370,18 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         artworkQuery: ReturnType<typeof homeArtworkQuery>,
     ): Promise<{
         readonly sections: HomeSection[] | undefined;
+        readonly sectionsError: ApiError | SessionError | undefined;
         readonly libraries: { readonly all: UserLibrary[]; readonly visible: UserLibrary[] } | undefined;
         readonly librariesFailed: boolean;
     }> => {
         if (!request.refreshLibraries) {
             const sectionsResult = await readQuietly(readHomeSections(request.signal, artworkQuery), request.signal);
-            return { sections: sectionsResult.ok ? sectionsResult.value : undefined, libraries: undefined, librariesFailed: false };
+            return {
+                sections: sectionsResult.ok ? sectionsResult.value : undefined,
+                sectionsError: sectionsResult.ok ? undefined : sectionsResult.error,
+                libraries: undefined,
+                librariesFailed: false,
+            };
         }
         const [sectionsResult, librariesResult] = await Promise.all([
             readQuietly(readHomeSections(request.signal, artworkQuery), request.signal),
@@ -1380,6 +1389,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         ]);
         return {
             sections: sectionsResult.ok ? sectionsResult.value : undefined,
+            sectionsError: sectionsResult.ok ? undefined : sectionsResult.error,
             libraries: librariesResult.ok ? librariesResult.value : undefined,
             librariesFailed: !librariesResult.ok,
         };
@@ -1392,6 +1402,10 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 refreshLibraries: request.refreshLibraries,
                 ...(request.invalidatedIds === undefined ? {} : { invalidatedIds: request.invalidatedIds }),
             });
+            return;
+        }
+        if (home.kind === "home" && home.data === undefined) {
+            loadRoute(home, false);
             return;
         }
         const generation = session.authorityGeneration;
@@ -1409,6 +1423,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         }
         let result: {
             readonly sections: HomeSection[] | undefined;
+            readonly sectionsError: ApiError | SessionError | undefined;
             readonly libraries: { readonly all: UserLibrary[]; readonly visible: UserLibrary[] } | undefined;
             readonly librariesFailed: boolean;
         };
@@ -1447,7 +1462,9 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         if (request.reason === "access_changed" || (onlineRefresh && request.refreshLibraries && request.reason !== "catalog")) {
             browseStack.publish({ kind: "catalog.changed" });
         }
-        if (result.sections === undefined && result.libraries === undefined) return;
+        const sectionsRefused = result.sectionsError instanceof ApiError
+            && (result.sectionsError.status === 403 || result.sectionsError.status === 404);
+        if (result.sections === undefined && result.libraries === undefined && !sectionsRefused) return;
         const focus = host.focused();
         if (result.libraries !== undefined) {
             homeLibrariesFailed = false;
@@ -1456,6 +1473,18 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             rememberLibraryTabs(result.libraries.visible);
             pendingHomeLibraries = result.libraries.visible;
             shell.update(result.libraries.visible);
+        }
+        if (sectionsRefused && result.sectionsError instanceof ApiError) {
+            if (home.kind === "home") {
+                home.data = undefined;
+                home.failure = failureText(result.sectionsError, home) ?? "Something went wrong. Try again.";
+                const state = errorState(result.sectionsError);
+                const body = failureBody(result.sectionsError, home);
+                home.error = body === undefined ? state : { ...state, route: body };
+            }
+            if (result.libraries === undefined) shell.update([]);
+            render();
+            return;
         }
         if (result.sections !== undefined) {
             const activeLibraries = result.libraries?.visible ?? pendingHomeLibraries ?? (home.kind === "home" ? home.data?.libraries : undefined) ?? [];

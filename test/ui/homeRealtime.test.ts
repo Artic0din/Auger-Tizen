@@ -1391,3 +1391,82 @@ test("4001 access_changed during initial foreground Home load aborts pre-revocat
         await tv.page.context().close();
     }
 });
+
+test("4001 during uncached initial Home load shows Try Again instead of hanging on spinner if replacement fails", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        tv.fake.catalog = catalog;
+        new FakeSettings(tv.fake);
+        await events.attach(tv);
+        await tv.page.emulateMedia({ reducedMotion: "reduce" });
+        await tv.page.evaluate(() => window.browseHarness.connect());
+        await tv.eventually(async () => tv.fake.devices.size > 0, "device code");
+        tv.fake.approve([...tv.fake.devices.keys()][0] ?? "");
+        await tv.jump(5000);
+        await tv.eventually(
+            async () => await tv.page.evaluate(() => window.browseHarness.loginPhase) === "signed_in",
+            "signed in",
+        );
+        await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
+
+        const initialHold = tv.fake.hold("/home/sections", true);
+        await tv.page.evaluate(() => window.browseHarness.mount());
+        await tv.eventually(async () => homeReads(tv) === 1 && tv.fake.heldReplies === 1, "initial Home load held");
+        await events.acceptSubscribe(tv, 0);
+
+        // Fail the replacement /home/sections and its retries, and stop reconnect with 404 ticket.
+        catalog.failNext(
+            "/home/sections",
+            problem(500, "internal", "Home unavailable"),
+            problem(500, "internal", "Home unavailable"),
+            problem(500, "internal", "Home unavailable"),
+        );
+        events.scriptTicket(problem(404, "not_found", "Events disabled"));
+
+        await pauseTvClock(tv);
+        await events.close(tv, 4001, "access_changed", 0);
+        initialHold.release();
+        await jumpUntil(tv, 1000, async () => await tv.page.locator('[data-view="home:failed"] [data-focus="retry"]').count() > 0, "Try Again shown on failed uncached 4001 replacement");
+        assert.equal(await tv.page.locator(".home-loading").count(), 0, "never stuck on loading spinner");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("explicit 403 refusal on quiet Home sections refresh clears revoked cards instead of keeping stale rows", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+        assert.equal(await tv.page.locator('[data-focus="episode:s1e12"]').count(), 1);
+
+        const owner = catalog.households.get("p-owner");
+        assert.ok(owner !== undefined);
+        const seriesIdx = owner.libraries.findIndex(lib => lib.id === "13");
+        assert.notEqual(seriesIdx, -1);
+        owner.libraries.splice(seriesIdx, 1);
+
+        catalog.failNext("/home/sections", problem(403, "forbidden", "Profile access denied"));
+        events.scriptTicket(problem(403, "forbidden", "Profile access denied"));
+
+        const homeBefore = homeReads(tv);
+        await events.close(tv, 4001, "access_changed", 0);
+        await tv.eventually(
+            async () => homeReads(tv) >= homeBefore + 1 && tv.pendingReplies === 0,
+            "403 refusal landed",
+        );
+        await afterPaint(tv);
+
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "revoked Series tab removed");
+        assert.equal(await tv.page.locator('[data-focus="episode:s1e12"]').count(), 0, "revoked cards cleared on explicit 403 refusal");
+        assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 1, "explicit 403 refusal shows error state");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
