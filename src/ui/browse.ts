@@ -1556,7 +1556,6 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         if (pendingHomeRefusal !== undefined && !isHomeOverlayOpen() && !playing && top() === home) {
             const refusal = pendingHomeRefusal;
             applyHomeRefusal(refusal.error, refusal.libraries);
-            return;
         }
         homeRealtime?.notifyOverlayClosed();
     }
@@ -2322,6 +2321,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             const refusal = pendingHomeRefusal;
             syncHomeRealtime();
             applyHomeRefusal(refusal.error, refusal.libraries);
+            homeRealtime?.notifyOverlayClosed();
             return;
         }
         if (current.kind === "home" && current.data === undefined) {

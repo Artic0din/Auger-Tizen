@@ -1554,3 +1554,43 @@ test("403 refusal received while Card Actions is open is preserved and applied o
         await tv.page.context().close();
     }
 });
+
+test("deferred 403 under Card Actions still flushes a queued reconnect catch-up so recovered access loads on dismissal", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+
+        // 4001 starts a replacement refresh that returns 403 while Card Actions is open, and reconnects on socket #1.
+        catalog.failNext("/home/sections", problem(403, "forbidden", "Temporary denial"));
+        const held403 = tv.fake.hold("/home/sections", true);
+        await events.close(tv, 4001, "access_changed", 0);
+        await tv.eventually(async () => tv.fake.heldReplies === 1, "403 quiet refresh held in flight");
+
+        const card = tv.page.locator('[data-section="resume/opaque"] [data-focus="movie:m0001"]');
+        await card.focus();
+        await tv.down(ENTER);
+        await tv.jump(SELECT_HOLD_MS);
+        await tv.up(ENTER);
+        await tv.page.getByRole("menu").waitFor();
+
+        // Release the 403, then accept reconnect subscribe while the menu is still open so catch-up is queued.
+        held403.release();
+        await tv.eventually(async () => tv.fake.heldReplies === 0 && tv.pendingReplies === 0, "403 settled while menu open");
+        await events.acceptSubscribe(tv, 1);
+
+        // Dismissing Card Actions applies the refusal and flushes the queued catch-up, recovering Home rows.
+        const readsBeforeDismiss = homeReads(tv);
+        await tv.remote(BACK);
+        await tv.eventually(
+            async () => homeReads(tv) >= readsBeforeDismiss + 1 && await tv.page.locator('[data-view="home"] [data-section]').count() > 0 && tv.pendingReplies === 0,
+            "queued catch-up flushed after refusal and recovered Home",
+        );
+        assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 0, "Home recovered from deferred 403");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
