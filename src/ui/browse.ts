@@ -1404,6 +1404,18 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         }
         if (request.reason === "access_changed") {
             cache.invalidate();
+        } else if (request.reason === "catalog") {
+            const staleSpecs: RequestSpec<unknown>[] = [
+                operations.listHomeSections(),
+                operations.recommendations(),
+                operations.listUserLibraries(),
+                operations.hiddenLibraries(),
+            ];
+            for (const id of request.invalidatedIds ?? []) {
+                staleSpecs.push(operations.getCatalogItem(id), operations.listSeriesSeasons(id), operations.getAudiobook(id));
+            }
+            cache.discardMany(staleSpecs);
+            browseStack.publish({ kind: "catalog.changed" });
         }
         let result: {
             readonly sections: HomeSection[] | undefined;
@@ -1435,15 +1447,14 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         const onlineSections = result.sections !== undefined && !cache.isOffline(operations.listHomeSections());
         const onlineLibraries = result.libraries !== undefined && !cache.isOffline(operations.listUserLibraries());
         const onlineRefresh = onlineSections || onlineLibraries;
-        const catalogInvalidation = request.reason === "catalog" || (onlineRefresh && request.refreshLibraries);
-        if (catalogInvalidation && request.reason !== "access_changed") {
+        if (onlineRefresh && request.refreshLibraries && request.reason !== "access_changed" && request.reason !== "catalog") {
             const staleSpecs: RequestSpec<unknown>[] = [operations.recommendations()];
             for (const id of request.invalidatedIds ?? []) {
                 staleSpecs.push(operations.getCatalogItem(id), operations.listSeriesSeasons(id), operations.getAudiobook(id));
             }
             cache.discardMany(staleSpecs);
         }
-        if (catalogInvalidation || request.reason === "access_changed") {
+        if (request.reason === "access_changed" || (onlineRefresh && request.refreshLibraries && request.reason !== "catalog")) {
             browseStack.publish({ kind: "catalog.changed" });
         }
         if (result.sections === undefined && result.libraries === undefined) return;
@@ -1489,6 +1500,13 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         session,
         clock,
         refresh: refreshHomeQuietly,
+        onAccessChanged: () => {
+            if (torn) return;
+            cache.invalidate();
+            rememberedLibraryTabs.delete(libraryTabsKey);
+            pendingHomeLibraries = undefined;
+            browseStack.publish({ kind: "catalog.changed" });
+        },
         isDeferred: () => homeLoadInFlight || isHomeOverlayOpen(),
         ...(options.eventsSocket === undefined ? {} : { socket: options.eventsSocket }),
     });

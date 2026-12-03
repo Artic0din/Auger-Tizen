@@ -1069,6 +1069,13 @@ test("routine catalog event invalidates affected item cache while preserving unr
         await tv.jump(35_000);
         await tv.page.locator('[data-focus="retry"]').waitFor();
         assert.equal(await tv.page.locator('[data-focus="more"]').count(), 0, "affected detail was evicted from cache even when refresh returned 500");
+
+        // The active Home screen keeps its rows while the stale Home snapshot was evicted before the failed refresh.
+        await tv.remote(BACK);
+        await tv.page.locator('[data-view="home"] [data-section]').first().waitFor();
+        await pauseTvClock(tv);
+        await tv.page.evaluate(() => { window.browseHarness.destroy(); window.browseHarness.mount(); });
+        await jumpUntil(tv, 1000, async () => await tv.page.locator('[data-view="home:failed"]').count() > 0, "stale Home snapshot evicted before failed catalog refresh");
         await tv.page.unroute("**/api/v2/**");
         assert.deepEqual(tv.console, []);
     } finally {
@@ -1215,6 +1222,46 @@ test("visibility return while offline preserves saved Home and library snapshots
         await jumpUntil(tv, 1000, () => tv.page.evaluate(() => window.browseHarness.cacheOffline()), "offline relaunch settled");
         assert.equal(await tv.page.locator('[data-focus="movies"]').count(), 1, "offline relaunch restores Movies tab");
         assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 0, "offline relaunch never hits error wall");
+        await tv.page.unroute("**/api/v2/**");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("4001 access_changed invalidates cache immediately even if viewer leaves Home while another refresh is held", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 1);
+
+        // Hold an in-flight user_state refresh, revoke Series, send 4001, then leave Home before releasing.
+        const held = tv.fake.hold("/home/sections", true);
+        await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+        await tv.jump(1000);
+        await tv.eventually(async () => tv.fake.heldReplies === 1, "watch-state refresh held in flight");
+
+        const owner = catalog.households.get("p-owner");
+        assert.ok(owner !== undefined);
+        const seriesIdx = owner.libraries.findIndex(lib => lib.id === "13");
+        assert.notEqual(seriesIdx, -1);
+        owner.libraries.splice(seriesIdx, 1);
+
+        await events.close(tv, 4001, "access_changed", 0);
+        await tv.page.locator('[data-section="hero/opaque"] [data-focus="movie:m0004"]').click();
+        await tv.page.locator('[data-view="item:movie:m0004"]').waitFor();
+        held.release();
+        await tv.eventually(async () => tv.fake.heldReplies === 0 && tv.pendingReplies === 0, "held refresh drained");
+
+        // Offline remount must not show the revoked Series tab from cache or remembered tabs.
+        await pauseTvClock(tv);
+        await tv.page.route("**/api/v2/**", route => route.abort("connectionrefused"));
+        await tv.page.evaluate(() => { window.browseHarness.destroy(); window.browseHarness.mount(); });
+        await jumpUntil(tv, 1000, async () => await tv.page.locator('[data-view="home:failed"]').count() > 0, "revoked Home cache evicted");
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "revoked Series tab never reappears after 4001 and route leave");
         await tv.page.unroute("**/api/v2/**");
         assert.deepEqual(tv.console, []);
     } finally {

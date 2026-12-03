@@ -37,6 +37,7 @@ export type HomeRealtimeSession = Pick<
 export interface HomeRealtimeOptions {
     readonly session: HomeRealtimeSession;
     readonly refresh: (request: HomeRealtimeRefreshRequest) => Promise<void>;
+    readonly onAccessChanged?: () => void;
     readonly clock?: Clock;
     readonly socket?: RoomSocketFactory;
     readonly debounceMs?: number;
@@ -123,6 +124,7 @@ class CancelledWait extends Error {}
 export class HomeRealtimeCoordinator {
     private readonly session: HomeRealtimeSession;
     private readonly refresh: (request: HomeRealtimeRefreshRequest) => Promise<void>;
+    private readonly onAccessChanged: (() => void) | undefined;
     private readonly clock: Clock;
     private readonly socketFactory: RoomSocketFactory;
     private readonly debounceMs: number;
@@ -146,6 +148,7 @@ export class HomeRealtimeCoordinator {
     constructor(options: HomeRealtimeOptions) {
         this.session = options.session;
         this.refresh = options.refresh;
+        this.onAccessChanged = options.onAccessChanged;
         this.clock = options.clock ?? systemClock;
         this.socketFactory = options.socket ?? browserSocket;
         this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
@@ -542,6 +545,7 @@ export class HomeRealtimeCoordinator {
                     case "access_changed":
                         if (!accessChangedHandled) {
                             accessChangedHandled = true;
+                            this.onAccessChanged?.();
                             this.scheduleTrigger({ reason: "access_changed", refreshLibraries: true }, true);
                         }
                         finish("access_changed");
@@ -565,6 +569,7 @@ export class HomeRealtimeCoordinator {
                 if (event.code === EVENTS_CLOSE_ACCESS_CHANGED) {
                     if (!accessChangedHandled) {
                         accessChangedHandled = true;
+                        this.onAccessChanged?.();
                         this.scheduleTrigger({ reason: "access_changed", refreshLibraries: true }, true);
                     }
                     finish("access_changed");
