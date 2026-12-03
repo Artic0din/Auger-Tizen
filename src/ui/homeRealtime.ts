@@ -37,6 +37,7 @@ export type HomeRealtimeSession = Pick<
 export interface HomeRealtimeOptions {
     readonly session: HomeRealtimeSession;
     readonly refresh: (request: HomeRealtimeRefreshRequest) => Promise<void>;
+    readonly onCatalogChanged?: (invalidatedIds: readonly string[]) => void;
     readonly onAccessChanged?: () => void;
     readonly clock?: Clock;
     readonly socket?: RoomSocketFactory;
@@ -124,6 +125,7 @@ class CancelledWait extends Error {}
 export class HomeRealtimeCoordinator {
     private readonly session: HomeRealtimeSession;
     private readonly refresh: (request: HomeRealtimeRefreshRequest) => Promise<void>;
+    private readonly onCatalogChanged: ((invalidatedIds: readonly string[]) => void) | undefined;
     private readonly onAccessChanged: (() => void) | undefined;
     private readonly clock: Clock;
     private readonly socketFactory: RoomSocketFactory;
@@ -148,6 +150,7 @@ export class HomeRealtimeCoordinator {
     constructor(options: HomeRealtimeOptions) {
         this.session = options.session;
         this.refresh = options.refresh;
+        this.onCatalogChanged = options.onCatalogChanged;
         this.onAccessChanged = options.onAccessChanged;
         this.clock = options.clock ?? systemClock;
         this.socketFactory = options.socket ?? browserSocket;
@@ -535,6 +538,7 @@ export class HomeRealtimeCoordinator {
                     case "catalog_changed":
                         if (subscribed) {
                             const ids = [frame.contentId, frame.seriesId].filter((id): id is string => id !== undefined);
+                            this.onCatalogChanged?.(ids);
                             this.scheduleTrigger({
                                 reason: "catalog",
                                 refreshLibraries: true,
@@ -545,6 +549,7 @@ export class HomeRealtimeCoordinator {
                     case "access_changed":
                         if (!accessChangedHandled) {
                             accessChangedHandled = true;
+                            this.cancelInFlightRefresh();
                             this.onAccessChanged?.();
                             this.scheduleTrigger({ reason: "access_changed", refreshLibraries: true }, true);
                         }
@@ -569,6 +574,7 @@ export class HomeRealtimeCoordinator {
                 if (event.code === EVENTS_CLOSE_ACCESS_CHANGED) {
                     if (!accessChangedHandled) {
                         accessChangedHandled = true;
+                        this.cancelInFlightRefresh();
                         this.onAccessChanged?.();
                         this.scheduleTrigger({ reason: "access_changed", refreshLibraries: true }, true);
                     }

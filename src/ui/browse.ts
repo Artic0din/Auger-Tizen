@@ -536,6 +536,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     let homeRealtime: HomeRealtimeCoordinator | undefined;
     let homeLoadInFlight = false;
     let homeLoadToken = 0;
+    let homeAccessToken = 0;
     const isDocumentVisible = (): boolean => !document.hidden && document.visibilityState === "visible";
     let calendarLibrariesStale = false;
     let homeLibrariesFailed = false;
@@ -1397,6 +1398,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         const profileId = session.activeProfile?.id;
         if (profileId === undefined) return;
         const loadToken = homeLoadToken;
+        const accessToken = homeAccessToken;
         const artworkQuery = homeArtworkQuery(imageCapability, window.devicePixelRatio);
         if (request.refreshLibraries) {
             homeLibraries?.abort();
@@ -1404,18 +1406,6 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         }
         if (request.reason === "access_changed") {
             cache.invalidate();
-        } else if (request.reason === "catalog") {
-            const staleSpecs: RequestSpec<unknown>[] = [
-                operations.listHomeSections(),
-                operations.recommendations(),
-                operations.listUserLibraries(),
-                operations.hiddenLibraries(),
-            ];
-            for (const id of request.invalidatedIds ?? []) {
-                staleSpecs.push(operations.getCatalogItem(id), operations.listSeriesSeasons(id), operations.getAudiobook(id));
-            }
-            cache.discardMany(staleSpecs);
-            browseStack.publish({ kind: "catalog.changed" });
         }
         let result: {
             readonly sections: HomeSection[] | undefined;
@@ -1431,7 +1421,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             return;
         }
         if (torn || playing || top() !== home || request.signal.aborted
-            || homeLoadInFlight || homeLoadToken !== loadToken
+            || homeLoadInFlight || homeLoadToken !== loadToken || homeAccessToken !== accessToken
             || session.authorityGeneration !== generation || session.activeProfile?.id !== profileId) {
             return;
         }
@@ -1500,8 +1490,25 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         session,
         clock,
         refresh: refreshHomeQuietly,
+        onCatalogChanged: (ids) => {
+            if (torn) return;
+            const staleSpecs: RequestSpec<unknown>[] = [
+                operations.listHomeSections(),
+                operations.recommendations(),
+                operations.listUserLibraries(),
+                operations.hiddenLibraries(),
+            ];
+            for (const id of ids) {
+                staleSpecs.push(operations.getCatalogItem(id), operations.listSeriesSeasons(id), operations.getAudiobook(id));
+            }
+            cache.discardMany(staleSpecs);
+            browseStack.publish({ kind: "catalog.changed" });
+        },
         onAccessChanged: () => {
             if (torn) return;
+            homeAccessToken++;
+            homeLibraries?.abort();
+            homeLibraries = undefined;
             cache.invalidate();
             rememberedLibraryTabs.delete(libraryTabsKey);
             pendingHomeLibraries = undefined;

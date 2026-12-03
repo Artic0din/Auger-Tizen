@@ -1238,7 +1238,7 @@ test("4001 access_changed invalidates cache immediately even if viewer leaves Ho
         await settleInitialSubscribe(tv, events);
         assert.equal(await tv.page.locator('[data-focus="series"]').count(), 1);
 
-        // Hold an in-flight user_state refresh, revoke Series, send 4001, then leave Home before releasing.
+        // Hold both the in-flight user_state refresh and the immediate 4001 refresh so neither finishes before leaving Home.
         const held = tv.fake.hold("/home/sections", true);
         await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
         await tv.jump(1000);
@@ -1250,11 +1250,13 @@ test("4001 access_changed invalidates cache immediately even if viewer leaves Ho
         assert.notEqual(seriesIdx, -1);
         owner.libraries.splice(seriesIdx, 1);
 
+        const held4001 = tv.fake.hold("/home/sections", true);
         await events.close(tv, 4001, "access_changed", 0);
         await tv.page.locator('[data-section="hero/opaque"] [data-focus="movie:m0004"]').click();
         await tv.page.locator('[data-view="item:movie:m0004"]').waitFor();
         held.release();
-        await tv.eventually(async () => tv.fake.heldReplies === 0 && tv.pendingReplies === 0, "held refresh drained");
+        held4001.release();
+        await tv.eventually(async () => tv.fake.heldReplies === 0 && tv.pendingReplies === 0, "held refreshes drained");
 
         // Offline remount must not show the revoked Series tab from cache or remembered tabs.
         await pauseTvClock(tv);
@@ -1262,6 +1264,75 @@ test("4001 access_changed invalidates cache immediately even if viewer leaves Ho
         await tv.page.evaluate(() => { window.browseHarness.destroy(); window.browseHarness.mount(); });
         await jumpUntil(tv, 1000, async () => await tv.page.locator('[data-view="home:failed"]').count() > 0, "revoked Home cache evicted");
         assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "revoked Series tab never reappears after 4001 and route leave");
+        await tv.page.unroute("**/api/v2/**");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("4001 access_changed aborts an in-flight library refresh so its already-resolved libraries cannot restore revoked tabs", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 1);
+
+        // Start a catalog refresh whose /user/libraries succeeds (with Series) while /home/sections stays held.
+        const heldSections = tv.fake.hold("/home/sections", true);
+        const libsBefore = libraryReads(tv);
+        await events.send(tv, { type: "event", channel: "catalog", event: "catalog.item.changed", data: { library_id: "12" } });
+        await tv.jump(1000);
+        await tv.eventually(
+            async () => tv.fake.heldReplies === 1 && libraryReads(tv) >= libsBefore + 1,
+            "catalog refresh fetched old libraries while sections stayed held",
+        );
+
+        // Revoke Series and deliver 4001 while the follow-up is offline, then release the old held sections response.
+        const owner = catalog.households.get("p-owner");
+        assert.ok(owner !== undefined);
+        const seriesIdx = owner.libraries.findIndex(lib => lib.id === "13");
+        assert.notEqual(seriesIdx, -1);
+        owner.libraries.splice(seriesIdx, 1);
+
+        await pauseTvClock(tv);
+        await tv.page.route("**/api/v2/**", route => route.abort("connectionrefused"));
+        await events.close(tv, 4001, "access_changed", 0);
+        heldSections.release();
+        await tv.eventually(async () => tv.fake.heldReplies === 0, "stale held sections drained");
+        await tv.jump(1000);
+
+        // Remounting offline must never restore the revoked Series tab from the aborted pre-4001 refresh.
+        await tv.page.evaluate(() => { window.browseHarness.destroy(); window.browseHarness.mount(); });
+        await jumpUntil(tv, 1000, async () => await tv.page.locator('[data-view="home:failed"]').count() > 0, "revoked cache stays evicted");
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "aborted pre-4001 refresh never restores revoked Series tab");
+        await tv.page.unroute("**/api/v2/**");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("leaving Home during catalog debounce still evicts stale Home snapshots", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+
+        await pauseTvClock(tv);
+        await events.send(tv, { type: "event", channel: "catalog", event: "catalog.item.changed", data: { library_id: "12" } });
+        // Navigate away before the 1000 ms debounce fires.
+        await tv.page.locator('[data-section="hero/opaque"] [data-focus="movie:m0004"]').click();
+        await tv.page.locator('[data-view="item:movie:m0004"]').waitFor();
+
+        // Offline remount must not restore the stale pre-event Home snapshot.
+        await tv.page.route("**/api/v2/**", route => route.abort("connectionrefused"));
+        await tv.page.evaluate(() => { window.browseHarness.destroy(); window.browseHarness.mount(); });
+        await jumpUntil(tv, 1000, async () => await tv.page.locator('[data-view="home:failed"]').count() > 0, "stale Home snapshot evicted on catalog arrival");
         await tv.page.unroute("**/api/v2/**");
         assert.deepEqual(tv.console, []);
     } finally {
