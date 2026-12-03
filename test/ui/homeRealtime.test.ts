@@ -1339,3 +1339,55 @@ test("leaving Home during catalog debounce still evicts stale Home snapshots", a
         await tv.page.context().close();
     }
 });
+
+test("4001 access_changed during initial foreground Home load aborts pre-revocation read and renders fresh post-revocation rows", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        tv.fake.catalog = catalog;
+        new FakeSettings(tv.fake);
+        await events.attach(tv);
+        await tv.page.emulateMedia({ reducedMotion: "reduce" });
+        await tv.page.evaluate(() => window.browseHarness.connect());
+        await tv.eventually(async () => tv.fake.devices.size > 0, "device code");
+        tv.fake.approve([...tv.fake.devices.keys()][0] ?? "");
+        await tv.jump(5000);
+        await tv.eventually(
+            async () => await tv.page.evaluate(() => window.browseHarness.loginPhase) === "signed_in",
+            "signed in",
+        );
+        await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
+
+        // Hold initial foreground /home/sections (which still contains episode:s1e12).
+        const preRevocationHold = tv.fake.hold("/home/sections", true);
+        await tv.page.evaluate(() => window.browseHarness.mount());
+        await tv.eventually(async () => homeReads(tv) === 1 && tv.fake.heldReplies === 1, "initial Home load held");
+        await events.acceptSubscribe(tv, 0);
+
+        // Revoke Series and drop episode:s1e12 on server, then deliver 4001 before releasing the pre-revocation response.
+        const owner = catalog.households.get("p-owner");
+        assert.ok(owner !== undefined);
+        const seriesIdx = owner.libraries.findIndex(lib => lib.id === "13");
+        assert.notEqual(seriesIdx, -1);
+        owner.libraries.splice(seriesIdx, 1);
+        const cw = owner.sections.find(s => s.id === "resume/opaque");
+        assert.ok(cw !== undefined);
+        cw.items = cw.items.filter(id => id !== "episode:s1e12");
+
+        await events.close(tv, 4001, "access_changed", 0);
+        preRevocationHold.release();
+
+        await tv.eventually(
+            async () => homeReads(tv) >= 2 && tv.fake.heldReplies === 0 && tv.pendingReplies === 0
+                && await tv.page.locator('[data-view="home"] [data-section]').count() > 0,
+            "post-4001 Home rendered",
+        );
+        await afterPaint(tv);
+        assert.deepEqual(await homeCardKeys(tv, "resume/opaque"), ["movie:m0001"], "pre-revocation foreground response never paints revoked episode");
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "revoked Series tab absent");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});

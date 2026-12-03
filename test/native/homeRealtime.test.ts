@@ -425,6 +425,23 @@ test("BrowseCache.discardMany drops specified catalog/Home entries in one persis
         "unrelated cached detail entry survives routine catalog invalidation",
     );
 
+    // An in-flight read started before discardMany cannot write its stale response back into memory or storage.
+    let releaseStaleRead!: () => void;
+    const staleSpec = { ...operations.listHomeSections(), decode: (v: unknown) => v };
+    const inFlight = cache.read(staleSpec, async request => {
+        await new Promise<void>(resolve => { releaseStaleRead = resolve; });
+        return request.decode({ sections: [{ id: "stale-row" }] });
+    });
+    cache.discardMany([operations.listHomeSections()]);
+    releaseStaleRead();
+    await inFlight;
+    assert.equal(cache.peek(staleSpec), undefined, "stale pre-discard Home read does not repopulate memory cache");
+
+    // Verify cold storage with a fresh cache owner over the same storage also has no stale Home snapshot.
+    const freshAuthority = new AbortController();
+    const freshCache = browseCache(storage, ["srv-1", "acct-1", "p-owner"], freshAuthority.signal);
+    assert.equal(freshCache.peek(staleSpec), undefined, "stale pre-discard Home read does not persist to storage");
+    freshAuthority.abort();
     authority.abort();
 });
 

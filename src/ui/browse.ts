@@ -1507,6 +1507,11 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         onAccessChanged: () => {
             if (torn) return;
             homeAccessToken++;
+            if (homeLoadInFlight) {
+                homeLoadToken++;
+                homeLoadInFlight = false;
+                foreground.abort();
+            }
             homeLibraries?.abort();
             homeLibraries = undefined;
             cache.invalidate();
