@@ -34,7 +34,12 @@ export type EventsServerMessage =
         readonly change?: string;
         readonly playbackStopped?: boolean;
     }
-    | { readonly type: "catalog_changed"; readonly event: string }
+    | {
+        readonly type: "catalog_changed";
+        readonly event: string;
+        readonly contentId?: string;
+        readonly seriesId?: string;
+    }
     | { readonly type: "access_changed" }
     | { readonly type: "ignored" };
 
@@ -167,16 +172,21 @@ function decodeChannelEvent(frame: Record<string, unknown>): EventsServerMessage
         return {
             type: "user_state_changed",
             profileId,
-            ...(typeof frame.data.content_id === "string" ? { contentId: frame.data.content_id } : {}),
-            ...(typeof frame.data.series_id === "string" ? { seriesId: frame.data.series_id } : {}),
+            ...(typeof frame.data.content_id === "string" && frame.data.content_id !== "" ? { contentId: frame.data.content_id } : {}),
+            ...(typeof frame.data.series_id === "string" && frame.data.series_id !== "" ? { seriesId: frame.data.series_id } : {}),
             ...(typeof frame.data.change === "string" ? { change: frame.data.change } : {}),
             ...(typeof frame.data.playback_stopped === "boolean" ? { playbackStopped: frame.data.playback_stopped } : {}),
         };
     }
     if (frame.channel === "catalog") {
+        const data = isRecord(frame.data) ? frame.data : undefined;
+        const contentId = typeof data?.content_id === "string" && data.content_id !== "" ? data.content_id : undefined;
+        const seriesId = typeof data?.series_id === "string" && data.series_id !== "" ? data.series_id : undefined;
         return {
             type: "catalog_changed",
             event: typeof frame.event === "string" ? frame.event : "",
+            ...(contentId === undefined ? {} : { contentId }),
+            ...(seriesId === undefined ? {} : { seriesId }),
         };
     }
     return { type: "ignored" };

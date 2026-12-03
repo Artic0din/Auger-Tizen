@@ -534,7 +534,6 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     let detailWork: DetailsState | undefined;
     let settingsScreen: SettingsScreen | undefined;
     let homeRealtime: HomeRealtimeCoordinator | undefined;
-    let homeInitialLoaded = false;
     let homeLoadInFlight = false;
     let homeLoadToken = 0;
     const isDocumentVisible = (): boolean => !document.hidden && document.visibilityState === "visible";
@@ -996,9 +995,10 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             throw error;
         }), sections => {
             homeArtworkAttempt = query;
-            if (sections !== undefined) {
+            const currentData = home.data;
+            if (sections !== undefined && currentData !== undefined) {
                 const artwork = new Map(sections.map(section => [section.id, new Map(section.items.map(card => [card.id, card]))]));
-                home.data = { ...data, sections: data.sections.map(section => ({ ...section, items: section.items.map(card => {
+                home.data = { ...currentData, sections: currentData.sections.map(section => ({ ...section, items: section.items.map(card => {
                     const sized = artwork.get(section.id)?.get(card.id);
                     return sized === undefined ? card : { ...card,
                         posterUrl: sized.posterUrl ?? card.posterUrl,
@@ -1111,7 +1111,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     /** Browse routes whose read in flight is a next page, not a full re-read. */
     const browseAppends = new WeakSet<Route>();
     /** Runs one read for the top route; an answer for a route or query no longer shown is dropped. */
-    const load = <T>(current: Route, read: (signal: AbortSignal) => Promise<T>, apply: (value: T) => FocusTarget | void, quiet = false): void => {
+    const load = <T>(current: Route, read: (signal: AbortSignal) => Promise<T>, apply: (value: T) => FocusTarget | void, quiet = false, onSettled?: () => void): void => {
         readStamps.set(current, notInterestedStore.stamp());
         const entryRevision = inputRevision;
         const enterResults = !quiet && (current.kind === "personal" || (current.kind === "library" && host.focused()?.key !== "sort"));
@@ -1198,7 +1198,9 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     render();
                 }
             },
-        );
+        ).finally(() => {
+            onSettled?.();
+        });
     };
 
     const read = <T>(spec: RequestSpec<T>, signal: AbortSignal): Promise<T> => cache.read({ ...spec, signal }, request => session.call({ ...request, profileScoped: true }));
@@ -1341,42 +1343,73 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         || settingsScreen !== undefined
         || shell.confirmationOpen
         || (options.isExternalOverlayOpen?.() ?? false);
-    const fetchHomeRefreshData = async (
-        request: HomeRealtimeRefreshRequest,
-        artworkQuery: ReturnType<typeof homeArtworkQuery>,
-    ): Promise<{ sections: HomeSection[]; libraries: { all: UserLibrary[]; visible: UserLibrary[] } | undefined; librariesFailed: boolean }> => {
-        if (!request.refreshLibraries) {
-            return { sections: await readHomeSections(request.signal, artworkQuery), libraries: undefined, librariesFailed: false };
-        }
-        let librariesFailed = false;
-        const librariesRead = readVisibleLibraries(request.signal).then(
-            loaded => loaded,
+    const readQuietly = <T>(promise: Promise<T>, signal: AbortSignal): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false }> =>
+        promise.then(
+            value => ({ ok: true as const, value }),
             (error: unknown) => {
-                if (error instanceof ApiError && !error.aborted && !request.signal.aborted) {
-                    librariesFailed = true;
-                    return undefined;
-                }
+                if (signal.aborted || (error instanceof ApiError && error.aborted)) throw error;
+                if (error instanceof ApiError || error instanceof SessionError) return { ok: false as const };
                 throw error;
             },
         );
-        const [sections, libraries] = await Promise.all([
-            readHomeSections(request.signal, artworkQuery),
-            librariesRead,
+    const fetchHomeRefreshData = async (
+        request: HomeRealtimeRefreshRequest,
+        artworkQuery: ReturnType<typeof homeArtworkQuery>,
+    ): Promise<{
+        readonly sections: HomeSection[] | undefined;
+        readonly libraries: { readonly all: UserLibrary[]; readonly visible: UserLibrary[] } | undefined;
+        readonly librariesFailed: boolean;
+    }> => {
+        if (!request.refreshLibraries) {
+            const sectionsResult = await readQuietly(readHomeSections(request.signal, artworkQuery), request.signal);
+            return { sections: sectionsResult.ok ? sectionsResult.value : undefined, libraries: undefined, librariesFailed: false };
+        }
+        const [sectionsResult, librariesResult] = await Promise.all([
+            readQuietly(readHomeSections(request.signal, artworkQuery), request.signal),
+            readQuietly(readVisibleLibraries(request.signal), request.signal),
         ]);
-        return { sections, libraries, librariesFailed };
+        return {
+            sections: sectionsResult.ok ? sectionsResult.value : undefined,
+            libraries: librariesResult.ok ? librariesResult.value : undefined,
+            librariesFailed: !librariesResult.ok,
+        };
     };
     const refreshHomeQuietly = async (request: HomeRealtimeRefreshRequest): Promise<void> => {
         if (torn || playing || top() !== home || request.signal.aborted) return;
+        if (homeLoadInFlight) {
+            homeRealtime?.defer({
+                reason: request.reason,
+                refreshLibraries: request.refreshLibraries,
+                ...(request.invalidatedIds === undefined ? {} : { invalidatedIds: request.invalidatedIds }),
+            });
+            return;
+        }
         const generation = session.authorityGeneration;
         const profileId = session.activeProfile?.id;
         if (profileId === undefined) return;
+        const loadToken = homeLoadToken;
         const artworkQuery = homeArtworkQuery(imageCapability, window.devicePixelRatio);
-        if (request.reason === "catalog" || request.reason === "access_changed") {
+        if (request.reason === "access_changed") {
             cache.invalidate();
+        } else if (request.reason === "catalog" || request.reason === "catch_up") {
+            const specs: RequestSpec<unknown>[] = [
+                operations.listHomeSections(),
+                operations.recommendations(),
+                operations.listUserLibraries(),
+                operations.hiddenLibraries(),
+            ];
+            for (const id of request.invalidatedIds ?? []) {
+                specs.push(operations.getCatalogItem(id), operations.listSeriesSeasons(id), operations.getAudiobook(id));
+            }
+            cache.discardMany(specs);
         } else if (request.reason === "user_state") {
             cache.discard(operations.listHomeSections());
         }
-        let result: { sections: HomeSection[]; libraries: { all: UserLibrary[]; visible: UserLibrary[] } | undefined; librariesFailed: boolean };
+        let result: {
+            readonly sections: HomeSection[] | undefined;
+            readonly libraries: { readonly all: UserLibrary[]; readonly visible: UserLibrary[] } | undefined;
+            readonly librariesFailed: boolean;
+        };
         try {
             result = await fetchHomeRefreshData(request, artworkQuery);
         } catch (error) {
@@ -1386,16 +1419,21 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             return;
         }
         if (torn || playing || top() !== home || request.signal.aborted
+            || homeLoadInFlight || homeLoadToken !== loadToken
             || session.authorityGeneration !== generation || session.activeProfile?.id !== profileId) {
             return;
         }
         if (isHomeOverlayOpen()) {
-            homeRealtime?.defer({ reason: request.reason, refreshLibraries: request.refreshLibraries });
+            homeRealtime?.defer({
+                reason: request.reason,
+                refreshLibraries: request.refreshLibraries,
+                ...(request.invalidatedIds === undefined ? {} : { invalidatedIds: request.invalidatedIds }),
+            });
             return;
         }
         if (result.librariesFailed) homeLibrariesFailed = true;
+        if (result.sections === undefined && result.libraries === undefined) return;
         const focus = host.focused();
-        const activeLibraries = result.libraries?.visible ?? pendingHomeLibraries ?? (home.kind === "home" ? home.data?.libraries : undefined) ?? [];
         if (result.libraries !== undefined) {
             homeLibrariesFailed = false;
             knownLibrariesLoaded = true;
@@ -1404,28 +1442,43 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             pendingHomeLibraries = result.libraries.visible;
             shell.update(result.libraries.visible);
         }
-        if (request.reason === "catalog" || request.reason === "access_changed") {
+        if (request.reason === "catalog" || request.reason === "access_changed" || request.reason === "catch_up") {
             browseStack.publish({ kind: "catalog.changed" });
         }
-        const visibleSections = filterHomeSections(home, result.sections);
-        if (home.kind === "home") {
-            home.data = { libraries: activeLibraries, sections: visibleSections };
-            home.stale = false;
-            home.failure = undefined;
-            home.error = undefined;
+        if (result.sections !== undefined) {
+            const activeLibraries = result.libraries?.visible ?? pendingHomeLibraries ?? (home.kind === "home" ? home.data?.libraries : undefined) ?? [];
+            const visibleSections = filterHomeSections(home, result.sections);
+            if (home.kind === "home") {
+                home.data = { libraries: activeLibraries, sections: visibleSections };
+                home.stale = false;
+                home.failure = undefined;
+                home.error = undefined;
+            }
+            homeArtworkAttempt = artworkQuery;
+            presentEnrichment(visibleSections, false);
+            queueMicrotask(upgradeHomeArtwork);
+            render(focus);
+            return;
         }
-        homeInitialLoaded = true;
-        homeArtworkAttempt = artworkQuery;
-        presentEnrichment(visibleSections, false);
-        queueMicrotask(upgradeHomeArtwork);
-        render(focus);
+        if (result.libraries !== undefined) {
+            let homeSectionsChanged = false;
+            if (home.kind === "home" && home.data !== undefined) {
+                const prevSections = home.data.sections;
+                const sourceSections = pendingHomeSections.get(home) ?? prevSections;
+                const nextSections = filterHomeSections(home, sourceSections);
+                homeSectionsChanged = sectionsChanged(prevSections, nextSections);
+                home.data = { ...home.data, libraries: result.libraries.visible, sections: nextSections };
+                if (homeSectionsChanged) presentEnrichment(nextSections, false);
+            }
+            if (homeSectionsChanged) render(focus);
+            else refreshChrome(focus);
+        }
     };
     homeRealtime = new HomeRealtimeCoordinator({
         session,
         clock,
         refresh: refreshHomeQuietly,
-        isDeferred: isHomeOverlayOpen,
-        isInitialLoadComplete: () => (homeInitialLoaded || (home.kind === "home" && home.data !== undefined)) && !homeLoadInFlight,
+        isDeferred: () => homeLoadInFlight || isHomeOverlayOpen(),
         ...(options.eventsSocket === undefined ? {} : { socket: options.eventsSocket }),
     });
     homeRealtime.setVisible(isDocumentVisible());
@@ -1817,25 +1870,24 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 if (current.kind === "home") readHomeLibraries(current);
                 const token = ++homeLoadToken;
                 homeLoadInFlight = true;
-                load(current, async (signal) => {
-                    try {
-                        return await readHomeSections(signal, artworkQuery);
-                    } finally {
-                        if (homeLoadToken === token) homeLoadInFlight = false;
-                    }
-                }, sections => {
+                homeRealtime?.cancelInFlightRefresh();
+                load(current, signal => readHomeSections(signal, artworkQuery), sections => {
                     const focus = host.focused();
                     const libraries = pendingHomeLibraries ?? (current.kind === "home" ? current.data?.libraries : undefined) ?? [];
                     const visibleSections = filterHomeSections(current, sections);
                     current.data = { libraries, sections: visibleSections };
-                    homeInitialLoaded = true;
                     homeArtworkAttempt = artworkQuery;
                     shell.update(libraries);
                     presentEnrichment(visibleSections, false);
                     // Changed tabs replace the nav nodes, including the still-present avatar.
                     queueMicrotask(upgradeHomeArtwork);
                     return quiet || focus?.zone === "nav" ? focus : undefined;
-                }, quiet);
+                }, quiet, () => {
+                    if (homeLoadToken === token) {
+                        homeLoadInFlight = false;
+                        homeRealtime?.notifyLoadSettled();
+                    }
+                });
                 return;
             }
             case "library":

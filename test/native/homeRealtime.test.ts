@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../../src/api/errors.ts";
+import type { RequestSpec } from "../../src/api/http.ts";
+import { operations } from "../../src/api/operations.ts";
+import { browseCache } from "../../src/session/browseCache.ts";
 import type { RoomWebSocket } from "../../src/ui/watchPartySocket.ts";
 import { HomeRealtimeCoordinator, type HomeRealtimeRefreshRequest, type HomeRealtimeSession } from "../../src/ui/homeRealtime.ts";
 import { type AuthorityChange, type AuthorityListener } from "../../src/session/session.ts";
 import { ManualClock, settle } from "./support/clock.ts";
 import { connected, signIn } from "./support/harness.ts";
+import { MemoryPublicStorage } from "./support/keyManager.ts";
 
 class FakeEventsSocket implements RoomWebSocket {
     protocol = "";
@@ -63,30 +67,35 @@ class FakeEventsSocket implements RoomWebSocket {
     }
 }
 
+interface RecordedRefresh {
+    readonly reason: string;
+    readonly refreshLibraries: boolean;
+    readonly invalidatedIds: readonly string[] | undefined;
+    aborted: boolean;
+}
+
 interface MockSessionRig {
     readonly clock: ManualClock;
     readonly sockets: FakeEventsSocket[];
-    readonly refreshes: { reason: string; refreshLibraries: boolean; aborted: boolean }[];
+    readonly refreshes: RecordedRefresh[];
     readonly ticketCalls: string[];
     readonly coordinator: HomeRealtimeCoordinator;
     readonly lastSocket: () => FakeEventsSocket;
     setTicketHandler(handler: (signal: AbortSignal, callIndex: number) => Promise<unknown>): void;
     setProfile(id: string | undefined, reason?: AuthorityChange["reason"]): void;
     setDeferred(deferred: boolean): void;
-    setInitialLoaded(loaded: boolean): void;
     setRefreshGate(gate: (() => Promise<void>) | undefined): void;
 }
 
-function createRig(options: { debounceMs?: number; initialLoaded?: boolean } = {}): MockSessionRig {
+function createRig(options: { debounceMs?: number; deferred?: boolean } = {}): MockSessionRig {
     const clock = new ManualClock();
     const sockets: FakeEventsSocket[] = [];
-    const refreshes: { reason: string; refreshLibraries: boolean; aborted: boolean }[] = [];
+    const refreshes: RecordedRefresh[] = [];
     const ticketCalls: string[] = [];
     const listeners = new Set<AuthorityListener>();
     let generation = 1;
     let activeProfileId: string | undefined = "p-owner";
-    let deferred = false;
-    let initialLoaded = options.initialLoaded ?? true;
+    let deferred = options.deferred ?? false;
     let refreshGate: (() => Promise<void>) | undefined;
     let ticketCount = 0;
 
@@ -122,14 +131,18 @@ function createRig(options: { debounceMs?: number; initialLoaded?: boolean } = {
         clock,
         debounceMs: options.debounceMs ?? 1000,
         isDeferred: () => deferred,
-        isInitialLoadComplete: () => initialLoaded,
         socket: (url, protocols) => {
             const ws = new FakeEventsSocket(url, protocols);
             sockets.push(ws);
             return ws;
         },
         refresh: async (req: HomeRealtimeRefreshRequest) => {
-            const record = { reason: req.reason, refreshLibraries: req.refreshLibraries, aborted: false };
+            const record: RecordedRefresh = {
+                reason: req.reason,
+                refreshLibraries: req.refreshLibraries,
+                invalidatedIds: req.invalidatedIds,
+                aborted: false,
+            };
             refreshes.push(record);
             req.signal.addEventListener("abort", () => { record.aborted = true; }, { once: true });
             if (refreshGate !== undefined) {
@@ -158,7 +171,6 @@ function createRig(options: { debounceMs?: number; initialLoaded?: boolean } = {
             }
         },
         setDeferred(value) { deferred = value; },
-        setInitialLoaded(value) { initialLoaded = value; },
         setRefreshGate(gate) { refreshGate = gate; },
     };
 }
@@ -193,13 +205,13 @@ test("connects with subprotocol ticket, subscribes, resets backoff, and triggers
     await rig.clock.advance(999);
     assert.equal(rig.refreshes.length, 0);
     await rig.clock.advance(1);
-    assert.deepEqual(rig.refreshes.map(r => [r.reason, r.refreshLibraries]), [["catch_up", false]]);
+    assert.deepEqual(rig.refreshes.map(r => [r.reason, r.refreshLibraries]), [["catch_up", true]]);
 
     rig.coordinator.stop();
 });
 
-test("skips catch-up on initial subscribed if initial Home load is still in progress, then runs catch-up on reconnect", async () => {
-    const rig = createRig({ initialLoaded: false });
+test("retains catch_up with refreshLibraries=true when subscribed arrives during initial Home load and flushes on notifyLoadSettled", async () => {
+    const rig = createRig({ deferred: true });
     rig.coordinator.setVisible(true);
     rig.coordinator.setHomeActive(true);
     await settle();
@@ -208,9 +220,14 @@ test("skips catch-up on initial subscribed if initial Home load is still in prog
     first.open();
     first.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
     await rig.clock.advance(2000);
-    assert.equal(rig.refreshes.length, 0, "initial load owns the first read");
+    assert.equal(rig.refreshes.length, 0, "initial load defers subscribed catch-up instead of racing it");
 
-    rig.setInitialLoaded(true);
+    rig.setDeferred(false);
+    rig.coordinator.notifyLoadSettled();
+    await settle();
+    assert.deepEqual(rig.refreshes.map(r => [r.reason, r.refreshLibraries]), [["catch_up", true]]);
+
+    // Reconnect after drop also triggers catch_up with refreshLibraries=true.
     first.drop();
     await rig.clock.advance(1000);
     const second = rig.lastSocket();
@@ -218,7 +235,50 @@ test("skips catch-up on initial subscribed if initial Home load is still in prog
     second.open();
     second.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
     await rig.clock.advance(1000);
-    assert.deepEqual(rig.refreshes.map(r => r.reason), ["catch_up"]);
+    assert.deepEqual(rig.refreshes.map(r => [r.reason, r.refreshLibraries]), [["catch_up", true], ["catch_up", true]]);
+
+    rig.coordinator.stop();
+});
+
+test("closes stalled WebSocket handshake at min(expires_in, 15s) and retries with a fresh ticket", async () => {
+    const rig = createRig();
+    rig.setTicketHandler(async (_signal, index) => ({
+        ticket: `tk_${index}`,
+        expires_in: index === 1 ? 8 : 30,
+        max_connection_seconds: 300,
+        protocol: "silo.events.v2",
+    }));
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await settle();
+
+    // First ticket expires in 8s -> handshake deadline fires at 8s (< 15s cap).
+    const first = rig.lastSocket();
+    await rig.clock.advance(7999);
+    assert.equal(first.closedWith, undefined, "handshake still allowed before ticket expires_in");
+    await rig.clock.advance(1);
+    assert.deepEqual(first.closedWith, { code: 1000, reason: "handshake_timeout" });
+
+    // 1s retry backoff, then fresh ticket tk_2 with 30s expires_in (capped at 15s).
+    await rig.clock.advance(999);
+    assert.equal(rig.sockets.length, 1);
+    await rig.clock.advance(1);
+    assert.equal(rig.sockets.length, 2);
+    const second = rig.lastSocket();
+    assert.deepEqual(second.protocols, ["silo.events.v2", "silo.ticket.tk_2"]);
+
+    await rig.clock.advance(14_999);
+    assert.equal(second.closedWith, undefined, "handshake deadline caps at 15s");
+    await rig.clock.advance(1);
+    assert.deepEqual(second.closedWith, { code: 1000, reason: "handshake_timeout" });
+
+    // Second failure backs off 2s, then opens cleanly and cancels the handshake timer.
+    await rig.clock.advance(2000);
+    assert.equal(rig.sockets.length, 3);
+    const third = rig.lastSocket();
+    third.open();
+    await rig.clock.advance(20_000);
+    assert.equal(third.closedWith, undefined, "handshake deadline cancelled on open");
 
     rig.coordinator.stop();
 });
@@ -244,7 +304,7 @@ test("refuses server selecting wrong subprotocol using normal closure 1000 and e
 });
 
 test("filters user_state.changed by active profileId and ignores foreign/malformed frames", async () => {
-    const rig = createRig({ initialLoaded: false });
+    const rig = createRig();
     rig.coordinator.setVisible(true);
     rig.coordinator.setHomeActive(true);
     await settle();
@@ -252,7 +312,7 @@ test("filters user_state.changed by active profileId and ignores foreign/malform
     const ws = rig.lastSocket();
     ws.open();
     ws.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
-    rig.setInitialLoaded(true);
+    rig.coordinator.clearPendingRefresh();
 
     // Foreign profile, missing profile, malformed JSON, unknown events -> 0 refreshes.
     ws.frame("{malformed json");
@@ -275,8 +335,8 @@ test("filters user_state.changed by active profileId and ignores foreign/malform
     rig.coordinator.stop();
 });
 
-test("catalog events trigger refresh with refreshLibraries=true and bursts coalesce into one refresh plus at most one follow-up", async () => {
-    const rig = createRig({ initialLoaded: false, debounceMs: 800 });
+test("catalog events trigger refresh with refreshLibraries=true, forward invalidatedIds, and coalesce bursts into one refresh plus at most one follow-up", async () => {
+    const rig = createRig({ debounceMs: 800 });
     rig.coordinator.setVisible(true);
     rig.coordinator.setHomeActive(true);
     await settle();
@@ -284,12 +344,14 @@ test("catalog events trigger refresh with refreshLibraries=true and bursts coale
     const ws = rig.lastSocket();
     ws.open();
     ws.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
-    rig.setInitialLoaded(true);
+    rig.coordinator.clearPendingRefresh();
 
     // Burst of user_state + catalog events within debounce window.
     ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner", change: "progress" } });
     await rig.clock.advance(400);
-    ws.frame({ type: "event", channel: "catalog", event: "catalog.item.changed", data: { library_id: "12", content_id: "movie:m2", change: "added" } });
+    ws.frame({ type: "event", channel: "catalog", event: "catalog.item.changed", data: { library_id: "12", content_id: "movie:m2", series_id: "series:s1", change: "added" } });
+    await rig.clock.advance(400);
+    ws.frame({ type: "event", channel: "catalog", event: "catalog.item.changed", data: { library_id: "12", content_id: "movie:m2", change: "updated" } });
     await rig.clock.advance(400);
     ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner", change: "progress" } });
     await rig.clock.advance(799);
@@ -301,7 +363,10 @@ test("catalog events trigger refresh with refreshLibraries=true and bursts coale
 
     await rig.clock.advance(1);
     assert.equal(rig.refreshes.length, 1);
-    assert.deepEqual([rig.refreshes[0]?.reason, rig.refreshes[0]?.refreshLibraries], ["catalog", true]);
+    assert.deepEqual(
+        [rig.refreshes[0]?.reason, rig.refreshes[0]?.refreshLibraries, rig.refreshes[0]?.invalidatedIds],
+        ["catalog", true, ["movie:m2", "series:s1"]],
+    );
 
     // Multiple events arriving while refresh #1 is in flight collapse into one follow-up.
     ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner", change: "watched" } });
@@ -318,8 +383,53 @@ test("catalog events trigger refresh with refreshLibraries=true and bursts coale
     rig.coordinator.stop();
 });
 
+test("BrowseCache.discardMany drops specified catalog/Home entries in one persist while preserving unrelated detail entries", async () => {
+    const baseStorage = new MemoryPublicStorage();
+    let writes = 0;
+    const storage = {
+        getItem: (key: string) => baseStorage.getItem(key),
+        setItem: (key: string, value: string) => { writes++; baseStorage.setItem(key, value); },
+        removeItem: (key: string) => baseStorage.removeItem(key),
+    };
+    const authority = new AbortController();
+    const cache = browseCache(storage, ["srv-1", "acct-1", "p-owner"], authority.signal);
+
+    const storeValue = async <T>(spec: RequestSpec<T>, raw: unknown): Promise<void> => {
+        await cache.read(spec, async request => request.decode(raw));
+    };
+    await storeValue({ ...operations.listHomeSections(), decode: (v: unknown) => v }, { sections: [{ id: "r1" }] });
+    await storeValue({ ...operations.listUserLibraries(), decode: (v: unknown) => v }, { items: [{ id: "12" }] });
+    await storeValue({ ...operations.getCatalogItem("movie:affected"), decode: (v: unknown) => v }, { id: "movie:affected" });
+    await storeValue({ ...operations.listSeriesSeasons("series:affected"), decode: (v: unknown) => v }, { items: [{ number: 1 }] });
+    await storeValue({ ...operations.getCatalogItem("movie:unrelated"), decode: (v: unknown) => v }, { id: "movie:unrelated" });
+
+    const writesBefore = writes;
+    cache.discardMany([
+        operations.listHomeSections(),
+        operations.recommendations(),
+        operations.listUserLibraries(),
+        operations.hiddenLibraries(),
+        operations.getCatalogItem("movie:affected"),
+        operations.listSeriesSeasons("series:affected"),
+        operations.getAudiobook("movie:affected"),
+    ]);
+
+    assert.equal(writes, writesBefore + 1, "discardMany persists snapshot once");
+    assert.equal(cache.peek({ ...operations.listHomeSections(), decode: (v: unknown) => v }), undefined);
+    assert.equal(cache.peek({ ...operations.listUserLibraries(), decode: (v: unknown) => v }), undefined);
+    assert.equal(cache.peek({ ...operations.getCatalogItem("movie:affected"), decode: (v: unknown) => v }), undefined);
+    assert.equal(cache.peek({ ...operations.listSeriesSeasons("series:affected"), decode: (v: unknown) => v }), undefined);
+    assert.deepEqual(
+        cache.peek({ ...operations.getCatalogItem("movie:unrelated"), decode: (v: unknown) => v }),
+        { id: "movie:unrelated" },
+        "unrelated cached detail entry survives routine catalog invalidation",
+    );
+
+    authority.abort();
+});
+
 test("rotates cleanly on max_connection_seconds and close code 4003 without backoff, never reusing tickets", async () => {
-    const rig = createRig({ initialLoaded: false });
+    const rig = createRig();
     rig.setTicketHandler(async (_signal, index) => ({
         ticket: `tk_${index}`,
         expires_in: 30,
@@ -375,7 +485,7 @@ test("discards a ticket if minting took longer than expires_in and backs off wit
 });
 
 test("handles access_changed frame and 4001 close with immediate refresh + immediate fresh-ticket reconnect (deduplicated)", async () => {
-    const rig = createRig({ initialLoaded: false });
+    const rig = createRig();
     rig.coordinator.setVisible(true);
     rig.coordinator.setHomeActive(true);
     await settle();
@@ -384,6 +494,7 @@ test("handles access_changed frame and 4001 close with immediate refresh + immed
     const first = rig.lastSocket();
     first.open();
     first.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    rig.coordinator.clearPendingRefresh();
     first.frame({ type: "access_changed" });
     first.closeFromServer(4001, "access_changed");
     await settle();
@@ -397,6 +508,7 @@ test("handles access_changed frame and 4001 close with immediate refresh + immed
     const second = rig.lastSocket();
     second.open();
     second.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    rig.coordinator.clearPendingRefresh();
     second.closeFromServer(4001, "access_changed");
     await settle();
 
@@ -522,7 +634,7 @@ test("tears down on leaving Home or backgrounding, cancels timers, and triggers 
 });
 
 test("defers refresh while an overlay is open and flushes once dismissed", async () => {
-    const rig = createRig({ initialLoaded: false });
+    const rig = createRig();
     rig.coordinator.setVisible(true);
     rig.coordinator.setHomeActive(true);
     await settle();
@@ -530,7 +642,7 @@ test("defers refresh while an overlay is open and flushes once dismissed", async
     const ws = rig.lastSocket();
     ws.open();
     ws.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
-    rig.setInitialLoaded(true);
+    rig.coordinator.clearPendingRefresh();
 
     rig.setDeferred(true);
     ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner", change: "watched" } });
@@ -547,7 +659,7 @@ test("defers refresh while an overlay is open and flushes once dismissed", async
 });
 
 test("preserves pending high-priority catalog trigger if overlay opens before lower-priority user_state arrives", async () => {
-    const rig = createRig({ initialLoaded: false });
+    const rig = createRig();
     rig.coordinator.setVisible(true);
     rig.coordinator.setHomeActive(true);
     await settle();
@@ -555,7 +667,7 @@ test("preserves pending high-priority catalog trigger if overlay opens before lo
     const ws = rig.lastSocket();
     ws.open();
     ws.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
-    rig.setInitialLoaded(true);
+    rig.coordinator.clearPendingRefresh();
 
     // Start debounced catalog event, then open overlay before it fires and receive user_state.changed.
     ws.frame({ type: "event", channel: "catalog", event: "catalog.item.changed", data: {} });
@@ -574,7 +686,7 @@ test("preserves pending high-priority catalog trigger if overlay opens before lo
 });
 
 test("clearPendingRefresh aborts an in-flight refresh and suppresses queued follow-ups", async () => {
-    const rig = createRig({ initialLoaded: false });
+    const rig = createRig();
     let releaseRefresh: () => void = () => undefined;
     rig.setRefreshGate(() => new Promise<void>(resolve => { releaseRefresh = resolve; }));
 
@@ -585,7 +697,7 @@ test("clearPendingRefresh aborts an in-flight refresh and suppresses queued foll
     const ws = rig.lastSocket();
     ws.open();
     ws.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
-    rig.setInitialLoaded(true);
+    rig.coordinator.clearPendingRefresh();
 
     ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
     await rig.clock.advance(1000);
@@ -601,6 +713,51 @@ test("clearPendingRefresh aborts an in-flight refresh and suppresses queued foll
     await settle();
     await rig.clock.advance(2000);
     assert.equal(rig.refreshes.length, 1, "queued follow-up does not run after clearPendingRefresh");
+
+    rig.coordinator.stop();
+});
+
+test("cancelInFlightRefresh aborts an in-flight refresh and clears its follow-up while preserving events deferred during a newer load", async () => {
+    const rig = createRig();
+    let releaseRefresh: () => void = () => undefined;
+    rig.setRefreshGate(() => new Promise<void>(resolve => { releaseRefresh = resolve; }));
+
+    rig.coordinator.setVisible(true);
+    rig.coordinator.setHomeActive(true);
+    await settle();
+
+    const ws = rig.lastSocket();
+    ws.open();
+    ws.frame({ type: "subscribed", channels: ["user_state", "catalog"] });
+    rig.coordinator.clearPendingRefresh();
+
+    ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+    await rig.clock.advance(1000);
+    assert.equal(rig.refreshes.length, 1);
+    assert.equal(rig.refreshes[0]?.aborted, false);
+
+    // Queue a follow-up, then a regular Home load supersedes the in-flight quiet refresh.
+    ws.frame({ type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
+    rig.setDeferred(true);
+    rig.coordinator.cancelInFlightRefresh();
+    assert.equal(rig.refreshes[0]?.aborted, true);
+
+    // An event arriving during the new regular Home load is deferred, then flushed when notifyLoadSettled runs.
+    ws.frame({ type: "event", channel: "catalog", event: "catalog.item.changed", data: { content_id: "movie:m5" } });
+    rig.setRefreshGate(undefined);
+    releaseRefresh();
+    await settle();
+    await rig.clock.advance(2000);
+    assert.equal(rig.refreshes.length, 1, "superseded follow-up skipped and new event stays deferred during regular load");
+
+    rig.setDeferred(false);
+    rig.coordinator.notifyLoadSettled();
+    await settle();
+    assert.equal(rig.refreshes.length, 2);
+    assert.deepEqual(
+        [rig.refreshes[1]?.reason, rig.refreshes[1]?.refreshLibraries, rig.refreshes[1]?.invalidatedIds],
+        ["catalog", true, ["movie:m5"]],
+    );
 
     rig.coordinator.stop();
 });

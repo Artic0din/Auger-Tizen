@@ -206,6 +206,20 @@ export class BrowseCache {
         this.persist();
     }
 
+    /** Drops several cached responses and persists the snapshot once. */
+    discardMany(specs: readonly RequestSpec<unknown>[]): void {
+        if (this.closed) return;
+        let changed = false;
+        for (const spec of specs) {
+            const key = cacheKey(spec);
+            if (key === undefined) continue;
+            const deletedEntry = this.entries.delete(key);
+            const deletedUnreachable = this.unreachable.delete(key);
+            if (deletedEntry || deletedUnreachable) changed = true;
+        }
+        if (changed) this.persist();
+    }
+
     peek<T>(spec: RequestSpec<T>): T | undefined {
         const key = cacheKey(spec);
         const raw = key === undefined || this.closed ? undefined : this.entries.get(key);

@@ -184,11 +184,20 @@ test("decodeEventsServerFrame decodes hello, subscribed, user_state, catalog, ac
                 type: "event",
                 channel: "catalog",
                 event: eventName,
-                data: { library_id: "3", content_id: "movie-1", change: "added" },
+                data: { library_id: "3", content_id: "movie-1", series_id: "series-7", change: "added" },
             })),
-            { type: "catalog_changed", event: eventName },
+            { type: "catalog_changed", event: eventName, contentId: "movie-1", seriesId: "series-7" },
         );
     }
+    assert.deepEqual(
+        decodeEventsServerFrame(JSON.stringify({
+            type: "event",
+            channel: "catalog",
+            event: "catalog.library.changed",
+            data: { library_id: "3", content_id: "", series_id: 99 },
+        })),
+        { type: "catalog_changed", event: "catalog.library.changed" },
+    );
 
     for (const ignored of [
         "",

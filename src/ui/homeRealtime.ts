@@ -25,6 +25,7 @@ export type HomeRealtimeRefreshReason = "user_state" | "catalog" | "access_chang
 export interface HomeRealtimeRefreshRequest {
     readonly reason: HomeRealtimeRefreshReason;
     readonly refreshLibraries: boolean;
+    readonly invalidatedIds?: readonly string[];
     readonly signal: AbortSignal;
 }
 
@@ -40,12 +41,12 @@ export interface HomeRealtimeOptions {
     readonly socket?: RoomSocketFactory;
     readonly debounceMs?: number;
     readonly isDeferred?: () => boolean;
-    readonly isInitialLoadComplete?: () => boolean;
 }
 
 interface PendingTrigger {
     readonly reason: HomeRealtimeRefreshReason;
     readonly refreshLibraries: boolean;
+    readonly invalidatedIds?: readonly string[];
 }
 
 type SocketOutcome = "aborted" | "access_changed" | "credential_invalid" | "lifetime_ended" | "retryable";
@@ -54,6 +55,7 @@ const DEFAULT_DEBOUNCE_MS = 1000;
 const INITIAL_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
 const MAX_RETRY_AFTER_MS = 60_000;
+const MAX_HANDSHAKE_TIMEOUT_MS = 15_000;
 /** Browsers reject close codes outside 1000 and 3000..4999 with InvalidAccessError. */
 const NORMAL_CLOSURE = 1000;
 const PERMANENT_TICKET_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 405, 501]);
@@ -65,14 +67,27 @@ const REASON_PRIORITY: Readonly<Record<HomeRealtimeRefreshReason, number>> = {
     access_changed: 3,
 };
 
+function mergeInvalidatedIds(
+    current: readonly string[] | undefined,
+    incoming: readonly string[] | undefined,
+): readonly string[] | undefined {
+    if (current === undefined || current.length === 0) return incoming;
+    if (incoming === undefined || incoming.length === 0) return current;
+    const merged = new Set<string>(current);
+    for (const id of incoming) merged.add(id);
+    return [...merged];
+}
+
 function mergeTriggers(current: PendingTrigger | undefined, incoming: PendingTrigger): PendingTrigger {
     if (current === undefined) return incoming;
     const reason = REASON_PRIORITY[incoming.reason] >= REASON_PRIORITY[current.reason]
         ? incoming.reason
         : current.reason;
+    const invalidatedIds = mergeInvalidatedIds(current.invalidatedIds, incoming.invalidatedIds);
     return {
         reason,
         refreshLibraries: current.refreshLibraries || incoming.refreshLibraries,
+        ...(invalidatedIds === undefined ? {} : { invalidatedIds }),
     };
 }
 
@@ -112,7 +127,6 @@ export class HomeRealtimeCoordinator {
     private readonly socketFactory: RoomSocketFactory;
     private readonly debounceMs: number;
     private readonly isDeferred: () => boolean;
-    private readonly isInitialLoadComplete: () => boolean;
     private readonly stopAuthority: () => void;
 
     private homeActive = false;
@@ -136,7 +150,6 @@ export class HomeRealtimeCoordinator {
         this.socketFactory = options.socket ?? browserSocket;
         this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
         this.isDeferred = options.isDeferred ?? (() => false);
-        this.isInitialLoadComplete = options.isInitialLoadComplete ?? (() => true);
         this.stopAuthority = this.session.onAuthorityChange(() => {
             this.teardownConnection();
             this.cancelRefreshes();
@@ -165,7 +178,7 @@ export class HomeRealtimeCoordinator {
             return;
         }
         this.syncConnection();
-        if (this.homeActive && this.isInitialLoadComplete()) {
+        if (this.homeActive) {
             this.scheduleTrigger({ reason: "catch_up", refreshLibraries: true }, false);
         }
     }
@@ -176,6 +189,20 @@ export class HomeRealtimeCoordinator {
     }
 
     notifyOverlayClosed(): void {
+        this.flushDeferred();
+    }
+
+    notifyLoadSettled(): void {
+        this.flushDeferred();
+    }
+
+    cancelInFlightRefresh(): void {
+        this.followUpTrigger = undefined;
+        this.refreshAbort?.abort();
+        this.refreshAbort = undefined;
+    }
+
+    private flushDeferred(): void {
         if (this.stopped || !this.homeActive || !this.visible || this.isDeferred()) return;
         const waiting = this.deferredTrigger;
         if (waiting === undefined) return;
@@ -291,6 +318,7 @@ export class HomeRealtimeCoordinator {
         void this.refresh({
             reason: trigger.reason,
             refreshLibraries: trigger.refreshLibraries,
+            ...(trigger.invalidatedIds === undefined ? {} : { invalidatedIds: trigger.invalidatedIds }),
             signal: controller.signal,
         }).catch(() => undefined).finally(() => {
             if (this.refreshAbort !== controller) return;
@@ -399,10 +427,13 @@ export class HomeRealtimeCoordinator {
             let subscribed = false;
             let accessChangedHandled = false;
             let lifetimeClosed = false;
+            let cancelHandshake: (() => void) | undefined;
             let cancelLifetime: (() => void) | undefined;
 
             const cleanup = (): void => {
                 ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+                cancelHandshake?.();
+                cancelHandshake = undefined;
                 cancelLifetime?.();
                 cancelLifetime = undefined;
                 if (this.closeActiveSocket === abortClose) {
@@ -434,6 +465,13 @@ export class HomeRealtimeCoordinator {
             this.closeActiveSocket = abortClose;
             controller.signal.addEventListener("abort", abortClose, { once: true });
 
+            const handshakeTimeoutMs = Math.min(ticket.expiresIn * 1000, MAX_HANDSHAKE_TIMEOUT_MS);
+            cancelHandshake = this.clock.schedule(() => {
+                cancelHandshake = undefined;
+                finish("retryable");
+                safeClose("handshake_timeout");
+            }, handshakeTimeoutMs);
+
             const sendSubscribe = (): boolean => {
                 if (subscribeSent) return true;
                 subscribeSent = true;
@@ -448,13 +486,15 @@ export class HomeRealtimeCoordinator {
             };
 
             ws.onopen = () => {
+                cancelHandshake?.();
+                cancelHandshake = undefined;
                 if (settled || controller.signal.aborted || !this.authorityCurrent(generation, profileId)) {
                     abortClose();
                     return;
                 }
                 if (ws.protocol !== EVENTS_SOCKET_PROTOCOL) {
-                    safeClose("protocol_error");
                     finish("retryable");
+                    safeClose("protocol_error");
                     return;
                 }
                 cancelLifetime = this.clock.schedule(() => {
@@ -481,9 +521,7 @@ export class HomeRealtimeCoordinator {
                         if (!subscribed && frame.channels.some(ch => ch === "user_state" || ch === "catalog")) {
                             subscribed = true;
                             onSubscribed();
-                            if (this.isInitialLoadComplete()) {
-                                this.scheduleTrigger({ reason: "catch_up", refreshLibraries: false }, false);
-                            }
+                            this.scheduleTrigger({ reason: "catch_up", refreshLibraries: true }, false);
                         }
                         return;
                     case "user_state_changed":
@@ -493,7 +531,12 @@ export class HomeRealtimeCoordinator {
                         return;
                     case "catalog_changed":
                         if (subscribed) {
-                            this.scheduleTrigger({ reason: "catalog", refreshLibraries: true }, false);
+                            const ids = [frame.contentId, frame.seriesId].filter((id): id is string => id !== undefined);
+                            this.scheduleTrigger({
+                                reason: "catalog",
+                                refreshLibraries: true,
+                                ...(ids.length === 0 ? {} : { invalidatedIds: ids }),
+                            }, false);
                         }
                         return;
                     case "access_changed":

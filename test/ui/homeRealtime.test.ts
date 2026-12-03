@@ -7,7 +7,6 @@ import { FakeHome } from "../native/support/fakeHome.ts";
 import { FakePlayback } from "../native/support/fakePlayback.ts";
 import { FakeSettings } from "../native/support/fakeSettings.ts";
 import { problem, type Reply } from "../native/support/fakeSilo.ts";
-import { leavePlayer } from "./support/leavePlayer.ts";
 import {
     afterPaint,
     homeDetailsRead,
@@ -20,6 +19,7 @@ import {
 const SELECT_HOLD_MS = 650;
 const BACK = 10009;
 const ENTER = 13;
+const MEDIA_PLAY = 415;
 
 interface TrackedSocket {
     readonly route: WebSocketRoute;
@@ -475,6 +475,8 @@ test("preserves card focus, nav focus, open top-bar menu, scroll offsets, and fa
         assert.equal(await tv.focused(), "movie:m0001", "falls back to remaining neighbor in row");
 
         // Remove entire Continue Watching row while its last card is focused.
+        const expectedCard = (await homeCardKeys(tv, "hero/opaque"))[0];
+        assert.equal(expectedCard, "movie:m0004");
         ownerHome.sections = ownerHome.sections.filter(s => s.id !== "resume/opaque");
         const before4 = homeReads(tv);
         await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
@@ -482,10 +484,16 @@ test("preserves card focus, nav focus, open top-bar menu, scroll offsets, and fa
         await tv.eventually(async () => homeReads(tv) === before4 + 1 && tv.pendingReplies === 0, "row removal fallback refresh");
         await afterPaint(tv);
 
-        const fallbackFocus = await tv.focused();
-        assert.ok(fallbackFocus !== null && fallbackFocus !== "", "page never becomes inert after row disappears");
+        const fallback = await tv.page.evaluate(() => {
+            const active = document.activeElement;
+            return {
+                section: active?.closest("[data-section]")?.getAttribute("data-section") ?? null,
+                key: active?.getAttribute("data-focus") ?? null,
+            };
+        });
+        assert.deepEqual(fallback, { section: "hero/opaque", key: expectedCard }, "row removal falls back deterministically to first row card");
         await tv.remote(ENTER);
-        await tv.page.locator(`[data-view="item:${fallbackFocus}"]`).waitFor();
+        await tv.page.locator(`[data-view="item:${expectedCard}"]`).waitFor();
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();
@@ -607,21 +615,28 @@ test("full app defers refresh behind Exit dialog and closes socket during video 
         await tv.eventually(async () => homeReads(tv) === beforeExit + 1 && tv.pendingReplies === 0, "flushed after Exit dialog");
         assert.equal(await tv.page.locator('[data-view="home"] [data-focus="movie:m0002"]').count() > 0, true);
 
-        // 2. Starting video playback closes the active events socket; leaving player reconnects.
+        // 2. Starting video playback directly from Home Continue Watching closes the open Home socket; leaving player returns to Home and reconnects.
+        const cwCard = tv.page.locator('[data-section="continue_watching"] .browse-card[data-focus="movie:m0001"]');
+        await cwCard.focus();
+        assert.equal(events.lastSocket().closed, false, "Home socket is open immediately before playback takeover");
         const socketCountBeforePlay = events.sockets.length;
-        await tv.page.locator('[data-section] .browse-card[data-focus="movie:m0001"]').first().click();
-        await tv.page.locator('[data-view="item:movie:m0001"] [data-focus="play"]').click();
+        await tv.remote(MEDIA_PLAY);
         await tv.eventually(
             async () => events.lastSocket().closed && (await tv.page.evaluate(() => window.appHarness.avplay.pendingPrepares > 0)),
             "playback takeover closes events socket",
         );
-        await tv.page.evaluate(() => window.appHarness.avplay.finishPrepare());
+        await tv.page.evaluate(() => {
+            const avplay = window.appHarness.avplay;
+            avplay.finishPrepare();
+            if (avplay.calls[avplay.calls.length - 1]?.startsWith("seekTo") === true) {
+                avplay.finishSeek();
+            }
+        });
         await tv.eventually(async () => await tv.page.evaluate(() => window.appHarness.avplay.state === "PLAYING"), "playing");
+        await tv.jump(5000);
         assert.equal(events.sockets.length, socketCountBeforePlay, "no reconnect while playing");
+        assert.equal(await tv.page.locator(".player-overlay-hidden").count(), 1, "controls auto-hid during playback");
 
-        await leavePlayer(tv);
-        // After player exits to Details, Back returns to Home and reconnects the events socket.
-        await tv.page.locator('[data-view="item:movie:m0001"]').waitFor();
         await tv.remote(BACK);
         await tv.page.locator('[data-view="home"]').waitFor();
         await events.acceptSubscribe(tv, socketCountBeforePlay);
@@ -777,15 +792,44 @@ test("NativeSession Authority change tears down socket and fences prior profile 
         await signInBrowse(tv, catalog, events);
         const ownerSocket = await settleInitialSubscribe(tv, events);
 
-        // Hold an in-flight Home refresh for p-owner, then switch Authority before it resolves.
+        // Give the held p-owner response a unique marker card not present on initial Home.
+        catalog.add({ id: "movie:m9999", type: "movie", title: "Stale Owner Marker", libraryId: "12", year: 2026 });
+        const ownerCw = catalog.households.get("p-owner")?.sections.find(s => s.id === "resume/opaque");
+        assert.ok(ownerCw !== undefined);
+        ownerCw.items = ["movie:m9999", ...ownerCw.items];
+
+        // Hold an in-flight Home refresh for p-owner, observe original Browse DOM, then clear profile before it resolves.
         const held = tv.fake.hold("/home/sections", true);
         await events.send(tv, { type: "event", channel: "user_state", event: "user_state.changed", data: { profile_id: "p-owner" } });
         await tv.jump(1000);
         await tv.eventually(async () => tv.fake.heldReplies === 1, "owner refresh held in flight");
 
+        await tv.page.evaluate(() => {
+            Reflect.set(window, "__sawStaleOwnerMarker", false);
+            const target = document.querySelector(".browse") ?? document.body;
+            const obs = new MutationObserver(() => {
+                if (document.querySelector('[data-focus="movie:m9999"]') !== null) {
+                    Reflect.set(window, "__sawStaleOwnerMarker", true);
+                }
+            });
+            obs.observe(target, { childList: true, subtree: true, attributes: true });
+            Reflect.set(window, "__staleMarkerObs", obs);
+        });
+
         await tv.page.evaluate(() => window.browseHarness.clearProfile());
         await tv.eventually(async () => ownerSocket.closed, "clearProfile immediately closes events socket");
         held.release();
+        await tv.eventually(async () => tv.pendingReplies === 0, "held owner reply settled");
+        await deliver(tv);
+        await afterPaint(tv);
+
+        const sawStaleMarker = await tv.page.evaluate(() => {
+            const obs = Reflect.get(window, "__staleMarkerObs") as MutationObserver | undefined;
+            obs?.disconnect();
+            return Boolean(Reflect.get(window, "__sawStaleOwnerMarker"));
+        });
+        assert.equal(sawStaleMarker, false, "original Browse must never render stale owner response after clearProfile");
+        assert.equal(await tv.page.locator('[data-focus="movie:m9999"]').count(), 0);
 
         // Switching to p-kid opens a fresh socket under p-kid without leaking p-owner data.
         assert.equal(await tv.page.evaluate(() => window.browseHarness.selectProfile("p-kid", "2468")), "verified");
@@ -795,6 +839,199 @@ test("NativeSession Authority change tears down socket and fences prior profile 
         assert.equal(events.ticketRequests.at(-1)?.profileId, "p-kid");
         await tv.eventually(async () => (await tv.page.locator('[data-focus="movie:k1"]').count()) > 0, "kid rows shown");
         assert.equal(await tv.page.locator('[data-focus="movie:m0004"]').count(), 0, "owner rows never leak into kid");
+        assert.equal(await tv.page.locator('[data-focus="movie:m9999"]').count(), 0, "stale owner marker never leaks into kid");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("live refresh library failure keeps Home updates and existing tabs intact, then recovers", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        const settings = await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+        assert.equal(await tv.page.locator('[data-focus="movies"]').count(), 1);
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 1);
+
+        // Fail /user/libraries during a catalog refresh: Home rows still update and existing tabs stay visible.
+        catalog.add({ id: "movie:m9998", type: "movie", title: "Fresh Despite Library Error", libraryId: "12", year: 2026 });
+        const recent = catalog.households.get("p-owner")?.sections.find(s => s.id === "recent/12");
+        assert.ok(recent !== undefined);
+        recent.items = ["movie:m9998", ...recent.items];
+        catalog.failNext("/user/libraries", problem(500, "internal", "Library lookup failed"));
+
+        const homeBefore = homeReads(tv);
+        const libsBefore = libraryReads(tv);
+        await events.send(tv, { type: "event", channel: "catalog", event: "catalog.item.changed", data: { library_id: "12" } });
+        await tv.jump(1000);
+        await tv.eventually(
+            async () => homeReads(tv) === homeBefore + 1 && libraryReads(tv) === libsBefore + 1 && tv.pendingReplies === 0,
+            "catalog refresh with failed library read settled",
+        );
+        await afterPaint(tv);
+
+        assert.equal((await homeCardKeys(tv, "recent/12"))[0], "movie:m9998", "Home rows still update when /user/libraries fails");
+        assert.equal(await tv.page.locator('[data-focus="movies"]').count(), 1, "existing Movies tab stays visible");
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 1, "existing Series tab stays visible");
+        assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 0);
+
+        // Subsequent library refresh recovers and applies updated library visibility.
+        settings.profile().set(HIDDEN_KEY, [13, 15]);
+        await events.send(tv, { type: "event", channel: "catalog", event: "catalog.library.changed", data: { library_id: "13" } });
+        await tv.jump(1000);
+        await tv.eventually(async () => await tv.page.locator('[data-focus="series"]').count() === 0 && tv.pendingReplies === 0, "subsequent library refresh recovers");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("failed Home sections after 4001 access_changed still removes revoked library tabs while keeping existing rows", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        const settings = await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 1);
+        const cardsBefore = await homeCardKeys(tv, "resume/opaque");
+
+        // Revoke Series library AND fail /home/sections during 4001 access_changed.
+        settings.profile().set(HIDDEN_KEY, [13, 15]);
+        catalog.failNext("/home/sections", problem(500, "internal", "Sections busy"));
+
+        const homeBefore = homeReads(tv);
+        const libsBefore = libraryReads(tv);
+        await events.close(tv, 4001, "access_changed", 0);
+        await tv.eventually(
+            async () => homeReads(tv) >= homeBefore + 1 && libraryReads(tv) >= libsBefore + 1 && tv.pendingReplies === 0,
+            "4001 refresh with failed sections settled",
+        );
+        await afterPaint(tv);
+
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "revoked Series tab removed even when /home/sections fails");
+        assert.deepEqual(await homeCardKeys(tv, "resume/opaque"), cardsBefore, "existing Home rows stay rendered");
+        assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 0, "no error wall");
+        assert.equal(await tv.page.locator(".home-loading").count(), 0, "no spinner");
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("subscribed during initial Home load defers catch-up until initial load settles and catch-up refreshes library catalog", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        tv.fake.catalog = catalog;
+        const settings = new FakeSettings(tv.fake);
+        await events.attach(tv);
+        await tv.page.emulateMedia({ reducedMotion: "reduce" });
+        await tv.page.evaluate(() => window.browseHarness.connect());
+        await tv.eventually(async () => tv.fake.devices.size > 0, "device code");
+        tv.fake.approve([...tv.fake.devices.keys()][0] ?? "");
+        await tv.jump(5000);
+        await tv.eventually(
+            async () => await tv.page.evaluate(() => window.browseHarness.loginPhase) === "signed_in",
+            "signed in",
+        );
+        await tv.page.evaluate(() => window.browseHarness.selectProfile("p-owner"));
+
+        // Hold initial /home/sections while mount starts and the events socket subscribes.
+        const initialHold = tv.fake.hold("/home/sections", true);
+        await tv.page.evaluate(() => window.browseHarness.mount());
+        await tv.eventually(async () => homeReads(tv) === 1 && tv.fake.heldReplies === 1, "initial Home load held");
+
+        // Server state changes while initial Home load is in flight; subscribed arrives before initial load settles.
+        const cw = catalog.households.get("p-owner")?.sections.find(s => s.id === "resume/opaque");
+        assert.ok(cw !== undefined);
+        cw.items = ["movie:m0003", ...cw.items];
+        settings.profile().set(HIDDEN_KEY, [13, 15]);
+
+        await events.acceptSubscribe(tv, 0);
+        await tv.jump(2000);
+        assert.equal(homeReads(tv), 1, "catch-up waits until initial Home load settles");
+
+        // Releasing initial Home load applies it first, then flushes the retained catch-up with refreshLibraries=true.
+        initialHold.release();
+        await tv.eventually(
+            async () => homeReads(tv) >= 2 && tv.pendingReplies === 0,
+            "retained catch-up flushed after initial load settled",
+        );
+        await afterPaint(tv);
+        assert.equal((await homeCardKeys(tv, "resume/opaque"))[0], "movie:m0003", "retained catch-up applied newer state");
+        assert.equal(await tv.page.locator('[data-focus="series"]').count(), 0, "catch-up refreshed library tabs");
+
+        // Visiting Movies then returning to Home triggers reconnect catch-up, which refreshes libraries and marks Movies stale.
+        await tv.page.locator('[data-focus="movies"]').click();
+        await tv.page.locator('[data-view="library:12"] .browse-card').first().waitFor();
+        const movieReadsBefore = tv.fake.requests.filter(r => r.path.startsWith("/library/12/")).length;
+        const libsBeforeReturn = libraryReads(tv);
+        await tv.page.locator('[data-focus="home"]').click();
+        await tv.page.locator('[data-view="home"] [data-section]').first().waitFor();
+        await settleInitialSubscribe(tv, events, 1);
+        assert.equal(libraryReads(tv) >= libsBeforeReturn + 1, true, "reconnect catch-up refreshes user libraries");
+
+        await tv.page.locator('[data-focus="movies"]').click();
+        await tv.eventually(
+            async () => tv.fake.requests.filter(r => r.path.startsWith("/library/12/")).length > movieReadsBefore && tv.pendingReplies === 0,
+            "reconnect catch-up marks retained Movies tab stale",
+        );
+        assert.deepEqual(tv.console, []);
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("routine catalog event invalidates affected item cache while preserving unrelated cached detail snapshots", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    const catalog = new FakeHome();
+    const events = new FakeEventsServer();
+    try {
+        await signInBrowse(tv, catalog, events);
+        await settleInitialSubscribe(tv, events);
+
+        // Pre-visit two movie Details pages so both are stored in BrowseCache.
+        await tv.page.locator('[data-section="hero/opaque"] [data-focus="movie:m0004"]').click();
+        await tv.page.locator('[data-view="item:movie:m0004"] [data-focus="more"]').waitFor();
+        await tv.remote(BACK);
+        await tv.page.locator('[data-view="home"]').waitFor();
+        await settleInitialSubscribe(tv, events, 1);
+
+        await tv.page.locator('[data-section="because/opaque"] [data-focus="movie:m0005"]').click();
+        await tv.page.locator('[data-view="item:movie:m0005"] [data-focus="more"]').waitFor();
+        await tv.remote(BACK);
+        await tv.page.locator('[data-view="home"]').waitFor();
+        await settleInitialSubscribe(tv, events, 2);
+
+        // Send a routine catalog event targeting movie:m0005 only.
+        const homeBefore = homeReads(tv);
+        await events.send(tv, {
+            type: "event",
+            channel: "catalog",
+            event: "catalog.item.changed",
+            data: { library_id: "12", content_id: "movie:m0005", change: "updated" },
+        });
+        await tv.jump(1000);
+        await tv.eventually(async () => homeReads(tv) === homeBefore + 1 && tv.pendingReplies === 0, "selective catalog refresh landed");
+
+        // Cut network: unrelated movie:m0004 opens from cache, while affected movie:m0005 was evicted.
+        await tv.page.route("**/api/v2/**", route => route.abort("connectionrefused"));
+        await tv.page.locator('[data-section="hero/opaque"] [data-focus="movie:m0004"]').click();
+        await tv.jump(35_000);
+        await tv.page.locator('[data-view="item:movie:m0004"] [data-focus="more"]').waitFor();
+        await tv.remote(BACK);
+        await tv.page.locator('[data-view="home"]').waitFor();
+
+        await tv.page.locator('[data-section="because/opaque"] [data-focus="movie:m0005"]').click();
+        await tv.jump(35_000);
+        await tv.page.locator('[data-focus="retry"]').waitFor();
+        assert.equal(await tv.page.locator('[data-focus="more"]').count(), 0, "affected detail was evicted from cache");
+        await tv.page.unroute("**/api/v2/**");
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();
