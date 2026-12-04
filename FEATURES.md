@@ -202,7 +202,7 @@ File pointers are repository-relative.
 | Feature | Tizen | Apple TV | Android TV | Notes |
 |---|:---:|:---:|:---:|---|
 | Diagnostics reports | ✅ | ✅ | ✅ | Tizen: 1-click **Send Diagnostics Report** (Cloudflare Worker relay → GitHub issue) plus zero-backend **Share via QR Code** backup; first-party server upload is not used for third-party clients. Android: `TvDiagnosticsReportScreen` |
-| Notifications inbox | 🚧 | ➖ | ✅ | #1069. No inbox screen found in the Apple tree. Android: `TvInboxScreen` |
+| Notifications inbox | ✅ | ➖ | ✅ | Profile menu inbox with unread count, mark-read actions and title or library navigation. |
 
 ## Platform & release
 

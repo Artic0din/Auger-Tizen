@@ -11,6 +11,7 @@ import { type Clock, systemClock } from "../api/clock.ts";
 import { ApiError } from "../api/errors.ts";
 import { browseCache } from "../session/browseCache.ts";
 import type { CatalogPage } from "../contracts/v2/catalog.ts";
+import { NotificationBadge, NotificationsInbox } from "./notifications.ts";
 import type { MediaRequest } from "../contracts/v2/requests.ts";
 import type { ProfileSummary } from "../contracts/v2/wire.ts";
 import { requestsView, type RequestsSource } from "./requests.ts";
@@ -482,7 +483,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         clock,
         adapter: {
             hasData,
-            admissible: route => route.kind === "requests" ? route.page.admissible() : true,
+            admissible: route => route.kind === "requests" ? route.page.admissible() : route.kind !== "notifications" || notifications.enabled,
             isRoot: route => isHubRoot(route),
             isPersonalRoot,
             isProfileMenu: route => isHubRoot(route) || route.kind === "personal" || route.kind === "watchParty",
@@ -626,6 +627,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         const active = top();
         if (active?.kind === "person") active.person.cover();
         else if (active?.kind === "search") active.search.cover();
+        else if (active?.kind === "notifications") active.inbox.cover();
         else if (active?.kind === "requests") active.page.cover();
         for (const row of titleRowWork) row.stop();
         titleRowWork = [];
@@ -792,6 +794,12 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     let shuffleGeneration = 0;
     let shuffleFailure: { route: Route; text: string } | undefined;
     const requestsController = new AbortController();
+    const notifications = new NotificationBadge(session, requestsController.signal, () => {
+        if (torn) return;
+        shell.setNotifications(notifications.enabled ? notifications.count : undefined);
+        if (!notifications.enabled) browseStack.closeInadmissible();
+        else if (top()?.kind === "notifications") render();
+    });
     const probeShuffles = (): Promise<void> => shuffleProbe ??= session.call({ ...operations.shuffleCapabilities(), profileScoped: true, signal: requestsController.signal }).then(capability => {
         if (torn) return;
         shuffleCapability = capability;
@@ -928,6 +936,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         if (route.kind === "person") route.person.retire();
         if (route.kind === "search") route.search.retire();
         if (route.kind === "requests") route.page.retire();
+        if (route.kind === "notifications") { route.inbox.retire(); host.forgetVisit("notifications"); }
         const visit = detailVisits.get(route);
         if (visit !== undefined) host.forgetPresentation(visit);
     };
@@ -1052,6 +1061,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             return;
         }
         void requests.probe();
+        void notifications.probe();
         const current = top();
         if (current !== undefined) recoverCachedRoute(current);
         if (!homeLibrariesFailed || !homeLibrariesNeedForeground) return;
@@ -2294,7 +2304,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     });
 
     const pop = (): void => {
-        browseStack.pop();
+        const removed = browseStack.pop();
+        if (removed?.kind === "notifications") shell.restoreNotificationsFocus();
         if (options.onWatchPartyContext !== undefined) queueMicrotask(flushPendingWatchPartyContext);
     };
     const push = (next: Route, focus?: FocusTarget): void => browseStack.push(next, focus);
@@ -2366,6 +2377,10 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         syncHomeRealtime();
         homeDetails.suspend();
         render(focus);
+        if (current.kind === "notifications") {
+            current.inbox.arrive();
+            return;
+        }
         if (current.kind === "person") {
             if (current.stale) {
                 current.person.markStale();
@@ -2628,7 +2643,16 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             activePersonal = undefined;
         }
         if (isSectionRoute(current)) activeSection = sectionCatalog(current);
-        const view = current.kind === "requests"
+        const view = current.kind === "notifications"
+            ? current.inbox.view(context.baseUrl, clock.now(), pop, item => {
+                const id = item.seriesId || item.episodeId;
+                if (id) open({ kind: "item", id, title: item.seriesTitle || item.episodeTitle || "" });
+                else if (item.libraryId) {
+                    const library = serverLibrary(item.libraryId) ?? { ...NO_LIBRARY, id: item.libraryId };
+                    push(newRoute({ kind: "library", library, pages: newPages() }));
+                }
+            })
+            : current.kind === "requests"
             ? requestsView(current.page, {
                 baseUrl: context.baseUrl,
                 back: pop,
@@ -2675,7 +2699,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             const decorated = shell.decorate(view, selected, preview, modal ? () => { view.back?.(); } : current.kind === "personal" || isHubRoot(current) ? () => {
                 if (host.focused()?.zone === "nav") pop();
                 else render(tabFocus(current));
-            } : undefined, current.kind === "library" ? `library:${current.library.id}:${current.library.type}:${current.discovery?.mode ?? "Recommended"}` : undefined);
+            } : current.kind === "library" && browseStack.entries().at(-2)?.kind === "notifications" ? pop : undefined, current.kind === "library" ? `library:${current.library.id}:${current.library.type}:${current.discovery?.mode ?? "Recommended"}` : undefined);
             // A bar-focused return does not focus a card to restore this page's hero.
             if (preview && host.name !== view.name) previews.get(current)?.();
             const nav = container.querySelector<HTMLElement>(".browse-nav");
@@ -2922,6 +2946,18 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             route.focus === undefined || route.focus.zone === "nav",
         );
     }, {
+        notifications: () => {
+            if (!notifications.enabled) return;
+            const inbox: NotificationsInbox = new NotificationsInbox(session, notifications, focus => {
+                if (torn) return;
+                shell.setNotifications(notifications.enabled ? notifications.count : undefined);
+                const current = top();
+                if (current?.kind === "notifications" && current.inbox === inbox) render(focus);
+            });
+            const route = newRoute({ kind: "notifications", inbox });
+            push(route);
+            void notifications.refresh();
+        },
         requests: () => { host.forgetVisit("requests:hub"); openRequests({ kind: "hub" }); },
         watchParty: () => { host.forgetVisit("watchParty:hub"); openWatchParty(); },
         name: profileName,
@@ -3065,6 +3101,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     shell.setShowAudiobooks(showAudiobooks?.value === true);
     shell.update(pendingHomeLibraries ?? []);
     void navigation.reload();
+    void notifications.probe();
     void requests.probe();
     probeWatchParty();
     options.diagnostics?.navigation.attach(navigationSource);

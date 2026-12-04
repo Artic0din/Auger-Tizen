@@ -355,6 +355,20 @@ Date-only releases have no time pill.
 A quiet refresh retains cached events on failure; an empty-week failure shows Apple's ErrorView (Sign In Again first after a 401).
 For Calendar week-strip layout, focus rules, empty states, and simulator verification gates, see [Calendar](features/calendar.md) and [simulator-evidence.md](evidence/simulator-evidence.md).
 
+### Notifications inbox
+
+The operations in `src/api/notificationOperations.ts` use the active profile.
+
+| Method and path | How the inbox uses it |
+| --- | --- |
+| `GET /api/v2/notifications/capabilities` | Shows Notifications in the profile menu when `in_app.enabled` is true. |
+| `GET /api/v2/notifications/unread-count` | Reads the menu badge on profile activation, inbox entry and foreground return. |
+| `GET /api/v2/notifications?status=all&limit=24` | Reads newest-first deliveries. Pass `page.next_cursor` as `cursor` for the next page with the same filter and limit. |
+| `POST /api/v2/notifications/{id}/read` | Sends `{}` to mark one delivery read. |
+| `POST /api/v2/notifications/read-all` | Sends the first page’s opaque `read_cutoff` as `through`, preserving newer deliveries. |
+
+Both writes return 204 and the client sends them once.
+
 ### Requests
 
 Defined in `src/api/requestOperations.ts`, all under `/requests`.
