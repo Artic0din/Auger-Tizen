@@ -388,4 +388,27 @@ journey("ambiguous write reconciles without rolling back, multi-page foreground 
         "series Details opened season 2 for the notified episode",
     );
     await tv.page.locator('[data-focus="episode:s1e22"]').waitFor();
+
+    // 4. Uncertain bulk-write failure reloads and replays queued single reads that are still unread.
+    await tv.remote(10009);
+    await tv.page.locator('[data-view="notifications"]').waitFor();
+    let releaseBulk!: () => void;
+    let bulkStarted!: () => void;
+    const bulkHeld = new Promise<void>(resolve => { releaseBulk = resolve; });
+    const bulkReached = new Promise<void>(resolve => { bulkStarted = resolve; });
+    await tv.page.route("**/api/v2/notifications/read-all", async route => {
+        bulkStarted();
+        await bulkHeld;
+        await route.abort("failed");
+    }, { times: 1 });
+    tv.fake.script("/notifications/unread-count", count(1));
+    tv.fake.script(list, page([row(1, "request.fulfilled", { read_at: "2026-01-02T03:05:00Z" }), row(2, "webhook.auto_disabled")], cursor));
+    await key(tv, "mark-all").click();
+    await bulkReached;
+    await key(tv, id(2)).click();
+    releaseBulk();
+    await tv.eventually(
+        async () => tv.fake.paths().includes(`POST /notifications/${id(2)}/read`) && await key(tv, id(2)).getAttribute("data-unread") === "false",
+        "queued read replayed after ambiguous bulk failure reload",
+    );
 });

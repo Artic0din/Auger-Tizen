@@ -100,6 +100,7 @@ export class NotificationsInbox {
     private readonly lifetime = new AbortController();
     private readonly stopCount: () => void;
     private read: AbortController | undefined;
+    private readIsReset = false;
     private page: NotificationPage | undefined;
     private failure: ErrorState | undefined;
     private writeFailure: string | undefined;
@@ -111,7 +112,8 @@ export class NotificationsInbox {
     private readonly queuedReads: { readonly item: NotificationItem; readonly now: number }[] = [];
     private readonly deferredReads: { readonly id: string; readonly now: number }[] = [];
     private readonly pendingItemReads = new Map<string, number>();
-    private readonly rowCache = new Map<string, { readonly item: FocusItem; readonly timeEl: HTMLElement; unread: boolean; timeText: string; select: () => void }>();
+    private readonly optimisticRows = new WeakSet<NotificationItem>();
+    private readonly rowCache = new Map<string, { readonly item: FocusItem; timeEl: HTMLElement; contentKey: string; unread: boolean; timeText: string; select: () => void }>();
     private readonly rowsNode = el("div", "inbox-rows");
     private markAllAction: (() => void) | undefined;
     private readonly markAllButton = actionButton("mark-all", "Mark all read", () => this.markAllAction?.());
@@ -147,6 +149,7 @@ export class NotificationsInbox {
         this.endObserver?.disconnect();
         this.read?.abort();
         this.read = undefined;
+        this.readIsReset = false;
     }
 
     retire(): void {
@@ -163,9 +166,10 @@ export class NotificationsInbox {
         if (this.read || this.lifetime.signal.aborted || (!reset && this.page && !this.page.nextCursor)) return;
         const request = new AbortController();
         this.read = request;
+        this.readIsReset = reset;
         const cursor = reset ? undefined : this.page?.nextCursor;
         let nextFocus: FocusTarget | undefined;
-        let reconciledReset = false;
+        let loaded = false;
         this.changed();
         try {
             const page = await this.session.call({ ...api.list(cursor), profileScoped: true, signal: request.signal });
@@ -182,14 +186,16 @@ export class NotificationsInbox {
                 if (known.has(row.id)) continue;
                 known.add(row.id);
                 const pendingAt = this.pendingItemReads.get(row.id);
-                if (pendingAt !== undefined) row.readAt ??= pendingAt;
+                if (pendingAt !== undefined && row.readAt === undefined) {
+                    row.readAt = pendingAt;
+                    this.optimisticRows.add(row);
+                }
                 added.push(row);
             }
             if (!reset && this.markedThroughAt !== undefined) for (const row of added) row.readAt ??= this.markedThroughAt;
             if (reset) {
                 this.markedThroughAt = undefined;
                 this.reloadNeeded = false;
-                reconciledReset = true;
                 const survivingIds = new Set(added.map(row => row.id));
                 for (const id of this.rowCache.keys()) {
                     if (!survivingIds.has(id)) this.rowCache.delete(id);
@@ -203,17 +209,25 @@ export class NotificationsInbox {
             }
             this.failure = undefined;
             this.page = { ...page, readCutoff: current ? current.readCutoff : page.readCutoff, items: [...existing, ...added] };
+            loaded = true;
         } catch (error) {
             if (!request.signal.aborted) this.failure = errorState(error);
         } finally {
             if (this.read === request) {
                 this.read = undefined;
+                this.readIsReset = false;
                 this.changed(nextFocus);
-                if (reconciledReset && this.deferredReads.length > 0 && !this.lifetime.signal.aborted) {
+                if (loaded && this.deferredReads.length > 0 && !this.lifetime.signal.aborted) {
+                    const remaining: typeof this.deferredReads = [];
                     for (const queued of this.deferredReads.splice(0)) {
                         const fresh = this.page?.items.find(row => row.id === queued.id);
-                        if (fresh && fresh.readAt === undefined) void this.mark(fresh, queued.now);
+                        if (fresh) {
+                            if (fresh.readAt === undefined) void this.mark(fresh, queued.now);
+                        } else if (this.page?.nextCursor !== undefined) {
+                            remaining.push(queued);
+                        }
                     }
+                    this.deferredReads.push(...remaining);
                 }
             }
         }
@@ -229,12 +243,19 @@ export class NotificationsInbox {
             return;
         }
         if (this.bulk || (item ? item.readAt !== undefined : this.writes || !page.readCutoff)) return;
+        if (!item && this.readIsReset && this.read) {
+            this.read.abort();
+            this.read = undefined;
+            this.readIsReset = false;
+            this.reloadNeeded = true;
+        }
         const decrement = item && this.badge.count > 0 ? 1 : 0;
         this.writes++;
         this.badge.beginWrite();
         this.writeFailure = undefined;
         if (item) {
             item.readAt = now;
+            this.optimisticRows.add(item);
             this.pendingItemReads.set(item.id, now);
             this.badge.count -= decrement;
         } else this.bulk = true;
@@ -258,12 +279,26 @@ export class NotificationsInbox {
                     this.reloadNeeded = true;
                     this.writeFailure = errorMessage(errorState(error));
                 } else {
-                    if (item) { item.readAt = undefined; this.badge.count += decrement; }
+                    if (item) {
+                        item.readAt = undefined;
+                        this.optimisticRows.delete(item);
+                        const current = this.page?.items.find(row => row.id === item.id);
+                        if (current && this.optimisticRows.has(current)) {
+                            this.optimisticRows.delete(current);
+                            current.readAt = undefined;
+                        }
+                        this.badge.count += decrement;
+                    }
                     this.writeFailure = errorMessage(errorState(error));
                 }
             }
         } finally {
-            if (item) this.pendingItemReads.delete(item.id);
+            if (item) {
+                this.pendingItemReads.delete(item.id);
+                this.optimisticRows.delete(item);
+                const current = this.page?.items.find(row => row.id === item.id);
+                if (current) this.optimisticRows.delete(current);
+            }
             this.badge.endWrite();
             this.writes--;
             const wasBulk = !item;
@@ -360,9 +395,17 @@ export class NotificationsInbox {
     private rowFor(item: NotificationItem, baseUrl: string, now: number, select: () => void): FocusItem {
         const unread = item.readAt === undefined;
         const timeText = formatNotificationTime(item.createdAt, now);
+        const contentKey = `${item.type}\0${item.seriesTitle ?? ""}\0${item.episodeTitle ?? ""}\0${item.seasonNumber ?? ""}\0${item.episodeNumber ?? ""}\0${item.posterUrl ?? ""}\0${item.posterThumbhash ?? ""}`;
         const cached = this.rowCache.get(item.id);
         if (cached !== undefined) {
             cached.select = select;
+            if (cached.contentKey !== contentKey) {
+                cached.contentKey = contentKey;
+                cached.unread = unread;
+                cached.timeText = timeText;
+                cached.timeEl = populateNotificationRow(cached.item.element, item, baseUrl, timeText);
+                return cached.item;
+            }
             if (cached.unread !== unread) {
                 cached.unread = unread;
                 syncRowUnread(cached.item.element, unread);
@@ -373,7 +416,7 @@ export class NotificationsInbox {
             }
             return cached.item;
         }
-        const entry = { item: undefined as unknown as FocusItem, timeEl: undefined as unknown as HTMLElement, unread, timeText, select };
+        const entry = { item: undefined as unknown as FocusItem, timeEl: undefined as unknown as HTMLElement, contentKey, unread, timeText, select };
         const built = notificationRow(item, baseUrl, timeText, () => entry.select());
         entry.item = built.row;
         entry.timeEl = built.timeEl;
@@ -412,27 +455,32 @@ function syncRowUnread(element: HTMLElement, unread: boolean): void {
     }
 }
 
-function notificationRow(item: NotificationItem, baseUrl: string, timeText: string, select: () => void): { readonly row: FocusItem; readonly timeEl: HTMLElement } {
+function populateNotificationRow(element: HTMLElement, item: NotificationItem, baseUrl: string, timeText: string): HTMLElement {
     const episode = item.type === "episode.available";
     const title = episode ? item.seriesTitle || "New episode" : item.type === "request.fulfilled" ? "Request fulfilled"
         : item.type === "webhook.auto_disabled" ? "Webhook disabled" : "Notification";
-    const row = actionButton(item.id, title, select);
-    row.element.classList.add("inbox-row");
-    row.element.dataset.unread = String(item.readAt === undefined);
+    element.dataset.unread = String(item.readAt === undefined);
     const tag = item.seasonNumber !== undefined && item.episodeNumber !== undefined ? `S${item.seasonNumber}E${item.episodeNumber}` : undefined;
     const subtitle = episode ? [tag, item.episodeTitle].filter(Boolean).join(" • ") : item.episodeTitle ?? item.seriesTitle;
     const copy = el("span", "inbox-copy");
     copy.append(el("strong", "", title));
     if (subtitle) copy.append(el("span", "", subtitle));
-    row.element.replaceChildren();
-    if (episode) row.element.append(artwork("inbox-poster", item.posterUrl, baseUrl, defaultArtwork("tv"), item.posterThumbhash));
+    element.replaceChildren();
+    if (episode) element.append(artwork("inbox-poster", item.posterUrl, baseUrl, defaultArtwork("tv"), item.posterThumbhash));
     const timeEl = el("span", "inbox-time", timeText);
-    row.element.append(copy, timeEl);
+    element.append(copy, timeEl);
     if (item.readAt === undefined) {
         const dot = el("span", "inbox-unread");
         dot.setAttribute("role", "img");
         dot.setAttribute("aria-label", "Unread");
-        row.element.append(dot);
+        element.append(dot);
     }
+    return timeEl;
+}
+
+function notificationRow(item: NotificationItem, baseUrl: string, timeText: string, select: () => void): { readonly row: FocusItem; readonly timeEl: HTMLElement } {
+    const row = actionButton(item.id, "", select);
+    row.element.classList.add("inbox-row");
+    const timeEl = populateNotificationRow(row.element, item, baseUrl, timeText);
     return { row, timeEl };
 }
