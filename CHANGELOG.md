@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.28.0] - 2026-12-04
+
+### Features
+
+- **Playback**: Support remote playback control for active TV sessions ([#1087](https://github.com/Artic0din/Auger-Tizen/pull/1087), [`d0c20a82`](https://github.com/Artic0din/Auger-Tizen/commit/d0c20a82))
+
 ## [0.27.0] - 2026-12-03
 
 ### Features
