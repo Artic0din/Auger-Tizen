@@ -5,10 +5,10 @@ import { shownLocale } from "../i18n/format.ts";
 import { translate } from "../i18n/translate.ts";
 import type { NativeSession } from "../session/session.ts";
 import type { FocusItem, FocusTarget, View } from "./browseFocus.ts";
-import { actionButton, artwork, errorView, statusView, zoneNode } from "./browseViews.ts";
+import { actionButton, artwork, errorView, statusView } from "./browseViews.ts";
 import { pageLoadingView } from "./browseRoutes.ts";
 import { defaultArtwork } from "./defaultArtwork.ts";
-import { errorMessage, errorState, type ErrorState } from "./errorState.ts";
+import { errorMessage, errorState, type ErrorState, writeMayHaveApplied } from "./errorState.ts";
 import { el } from "./screen.ts";
 
 /** A browse mount belongs to one profile. A later count response cannot undo an optimistic read. */
@@ -18,18 +18,19 @@ export class NotificationBadge {
     private revision = 0;
     private pending = 0;
     private probeRevision = 0;
+    private droppedDuringWrite = false;
     private inFlight: { readonly revision: number; readonly promise: Promise<void> } | undefined;
     private readonly session: NativeSession;
     private readonly signal: AbortSignal;
     private readonly changed: () => void;
-    private readonly countListeners = new Set<(count: number) => void>();
+    private readonly countListeners = new Set<(count: number, fromProbe: boolean) => void>();
     constructor(session: NativeSession, signal: AbortSignal, changed: () => void) {
         this.session = session;
         this.signal = signal;
         this.changed = changed;
     }
 
-    onCount(listener: (count: number) => void): () => void {
+    onCount(listener: (count: number, fromProbe: boolean) => void): () => void {
         this.countListeners.add(listener);
         return () => { this.countListeners.delete(listener); };
     }
@@ -46,10 +47,10 @@ export class NotificationBadge {
         this.enabled = enabled;
         if (!enabled) { this.revision++; this.count = 0; }
         this.changed();
-        await this.refresh();
+        await this.refresh(true);
     }
 
-    async refresh(): Promise<void> {
+    async refresh(fromProbe = false): Promise<void> {
         if (!this.enabled || this.signal.aborted) return;
         if (this.inFlight !== undefined && this.inFlight.revision === this.revision) {
             return this.inFlight.promise;
@@ -60,10 +61,15 @@ export class NotificationBadge {
             promise: (async () => {
                 try {
                     const count = await this.session.call({ ...api.unreadCount(), profileScoped: true, signal: this.signal });
-                    if (this.signal.aborted || revision !== this.revision || this.pending) return;
+                    if (this.signal.aborted) return;
+                    if (revision !== this.revision || this.pending) {
+                        this.droppedDuringWrite = true;
+                        return;
+                    }
+                    this.droppedDuringWrite = false;
                     this.count = count;
                     this.changed();
-                    for (const listener of [...this.countListeners]) listener(count);
+                    for (const listener of [...this.countListeners]) listener(count, fromProbe);
                 } catch { /* Keep the last known badge until the next refresh. */ }
                 finally {
                     if (this.inFlight?.revision === revision) this.inFlight = undefined;
@@ -76,6 +82,11 @@ export class NotificationBadge {
 
     beginWrite(): void { this.revision++; this.pending++; }
     endWrite(): void { this.revision++; this.pending--; }
+    consumeDroppedDuringWrite(): boolean {
+        const had = this.droppedDuringWrite;
+        this.droppedDuringWrite = false;
+        return had;
+    }
 }
 
 export class NotificationsInbox {
@@ -94,15 +105,21 @@ export class NotificationsInbox {
     private markedThroughAt: number | undefined;
     private reloadNeeded = false;
     private readonly queuedReads: { readonly item: NotificationItem; readonly now: number }[] = [];
+    private readonly rowCache = new Map<string, { readonly item: FocusItem; unread: boolean; select: () => void }>();
+    private readonly rowsNode = el("div", "inbox-rows");
+    private markAllAction: (() => void) | undefined;
+    private readonly markAllButton = actionButton("mark-all", "Mark all read", () => this.markAllAction?.());
+    private retryButton: FocusItem | undefined;
     private endObserver: IntersectionObserver | undefined;
 
     constructor(session: NativeSession, badge: NotificationBadge, changed: (focus?: FocusTarget) => void) {
         this.session = session;
         this.badge = badge;
         this.changed = changed;
-        this.stopCount = badge.onCount(count => {
-            if (this.lifetime.signal.aborted || count <= 0) return;
-            if (this.page !== undefined && this.page.readCutoff === undefined) {
+        this.stopCount = badge.onCount((count, fromProbe) => {
+            if (this.lifetime.signal.aborted || count <= 0 || this.page === undefined) return;
+            const loadedUnread = this.page.items.filter(row => row.readAt === undefined).length;
+            if (this.page.readCutoff === undefined || (fromProbe && this.page.nextCursor === undefined && count > loadedUnread)) {
                 this.reloadNeeded = true;
                 if (!this.covered) {
                     this.read?.abort();
@@ -128,6 +145,7 @@ export class NotificationsInbox {
     retire(): void {
         this.cover();
         this.stopCount();
+        this.rowCache.clear();
         this.queuedReads.length = 0;
         this.lifetime.abort();
     }
@@ -147,11 +165,17 @@ export class NotificationsInbox {
             const current = reset ? undefined : this.page;
             const existing = current?.items ?? [];
             const known = new Set(existing.map(row => row.id));
-            const added = page.items.filter(row => !known.has(row.id));
+            const added: NotificationItem[] = [];
+            for (const row of page.items) {
+                if (known.has(row.id)) continue;
+                known.add(row.id);
+                added.push(row);
+            }
             if (!reset && this.markedThroughAt !== undefined) for (const row of added) row.readAt ??= this.markedThroughAt;
             if (reset) {
                 this.markedThroughAt = undefined;
                 this.reloadNeeded = false;
+                this.rowCache.clear();
             }
             if (this.failure && added[0] && document.activeElement?.getAttribute("data-focus") === "retry") {
                 nextFocus = { zone: "inbox", key: added[0].id };
@@ -183,6 +207,7 @@ export class NotificationsInbox {
         else this.bulk = true;
         this.changed();
         let bulkSucceeded = false;
+        let ambiguousFailure = false;
         try {
             const operation = item ? api.markRead(item.id) : api.markAllRead(page.readCutoff!);
             await this.session.call({ ...operation, profileScoped: true, replayAfterRefresh: false, signal: this.lifetime.signal });
@@ -195,8 +220,14 @@ export class NotificationsInbox {
             }
         } catch (error) {
             if (!this.lifetime.signal.aborted) {
-                if (item) { item.readAt = undefined; this.badge.count += decrement; }
-                this.writeFailure = errorMessage(errorState(error));
+                if (writeMayHaveApplied(error)) {
+                    ambiguousFailure = true;
+                    this.reloadNeeded = true;
+                    this.writeFailure = errorMessage(errorState(error));
+                } else {
+                    if (item) { item.readAt = undefined; this.badge.count += decrement; }
+                    this.writeFailure = errorMessage(errorState(error));
+                }
             }
         } finally {
             this.badge.endWrite();
@@ -211,10 +242,19 @@ export class NotificationsInbox {
                 const first = this.page?.items[0];
                 const relocate = wasBulk && bulkSucceeded && document.activeElement?.getAttribute("data-focus") === "mark-all";
                 this.changed(relocate && first ? { zone: "inbox", key: first.id } : undefined);
-                if (bulkSucceeded) {
+                if (ambiguousFailure) {
+                    void this.badge.refresh();
+                    if (!this.covered) {
+                        this.read?.abort();
+                        this.read = undefined;
+                        void this.load(true);
+                    }
+                } else if (bulkSucceeded) {
                     void this.badge.refresh();
                 } else if (wasBulk) {
                     for (const queued of pendingReads) void this.mark(queued.item, queued.now);
+                } else if (this.writes === 0 && this.badge.consumeDroppedDuringWrite()) {
+                    void this.badge.refresh();
                 }
             }
         }
@@ -226,21 +266,31 @@ export class NotificationsInbox {
         if (!page && !this.read && this.failure) return errorView("notifications:failed", this.failure, () => void this.load(), back);
         if (!page) return pageLoadingView("notifications:loading", "Loading notifications", back);
         const controls: FocusItem[] = [];
-        if (page.items.length > 0 && page.readCutoff && (this.badge.count > 0 || page.items.some(row => row.readAt === undefined))) {
-            const all = actionButton("mark-all", "Mark all read", () => void this.mark(undefined, now));
-            all.element.setAttribute("aria-disabled", String(this.writes > 0));
-            controls.push(all);
+        if (page.items.length > 0 && page.readCutoff && (page.items.some(row => row.readAt === undefined) || (page.nextCursor !== undefined && this.badge.count > 0))) {
+            this.markAllAction = () => void this.mark(undefined, now);
+            this.markAllButton.element.setAttribute("aria-disabled", String(this.writes > 0));
+            controls.push(this.markAllButton);
         }
-        const rows = page.items.map(item => notificationRow(item, baseUrl, now, () => {
+        const rows = page.items.map(item => this.rowFor(item, baseUrl, now, () => {
             void this.mark(item, now);
             open(item);
         }));
-        if (!controls.length && !rows.length) return statusView("notifications", "Notifications", ["No notifications"], [actionButton("back", translate("common.back"), back)], back);
+        if (!controls.length && !rows.length) {
+            if (page.nextCursor && !this.failure) {
+                if (!this.read) void this.load();
+                return pageLoadingView("notifications:loading", "Loading notifications", back);
+            }
+            if (this.failure) return errorView("notifications:failed", this.failure, () => void this.load(this.reloadNeeded), back);
+            return statusView("notifications", "Notifications", ["No notifications"], [actionButton("back", translate("common.back"), back)], back);
+        }
         controls.push(...rows);
         if (this.failure) {
-            const retry = actionButton("retry", translate("common.retry"), () => void this.load(this.reloadNeeded));
-            retry.element.setAttribute("aria-disabled", String(this.read !== undefined));
-            controls.push(retry);
+            const label = translate("common.retry");
+            if (this.retryButton === undefined || this.retryButton.element.textContent !== label) {
+                this.retryButton = actionButton("retry", label, () => void this.load(this.reloadNeeded));
+            }
+            this.retryButton.element.setAttribute("aria-disabled", String(this.read !== undefined));
+            controls.push(this.retryButton);
         }
         const content: HTMLElement[] = [el("h1", "browse-title", "Notifications")];
         const message = this.writeFailure ?? (this.failure ? errorMessage(this.failure) : undefined);
@@ -249,7 +299,8 @@ export class NotificationsInbox {
             notice.setAttribute("role", "alert");
             content.push(notice);
         }
-        content.push(zoneNode("inbox-rows", controls));
+        syncChildren(this.rowsNode, controls.map(item => item.element));
+        content.push(this.rowsNode);
         if (this.read) {
             const loading = el("p", "browse-text", translate("common.loading"));
             loading.setAttribute("role", "status");
@@ -263,6 +314,47 @@ export class NotificationsInbox {
             for (const row of rows.slice(-2)) this.endObserver.observe(row.element);
         }
         return { name: "notifications", content, zones: [{ id: "inbox", layout: "column", items: controls }], focus: { zone: "inbox", key: controls[0]!.key }, back };
+    }
+
+    private rowFor(item: NotificationItem, baseUrl: string, now: number, select: () => void): FocusItem {
+        const unread = item.readAt === undefined;
+        const cached = this.rowCache.get(item.id);
+        if (cached !== undefined) {
+            cached.select = select;
+            if (cached.unread !== unread) {
+                cached.unread = unread;
+                syncRowUnread(cached.item.element, unread);
+            }
+            return cached.item;
+        }
+        const entry = { item: undefined as unknown as FocusItem, unread, select };
+        entry.item = notificationRow(item, baseUrl, now, () => entry.select());
+        this.rowCache.set(item.id, entry);
+        return entry.item;
+    }
+}
+
+function syncChildren(container: HTMLElement, nodes: readonly HTMLElement[]): void {
+    const retained = new Set(nodes);
+    for (const child of Array.from(container.children)) {
+        if (child instanceof HTMLElement && !retained.has(child)) child.remove();
+    }
+    nodes.forEach((node, index) => {
+        const current = container.children[index];
+        if (current !== node) container.insertBefore(node, current ?? null);
+    });
+}
+
+function syncRowUnread(element: HTMLElement, unread: boolean): void {
+    element.dataset.unread = String(unread);
+    const existing = element.querySelector(".inbox-unread");
+    if (unread && existing === null) {
+        const dot = el("span", "inbox-unread");
+        dot.setAttribute("role", "img");
+        dot.setAttribute("aria-label", "Unread");
+        element.append(dot);
+    } else if (!unread && existing !== null) {
+        existing.remove();
     }
 }
 

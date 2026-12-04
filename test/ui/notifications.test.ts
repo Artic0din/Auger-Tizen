@@ -133,6 +133,8 @@ journey("single read rolls back after navigation and after a non-navigable notic
     await key(tv, id(4)).click();
     await tv.eventually(async () => tv.fake.requests.some(r => r.path.includes("/catalog/items/episode%3As1e11")), "episode-only destination");
     assert.deepEqual(tv.fake.requests.filter(r => r.path === path).map(r => [r.method, r.body]), [["POST", {}]]);
+    assert.equal(tv.fake.requests.some(r => r.method === "POST" && r.path === "/notifications/" + id(2) + "/read"), true, "library row persisted read");
+    assert.equal(tv.fake.requests.some(r => r.method === "POST" && r.path === "/notifications/" + id(4) + "/read"), true, "episode row persisted read");
 });
 
 journey("reaching the last rows requests the opaque cursor once; Retry preserves rows and the first cutoff", async tv => {
@@ -340,4 +342,16 @@ journey("overlapping foreground refresh coalesces with post-bulk count and a lat
     await tv.remote(10009);
     heldAfterBack.release();
     await tv.eventually(async () => (await key(tv, "notifications").textContent()) === "Notifications1", "profile menu badge updates after Back");
+});
+
+journey("active inbox rejects mismatched profile rows and deduplicates repeated IDs within one page", async tv => {
+    tv.fake.script(list, page([{ ...row(1, "episode.available", { series_title: "Foreign Secret" }), profile_id: "p-kid" }]));
+    await key(tv, "notifications").click();
+    await tv.page.locator('[data-view="notifications:failed"]').waitFor();
+    assert.equal(await tv.page.getByText("Foreign Secret").count(), 0);
+
+    tv.fake.script(list, page([row(1, "request.fulfilled"), row(1, "request.fulfilled")]));
+    await key(tv, "retry").click();
+    await tv.page.locator('[data-view="notifications"]').waitFor();
+    assert.equal(await tv.page.locator(".inbox-row").count(), 1, "duplicate IDs within one page collapse to one row");
 });
