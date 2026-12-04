@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.29.0] - 2026-12-04
+
+### Features
+
+- **Interface**: Add TV notifications inbox screen ([#1088](https://github.com/Artic0din/Auger-Tizen/pull/1088), [`e88193b4`](https://github.com/Artic0din/Auger-Tizen/commit/e88193b4))
+
 ## [0.28.0] - 2026-12-04
 
 ### Features
