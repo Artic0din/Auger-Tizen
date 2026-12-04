@@ -823,4 +823,34 @@ test("out-of-window remote seek waits for reanchor playback start and rejects wh
     assert.equal(recRig.server.sessions.size, 1, "does not start a replacement session after paused timeout");
     assert.equal(recSocket.closedWith?.code, 1000);
     recRig.controller.destroy();
+
+    // Case 7: A replayed command arriving on a reconnected socket while the original execution is still in flight is deduplicated.
+    const dupRig = await controlRig();
+    const firstSock = await startMovie(dupRig);
+    const dupSession = dupRig.server.sessions.keys().next().value as string;
+    let seekCalls = 0;
+    const origSeek = dupRig.avplay.seekTo.bind(dupRig.avplay);
+    dupRig.avplay.seekTo = (ms, ok, err) => {
+        seekCalls += 1;
+        origSeek(ms, ok, err);
+    };
+    firstSock.frame({ type: "command", command_id: "cmd-reconnect-dup", session_id: dupSession, name: "seek", payload: { position: 90 } });
+    await dupRig.h.clock.advance(0);
+    assert.equal(seekCalls, 1);
+    firstSock.closeFromServer(1006, "network_drop");
+    await dupRig.h.clock.advance(1_000);
+    assert.equal(dupRig.sockets.length, 2, "reconnected control socket while seek still pending");
+    const secondSock = dupRig.sockets[1]!;
+    secondSock.open();
+    await dupRig.h.clock.advance(0);
+    secondSock.frame({ type: "command", command_id: "cmd-reconnect-dup", session_id: dupSession, name: "seek", payload: { position: 90 } });
+    await dupRig.h.clock.advance(0);
+    assert.equal(seekCalls, 1, "does not re-dispatch in-flight command on reconnected socket");
+    assert.equal(secondSock.sent.some((m) => m.command_id === "cmd-reconnect-dup"), false);
+    dupRig.avplay.finishSeek();
+    await dupRig.h.clock.advance(0);
+    secondSock.frame({ type: "command", command_id: "cmd-reconnect-dup", session_id: dupSession, name: "seek", payload: { position: 90 } });
+    await dupRig.h.clock.advance(0);
+    assert.equal(seekCalls, 1, "keeps command deduplicated after in-flight execution settles");
+    dupRig.controller.destroy();
 });

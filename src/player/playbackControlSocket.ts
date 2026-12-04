@@ -103,6 +103,8 @@ export class PlaybackControlSocket {
     private sessionTerminated = false;
     private capability: CapabilityState = "unknown";
     private capabilityGeneration = -1;
+    private attachEpoch = 0;
+    private readonly inFlightCommands = new Set<string>();
     private readonly seenCommands = new Set<string>();
 
     private runController: AbortController | undefined;
@@ -121,7 +123,7 @@ export class PlaybackControlSocket {
             this.capabilityGeneration = -1;
             this.target = undefined;
             this.sessionTerminated = false;
-            this.seenCommands.clear();
+            this.resetCommandState();
             this.teardownConnection();
         });
     }
@@ -140,7 +142,7 @@ export class PlaybackControlSocket {
         this.teardownConnection();
         this.target = target;
         this.sessionTerminated = false;
-        this.seenCommands.clear();
+        this.resetCommandState();
         if (this.capability === "unavailable") {
             this.capability = "unknown";
             this.capabilityGeneration = -1;
@@ -152,8 +154,8 @@ export class PlaybackControlSocket {
     detach(pendingError?: string): void {
         this.target = undefined;
         this.sessionTerminated = false;
-        this.seenCommands.clear();
         this.teardownConnection(pendingError);
+        this.resetCommandState();
     }
 
     /** Suspends the control socket while the app is hidden and reconnects when visible again. */
@@ -173,9 +175,15 @@ export class PlaybackControlSocket {
         this.stopped = true;
         this.target = undefined;
         this.sessionTerminated = true;
-        this.seenCommands.clear();
         this.stopAuthority();
         this.teardownConnection();
+        this.resetCommandState();
+    }
+
+    private resetCommandState(): void {
+        this.attachEpoch += 1;
+        this.inFlightCommands.clear();
+        this.seenCommands.clear();
     }
 
     private shouldConnect(): boolean {
@@ -375,6 +383,7 @@ export class PlaybackControlSocket {
             let cancelLifetime: (() => void) | undefined;
             let cancelStable: (() => void) | undefined;
             const pendingCommands = new Set<string>();
+            const attachEpoch = this.attachEpoch;
 
             const cleanup = (): void => {
                 ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
@@ -419,6 +428,10 @@ export class PlaybackControlSocket {
                 if (pendingError !== undefined && pendingCommands.size > 0) {
                     for (const commandId of pendingCommands) {
                         safeSend(encodePlaybackControlResult(sessionId, commandId, "rejected", pendingError));
+                        if (this.attachEpoch === attachEpoch) {
+                            this.inFlightCommands.delete(commandId);
+                            this.rememberCommand(commandId);
+                        }
                     }
                     pendingCommands.clear();
                 }
@@ -471,25 +484,32 @@ export class PlaybackControlSocket {
                 }
                 const frame = decodePlaybackControlFrame(frameText(event.data));
                 if (frame.type !== "command" || frame.sessionId !== sessionId) return;
-                if (pendingCommands.has(frame.commandId) || this.seenCommands.has(frame.commandId)) return;
+                if (this.inFlightCommands.has(frame.commandId) || this.seenCommands.has(frame.commandId)) return;
 
                 if (frame.name === "terminate" && frame.issuedByKind === "admin") {
                     this.sessionTerminated = true;
                 }
+                this.inFlightCommands.add(frame.commandId);
                 pendingCommands.add(frame.commandId);
                 safeSend(encodePlaybackControlAck(sessionId, frame.commandId));
 
+                let dispatched = false;
                 void Promise.resolve()
                     .then(() => {
                         if (settled || !this.isCurrent(generation, profileId, sessionId, controller)) {
                             return { status: "rejected" as const, error: "command_aborted" };
                         }
+                        dispatched = true;
                         return this.onCommand(frame);
                     })
                     .then(
                         (result) => {
-                            if (!pendingCommands.delete(frame.commandId)) return;
-                            this.rememberCommand(frame.commandId);
+                            const activePending = pendingCommands.delete(frame.commandId);
+                            if (this.attachEpoch === attachEpoch) {
+                                this.inFlightCommands.delete(frame.commandId);
+                                if (dispatched) this.rememberCommand(frame.commandId);
+                            }
+                            if (!activePending) return;
                             if (result.status === "completed") {
                                 safeSend(encodePlaybackControlResult(sessionId, frame.commandId, "completed"));
                                 if (this.isCurrent(generation, profileId, sessionId, controller)) {
@@ -500,8 +520,12 @@ export class PlaybackControlSocket {
                             safeSend(encodePlaybackControlResult(sessionId, frame.commandId, "rejected", result.error));
                         },
                         () => {
-                            if (!pendingCommands.delete(frame.commandId)) return;
-                            this.rememberCommand(frame.commandId);
+                            const activePending = pendingCommands.delete(frame.commandId);
+                            if (this.attachEpoch === attachEpoch) {
+                                this.inFlightCommands.delete(frame.commandId);
+                                if (dispatched) this.rememberCommand(frame.commandId);
+                            }
+                            if (!activePending) return;
                             safeSend(encodePlaybackControlResult(sessionId, frame.commandId, "rejected", "command_failed"));
                         },
                     );
