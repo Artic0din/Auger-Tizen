@@ -95,7 +95,7 @@ Note that Samsung's AVPlay does not expose live buffer, dropped-frame, or audio 
 
 ### Helpful extra playback checks
 
-- Open **Settings → Playback** in Auger and note your **Preferred Quality**, **Max Bitrate**, and **Connection Speed** test result.
+- Open **Settings → Playback** in Auger and note your **Resolution**, **Maximum Bitrate**, and **Connection speed** test result.
 - Note whether the same item plays cleanly in the Silo web app or on another Silo client (Apple TV / Android TV).
 - If you can access server logs, copy the relevant lines around the playback timestamp from Silo's **Admin → Logs**.
 
