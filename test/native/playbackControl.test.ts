@@ -1,0 +1,798 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ApiError } from "../../src/api/errors.ts";
+import { operations } from "../../src/api/operations.ts";
+import { playbackControlOperations } from "../../src/api/playbackControlOperations.ts";
+import {
+    decodePlaybackControlCapabilities,
+    decodePlaybackControlFrame,
+    decodePlaybackControlTicket,
+    encodePlaybackControlAck,
+    encodePlaybackControlHello,
+    encodePlaybackControlResult,
+    PLAYBACK_CONTROL_CLOSE_ACCESS_CHANGED,
+    PLAYBACK_CONTROL_CLOSE_AUTHORITY_UNAVAILABLE,
+    PLAYBACK_CONTROL_CLOSE_CREDENTIAL_INVALID,
+    PLAYBACK_CONTROL_CLOSE_LIFETIME_ENDED,
+    PLAYBACK_CONTROL_SOCKET_PROTOCOL,
+    playbackControlSocketHandshake,
+    readNoticePayload,
+    readSeekPosition,
+    SUPPORTED_PLAYBACK_CONTROL_COMMANDS,
+} from "../../src/contracts/v2/playbackControl.ts";
+import { WireError } from "../../src/contracts/v2/wire.ts";
+import { PlaybackController, type PlaybackError, type PlaybackView, type PlayRequest } from "../../src/player/controller.ts";
+import { PlaybackControlSocket } from "../../src/player/playbackControlSocket.ts";
+import type { RoomWebSocket } from "../../src/ui/watchPartySocket.ts";
+import { ManualClock } from "./support/clock.ts";
+import { registerSourceCatalogs } from "./support/catalogs.ts";
+import { setAppLanguage } from "../../src/i18n/language.ts";
+import { FakeAVPlay } from "./support/fakeAVPlay.ts";
+import { FakePlayback } from "./support/fakePlayback.ts";
+import { FakeSilo, problem } from "./support/fakeSilo.ts";
+import { connected, type Harness, signIn } from "./support/harness.ts";
+
+class FakeControlSocket implements RoomWebSocket {
+    protocol = "";
+    binaryType: BinaryType = "blob";
+    onopen: ((event: Event) => void) | null = null;
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onclose: ((event: CloseEvent) => void) | null = null;
+    onerror: ((event: Event) => void) | null = null;
+    readonly sent: Record<string, unknown>[] = [];
+    closedWith: { code: number | undefined; reason: string | undefined } | undefined;
+    readonly url: string;
+    readonly protocols: string[];
+
+    constructor(url: string, protocols: string[]) {
+        this.url = url;
+        this.protocols = protocols;
+    }
+
+    send(data: string): void {
+        this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    }
+
+    close(code?: number, reason?: string): void {
+        if (code !== undefined && code !== 1000 && (code < 3000 || code > 4999)) {
+            throw new DOMException("Invalid close code", "InvalidAccessError");
+        }
+        this.closedWith = { code, reason };
+    }
+
+    open(protocol = PLAYBACK_CONTROL_SOCKET_PROTOCOL): void {
+        this.protocol = protocol;
+        this.onopen?.(new Event("open"));
+    }
+
+    frame(value: unknown): void {
+        const data = typeof value === "string" ? value : JSON.stringify(value);
+        this.onmessage?.(new MessageEvent("message", { data }));
+    }
+
+    closeFromServer(code = 1006, reason = ""): void {
+        this.onclose?.(new CloseEvent("close", { code, reason }));
+    }
+}
+
+const TICKET_VALUE = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+const MOVIE: PlayRequest = { contentId: "movie-1", fileId: "42", title: "Movie", startSeconds: 12.5 };
+
+interface ControlRig {
+    readonly h: Harness;
+    readonly server: FakePlayback;
+    readonly avplay: FakeAVPlay;
+    readonly controller: PlaybackController;
+    readonly sockets: FakeControlSocket[];
+    readonly exits: string[];
+    readonly errors: PlaybackError[];
+    readonly views: PlaybackView[];
+    ticketCount: number;
+}
+
+async function controlRig(options: { available?: boolean; allowed?: boolean; watchParty?: boolean } = {}): Promise<ControlRig> {
+    const clock = new ManualClock();
+    const h = await connected({ clock, fake: new FakeSilo(clock) });
+    await signIn(h);
+    const owner = (await h.core.profiles.list()).find((profile) => profile.id === "p-owner");
+    assert.ok(owner !== undefined);
+    h.core.profiles.select(owner);
+    if (owner.hasPin) assert.deepEqual(await h.core.profiles.verifyPin(owner.id, "2468"), { status: "verified" });
+    const server = new FakePlayback(h.fake);
+    const avplay = new FakeAVPlay();
+    const sockets: FakeControlSocket[] = [];
+    const exits: string[] = [];
+    const errors: PlaybackError[] = [];
+    const views: PlaybackView[] = [];
+    const rig: ControlRig = {
+        h,
+        server,
+        avplay,
+        controller: undefined as unknown as PlaybackController,
+        sockets,
+        exits,
+        errors,
+        views,
+        ticketCount: 0,
+    };
+
+    const available = options.available ?? true;
+    const allowed = options.allowed ?? available;
+    h.fake.extraRoutes.unshift((method, path) => {
+        if (method === "GET" && path === "/playback/sessions/control/capabilities") {
+            return {
+                status: 200,
+                body: {
+                    state: available ? "available" : "not_configured",
+                    available,
+                    allowed,
+                    protocol: available ? PLAYBACK_CONTROL_SOCKET_PROTOCOL : "",
+                },
+            };
+        }
+        if (method === "POST" && path.startsWith("/playback/sessions/") && path.endsWith("/control/ws-ticket")) {
+            rig.ticketCount += 1;
+            return {
+                status: 200,
+                body: {
+                    ticket: `${TICKET_VALUE.slice(0, 40)}_${String(rig.ticketCount).padStart(2, "0")}`,
+                    expires_in: 30,
+                    max_connection_seconds: 14_400,
+                    protocol: PLAYBACK_CONTROL_SOCKET_PROTOCOL,
+                },
+            };
+        }
+        return undefined;
+    });
+
+    let serial = 0;
+    const controller = new PlaybackController({
+        session: h.core.session,
+        avplay,
+        clock: h.clock,
+        randomBytes: (bytes) => bytes.fill(++serial),
+        device: { model: "QN55Q60AAFXZA", appVersion: "0.27.0" },
+        exits: {
+            onBack: () => exits.push("back"),
+            onEnd: (reason) => exits.push(`end:${reason}`),
+            onError: (error) => {
+                errors.push(error);
+                exits.push(`error:${error.kind}`);
+            },
+        },
+        controlSocket: (url, protocols) => {
+            const socket = new FakeControlSocket(url, protocols);
+            sockets.push(socket);
+            return socket;
+        },
+    });
+    controller.subscribe((view) => views.push(view));
+    return { ...rig, controller };
+}
+
+async function startMovie(rig: ControlRig, request: PlayRequest = MOVIE): Promise<FakeControlSocket> {
+    rig.controller.play(request);
+    await rig.h.clock.advance(0);
+    rig.avplay.finishPrepare();
+    await rig.h.clock.advance(0);
+    if (rig.avplay.calls.at(-1)?.startsWith("seekTo")) {
+        rig.avplay.finishSeek();
+        await rig.h.clock.advance(0);
+    }
+    const socket = rig.sockets.at(-1);
+    assert.ok(socket !== undefined, "expected control socket to connect");
+    socket.open();
+    await rig.h.clock.advance(0);
+    return socket;
+}
+
+test("playback control contract decoders validate capabilities, ticket, handshake, frames, and payloads", () => {
+    assert.deepEqual(decodePlaybackControlCapabilities({
+        available: true,
+        allowed: true,
+        protocol: PLAYBACK_CONTROL_SOCKET_PROTOCOL,
+        state: "available",
+    }), {
+        available: true,
+        allowed: true,
+        protocol: PLAYBACK_CONTROL_SOCKET_PROTOCOL,
+        state: "available",
+    });
+    assert.throws(() => decodePlaybackControlCapabilities({ available: "yes" }), WireError);
+
+    const ticket = decodePlaybackControlTicket({
+        ticket: TICKET_VALUE,
+        expires_in: 30,
+        max_connection_seconds: 14_400,
+        protocol: PLAYBACK_CONTROL_SOCKET_PROTOCOL,
+    });
+    assert.equal(ticket.ticket, TICKET_VALUE);
+    assert.equal(ticket.maxConnectionSeconds, 14_400);
+    assert.throws(() => decodePlaybackControlTicket({
+        ticket: TICKET_VALUE,
+        expires_in: 30,
+        max_connection_seconds: 14_400,
+        protocol: "silo.events.v2",
+    }), WireError);
+    assert.throws(() => decodePlaybackControlTicket({
+        ticket: "bad ticket!",
+        expires_in: 30,
+        max_connection_seconds: 300,
+        protocol: PLAYBACK_CONTROL_SOCKET_PROTOCOL,
+    }), WireError);
+
+    const handshake = playbackControlSocketHandshake("https://silo.example/sub/api/v2/", "sess/1", ticket);
+    assert.equal(handshake.url, "wss://silo.example/sub/api/v2/playback/sessions/sess%2F1/control/ws");
+    assert.equal(handshake.url.includes(TICKET_VALUE), false, "ticket never appears in URL query");
+    assert.deepEqual(handshake.protocols, [PLAYBACK_CONTROL_SOCKET_PROTOCOL, `silo.ticket.${TICKET_VALUE}`]);
+    assert.throws(() => playbackControlSocketHandshake("https://silo.example/api/v2?token=x", "sess-1", ticket), RangeError);
+
+    const hello = JSON.parse(encodePlaybackControlHello("s1", "Auger-Tizen", "0.27.0")) as Record<string, unknown>;
+    assert.equal(hello.type, "hello");
+    assert.equal(hello.session_id, "s1");
+    assert.deepEqual((hello.capabilities as { commands: string[] }).commands, [...SUPPORTED_PLAYBACK_CONTROL_COMMANDS]);
+    assert.equal((hello.capabilities as { commands: string[] }).commands.includes("set_volume"), false);
+
+    assert.deepEqual(JSON.parse(encodePlaybackControlAck("s1", "c1")), {
+        type: "ack",
+        command_id: "c1",
+        session_id: "s1",
+        status: "accepted",
+    });
+    assert.deepEqual(JSON.parse(encodePlaybackControlResult("s1", "c1", "rejected", "watch_party_active")), {
+        type: "result",
+        command_id: "c1",
+        session_id: "s1",
+        status: "rejected",
+        error: "watch_party_active",
+    });
+
+    assert.deepEqual(decodePlaybackControlFrame("not json"), { type: "ignored" });
+    assert.deepEqual(decodePlaybackControlFrame(JSON.stringify({ type: "event", name: "markers_updated" })), { type: "ignored" });
+    const parsed = decodePlaybackControlFrame(JSON.stringify({
+        type: "command",
+        command_id: "cmd-1",
+        session_id: "s1",
+        name: "seek",
+        reason: "  admin seek ",
+        issued_by: { kind: "admin" },
+        deadline_ms: 5000,
+        payload: { position_seconds: 42.5 },
+    }));
+    assert.equal(parsed.type, "command");
+    assert.equal(parsed.issuedByKind, "admin");
+    assert.equal(parsed.reason, "  admin seek ");
+    assert.equal(readSeekPosition(parsed.payload), 42.5);
+    assert.equal(readSeekPosition({ position: 0 }), 0);
+    assert.equal(readSeekPosition({ seconds: 19 }), 19);
+    assert.equal(readSeekPosition({ position: -5 }), undefined);
+    assert.equal(readSeekPosition({}), undefined);
+    assert.deepEqual(readNoticePayload({ title: "  Notice ", message: " Restarting " }), { title: "  Notice ", message: " Restarting " });
+    assert.deepEqual(readNoticePayload({ title: "   ", message: 123 }), { title: undefined, message: undefined });
+
+    assert.equal(playbackControlOperations.playbackControlCapabilities().path, "/playback/sessions/control/capabilities");
+    assert.equal(playbackControlOperations.playbackControlTicket("s1", "inst-1").path, "/playback/sessions/s1/control/ws-ticket");
+    assert.deepEqual(playbackControlOperations.playbackControlTicket("s1", "inst-1").body, { installation_id: "inst-1" });
+    assert.equal(typeof operations.playbackControlTicket, "function");
+});
+
+test("PlaybackController connects control socket, sends hello, executes transport and notices, and deduplicates commands", async () => {
+    const rig = await controlRig();
+    const socket = await startMovie(rig);
+    const sessionId = rig.server.sessions.keys().next().value as string;
+
+    const ticketReq = rig.h.fake.requests.find((request) => request.path === `/playback/sessions/${sessionId}/control/ws-ticket`);
+    assert.ok(ticketReq !== undefined);
+    assert.equal(typeof ticketReq.body?.installation_id, "string");
+    assert.equal(socket.protocols[0], PLAYBACK_CONTROL_SOCKET_PROTOCOL);
+    assert.ok(socket.protocols[1]?.startsWith("silo.ticket."));
+    assert.equal(socket.sent[0]?.type, "hello");
+    assert.equal(socket.sent[0]?.session_id, sessionId);
+
+    // Pause + duplicate command_id is ignored.
+    socket.frame({ type: "command", command_id: "cmd-pause", session_id: sessionId, name: "pause", payload: {} });
+    socket.frame({ type: "command", command_id: "cmd-pause", session_id: sessionId, name: "pause", payload: {} });
+    await rig.h.clock.advance(0);
+    assert.equal(rig.views.at(-1)?.phase, "paused");
+    assert.equal(socket.sent.filter((m) => m.command_id === "cmd-pause" && m.type === "ack").length, 1);
+    assert.equal(socket.sent.filter((m) => m.command_id === "cmd-pause" && m.type === "result" && m.status === "completed").length, 1);
+
+    // Unpause + play_pause.
+    socket.frame({ type: "command", command_id: "cmd-unpause", session_id: sessionId, name: "unpause", payload: {} });
+    await rig.h.clock.advance(0);
+    assert.equal(rig.views.at(-1)?.phase, "playing");
+    socket.frame({ type: "command", command_id: "cmd-toggle", session_id: sessionId, name: "play_pause", payload: {} });
+    await rig.h.clock.advance(0);
+    assert.equal(rig.views.at(-1)?.phase, "paused");
+
+    // Seek valid & invalid, plus unsupported set_volume.
+    socket.frame({ type: "command", command_id: "cmd-bad-seek", session_id: sessionId, name: "seek", payload: {} });
+    socket.frame({ type: "command", command_id: "cmd-vol", session_id: sessionId, name: "set_volume", payload: { volume: 0.5 } });
+    socket.frame({ type: "command", command_id: "cmd-seek", session_id: sessionId, name: "seek", payload: { position_seconds: 120 } });
+    await rig.h.clock.advance(0);
+    assert.deepEqual(
+        socket.sent.find((m) => m.command_id === "cmd-bad-seek" && m.type === "result"),
+        { type: "result", command_id: "cmd-bad-seek", session_id: sessionId, status: "rejected", error: "missing_seek_position" },
+    );
+    assert.deepEqual(
+        socket.sent.find((m) => m.command_id === "cmd-vol" && m.type === "result"),
+        { type: "result", command_id: "cmd-vol", session_id: sessionId, status: "rejected", error: "unsupported_command" },
+    );
+    assert.ok(rig.avplay.calls.some((call) => call.startsWith("seekTo")));
+    assert.equal(socket.sent.some((m) => m.command_id === "cmd-seek" && m.type === "result"), false, "seek waits for AVPlay settlement");
+    // Overlapping remote pause and seek while a seek is already in flight are rejected; a local queued seek cannot clobber cmd-seek's outcome.
+    socket.frame({ type: "command", command_id: "cmd-pause-busy", session_id: sessionId, name: "pause", payload: {} });
+    socket.frame({ type: "command", command_id: "cmd-seek-busy", session_id: sessionId, name: "seek", payload: { position: 200 } });
+    rig.controller.seekToSeconds(150);
+    await rig.h.clock.advance(0);
+    assert.deepEqual(
+        socket.sent.find((m) => m.command_id === "cmd-pause-busy" && m.type === "result"),
+        { type: "result", command_id: "cmd-pause-busy", session_id: sessionId, status: "rejected", error: "playback_not_ready" },
+    );
+    assert.deepEqual(
+        socket.sent.find((m) => m.command_id === "cmd-seek-busy" && m.type === "result"),
+        { type: "result", command_id: "cmd-seek-busy", session_id: sessionId, status: "rejected", error: "seek_unavailable" },
+    );
+    rig.avplay.finishSeek();
+    await rig.h.clock.advance(0);
+    assert.deepEqual(
+        socket.sent.find((m) => m.command_id === "cmd-seek" && m.type === "result"),
+        { type: "result", command_id: "cmd-seek", session_id: sessionId, status: "completed" },
+    );
+    rig.avplay.finishSeek();
+    await rig.h.clock.advance(0);
+
+    // Failed AVPlay pause and failed seek report rejected instead of completed.
+    socket.frame({ type: "command", command_id: "cmd-resume-before-fail", session_id: sessionId, name: "unpause", payload: {} });
+    await rig.h.clock.advance(0);
+    const originalPause = rig.avplay.pause.bind(rig.avplay);
+    rig.avplay.pause = () => { throw new Error("AVPlay refused pause"); };
+    socket.frame({ type: "command", command_id: "cmd-pause-fail", session_id: sessionId, name: "pause", payload: {} });
+    await rig.h.clock.advance(0);
+    rig.avplay.pause = originalPause;
+    assert.deepEqual(
+        socket.sent.find((m) => m.command_id === "cmd-pause-fail" && m.type === "result"),
+        { type: "result", command_id: "cmd-pause-fail", session_id: sessionId, status: "rejected", error: "transport_failed" },
+    );
+    socket.frame({ type: "command", command_id: "cmd-seek-fail", session_id: sessionId, name: "seek", payload: { position: 240 } });
+    await rig.h.clock.advance(0);
+    rig.avplay.finishSeek("PLAYER_ERROR_INVALID_OPERATION");
+    await rig.h.clock.advance(0);
+    assert.deepEqual(
+        socket.sent.find((m) => m.command_id === "cmd-seek-fail" && m.type === "result"),
+        { type: "result", command_id: "cmd-seek-fail", session_id: sessionId, status: "rejected", error: "seek_failed" },
+    );
+
+    // Display message & server restarting notice overlay + auto-dismiss.
+    socket.frame({ type: "command", command_id: "cmd-msg", session_id: sessionId, name: "display_message", payload: { title: "Admin", message: "Dinner is ready" } });
+    await rig.h.clock.advance(0);
+    const withInfo = rig.views.at(-1);
+    assert.ok(withInfo?.phase === "paused" || withInfo?.phase === "playing");
+    assert.deepEqual(withInfo.remoteNotice, { title: "Admin", message: "Dinner is ready", tone: "info" });
+
+    socket.frame({ type: "command", command_id: "cmd-restart", session_id: sessionId, name: "server_restarting", payload: {} });
+    await rig.h.clock.advance(0);
+    const withWarn = rig.views.at(-1);
+    assert.ok(withWarn?.phase === "paused" || withWarn?.phase === "playing");
+    assert.equal(withWarn.remoteNotice?.tone, "warning");
+    assert.equal(withWarn.remoteNotice?.title, "Server restarting");
+
+    await rig.h.clock.advance(10_000);
+    const afterDismiss = rig.views.at(-1);
+    assert.ok(afterDismiss?.phase === "paused" || afterDismiss?.phase === "playing");
+    assert.equal(afterDismiss.remoteNotice, undefined);
+
+    rig.controller.destroy();
+});
+
+test("plain stop sends result before closing and exits; admin terminate stops reconnecting and shows reason", async () => {
+    const rig1 = await controlRig();
+    const socket1 = await startMovie(rig1);
+    const sessionId1 = rig1.server.sessions.keys().next().value as string;
+    socket1.frame({ type: "command", command_id: "cmd-stop", session_id: sessionId1, name: "stop", payload: {} });
+    await rig1.h.clock.advance(0);
+    assert.equal(socket1.sent.some((m) => m.command_id === "cmd-stop" && m.type === "result" && m.status === "completed"), true);
+    assert.equal(socket1.closedWith?.code, 1000);
+    assert.deepEqual(rig1.exits, ["end:ended_by_server"]);
+    rig1.controller.destroy();
+
+    const rig2 = await controlRig();
+    const socket2 = await startMovie(rig2);
+    const sessionId2 = rig2.server.sessions.keys().next().value as string;
+    socket2.frame({
+        type: "command",
+        command_id: "cmd-term",
+        session_id: sessionId2,
+        name: "terminate",
+        issued_by: { kind: "admin" },
+        reason: "Server maintenance",
+        payload: {},
+    });
+    await rig2.h.clock.advance(0);
+    assert.equal(socket2.sent.some((m) => m.command_id === "cmd-term" && m.type === "result" && m.status === "completed"), true);
+    const errorView = rig2.views.at(-1);
+    assert.equal(errorView?.phase, "error");
+    assert.deepEqual(errorView.error, {
+        kind: "terminal",
+        reason: "session_terminated",
+        message: "Server maintenance",
+        retryable: false,
+    });
+    assert.equal(rig2.h.fake.requests.some((req) => req.method === "DELETE" && req.path === `/playback/${sessionId2}`), false);
+    const socketsBefore = rig2.sockets.length;
+    await rig2.h.clock.advance(60_000);
+    assert.equal(rig2.sockets.length, socketsBefore, "terminated session does not reconnect");
+    rig2.controller.destroy();
+});
+
+test("Watch Party rejects transport commands while still honoring notices and admin stop/terminate", async () => {
+    const rig = await controlRig();
+    const socket = await startMovie(rig, {
+        ...MOVIE,
+        watchParty: true,
+        watchPartyContext: { roomId: "room-1", selectionRevision: 1, contentId: MOVIE.contentId, fileId: MOVIE.fileId, startPosition: 0 },
+    });
+    const sessionId = rig.server.sessions.keys().next().value as string;
+
+    for (const [id, name, payload] of [
+        ["wp-pause", "pause", {}],
+        ["wp-unpause", "unpause", {}],
+        ["wp-toggle", "play_pause", {}],
+        ["wp-seek", "seek", { position: 60 }],
+    ] as const) {
+        socket.frame({ type: "command", command_id: id, session_id: sessionId, name, payload });
+    }
+    await rig.h.clock.advance(0);
+    for (const id of ["wp-pause", "wp-unpause", "wp-toggle", "wp-seek"]) {
+        assert.deepEqual(
+            socket.sent.find((m) => m.command_id === id && m.type === "result"),
+            { type: "result", command_id: id, session_id: sessionId, status: "rejected", error: "watch_party_active" },
+        );
+    }
+
+    socket.frame({ type: "command", command_id: "wp-shutdown", session_id: sessionId, name: "server_shutting_down", payload: { message: "Shutting down in 1m" } });
+    await rig.h.clock.advance(0);
+    const view = rig.views.at(-1);
+    assert.ok(view?.phase === "playing" || view?.phase === "paused");
+    assert.equal(view.remoteNotice?.message, "Shutting down in 1m");
+
+    socket.frame({ type: "command", command_id: "wp-term", session_id: sessionId, name: "terminate", issued_by: { kind: "admin" }, payload: {} });
+    await rig.h.clock.advance(0);
+    assert.equal(rig.views.at(-1)?.phase, "error");
+    rig.controller.destroy();
+});
+
+test("PlaybackControlSocket handles capabilities unavailable, close codes 4001-4004, 410 paused timeout, 503 Retry-After, visibility, and authority", async () => {
+    // Capabilities unavailable skips socket completely.
+    const unavailableRig = await controlRig({ available: false });
+    unavailableRig.controller.play(MOVIE);
+    await unavailableRig.h.clock.advance(0);
+    unavailableRig.avplay.finishPrepare();
+    await unavailableRig.h.clock.advance(0);
+    assert.equal(unavailableRig.sockets.length, 0);
+    unavailableRig.controller.destroy();
+
+    // Direct PlaybackControlSocket lifecycle checks with ManualClock.
+    const clock = new ManualClock();
+    const h = await connected({ clock, fake: new FakeSilo(clock) });
+    await signIn(h);
+    const owner = (await h.core.profiles.list()).find((profile) => profile.id === "p-owner");
+    assert.ok(owner !== undefined);
+    h.core.profiles.select(owner);
+    if (owner.hasPin) assert.deepEqual(await h.core.profiles.verifyPin(owner.id, "2468"), { status: "verified" });
+
+    let capStep = 0;
+    let ticketStep = 0;
+    h.fake.extraRoutes.unshift((method, path) => {
+        if (method === "GET" && path === "/playback/sessions/control/capabilities") {
+            capStep += 1;
+            if (capStep <= 2) {
+                return { status: 503, headers: { "retry-after": "30" }, body: { title: "Busy", status: 503 } };
+            }
+            return {
+                status: 200,
+                body: { state: "available", available: true, allowed: true, protocol: PLAYBACK_CONTROL_SOCKET_PROTOCOL },
+            };
+        }
+        if (method === "POST" && path === "/playback/sessions/s1/control/ws-ticket") {
+            ticketStep += 1;
+            if (ticketStep === 1) {
+                return { status: 503, headers: { "retry-after": "5" }, body: { title: "Resuming", status: 503 } };
+            }
+            if (ticketStep === 6) {
+                return problem(410, "playback_session_paused_timeout", "Paused too long");
+            }
+            return {
+                status: 200,
+                body: {
+                    ticket: `${TICKET_VALUE.slice(0, 40)}_${String(ticketStep).padStart(2, "0")}`,
+                    expires_in: 30,
+                    max_connection_seconds: 120,
+                    protocol: PLAYBACK_CONTROL_SOCKET_PROTOCOL,
+                },
+            };
+        }
+        if (method === "POST" && (path === "/playback/sessions/s2/control/ws-ticket" || path === "/playback/sessions/s3/control/ws-ticket")) {
+            return {
+                status: 200,
+                body: { ticket: TICKET_VALUE, expires_in: 30, max_connection_seconds: 120, protocol: PLAYBACK_CONTROL_SOCKET_PROTOCOL },
+            };
+        }
+        return undefined;
+    });
+
+    const sockets: FakeControlSocket[] = [];
+    const endedReasons: string[] = [];
+    const control = new PlaybackControlSocket({
+        session: h.core.session,
+        client: { name: "Auger-Tizen", version: "0.27.0" },
+        clock,
+        socket: (url, protocols) => {
+            const ws = new FakeControlSocket(url, protocols);
+            sockets.push(ws);
+            return ws;
+        },
+        onCommand: () => ({ status: "completed" }),
+        onSessionEnded: (reason) => endedReasons.push(reason),
+    });
+
+    // Step 0: Two 503 Retry-After: 30 capabilities responses each wait 30s on the socket retry loop before retrying.
+    control.attach({ sessionId: "s1", installationId: "inst-1" });
+    await clock.advance(0);
+    assert.equal(capStep, 1);
+    await clock.advance(29_000);
+    assert.equal(capStep, 1);
+    assert.equal(ticketStep, 0);
+    await clock.advance(1_000);
+    assert.equal(capStep, 2);
+    assert.equal(ticketStep, 0);
+    await clock.advance(29_000);
+    assert.equal(capStep, 2);
+    assert.equal(ticketStep, 0);
+    await clock.advance(1_000);
+    assert.equal(capStep, 3);
+    assert.equal(ticketStep, 1);
+    assert.equal(sockets.length, 0);
+
+    // Step 1: 503 Retry-After: 5 on ticket waits 5s before retrying.
+    await clock.advance(4_000);
+    assert.equal(sockets.length, 0);
+    await clock.advance(1_000);
+    assert.equal(sockets.length, 1);
+
+    // Step 2: 4001 access_changed reconnects immediately.
+    sockets[0]!.open();
+    await clock.advance(0);
+    sockets[0]!.closeFromServer(PLAYBACK_CONTROL_CLOSE_ACCESS_CHANGED, "access_changed");
+    await clock.advance(0);
+    assert.equal(sockets.length, 2);
+
+    // Step 3: 4003 lifetime_ended reconnects immediately.
+    sockets[1]!.open();
+    await clock.advance(0);
+    sockets[1]!.closeFromServer(PLAYBACK_CONTROL_CLOSE_LIFETIME_ENDED, "lifetime_ended");
+    await clock.advance(0);
+    assert.equal(sockets.length, 3);
+
+    // Step 4: 4004 authority_unavailable reconnects after backoff (1s).
+    sockets[2]!.open();
+    await clock.advance(0);
+    sockets[2]!.closeFromServer(PLAYBACK_CONTROL_CLOSE_AUTHORITY_UNAVAILABLE, "authority_unavailable");
+    await clock.advance(500);
+    assert.equal(sockets.length, 3);
+    await clock.advance(500);
+    assert.equal(sockets.length, 4);
+
+    // Step 5: suspend/restore closes and reconnects, hitting 410 paused_timeout.
+    sockets[3]!.open();
+    await clock.advance(0);
+    control.setVisible(false);
+    await clock.advance(0);
+    assert.equal(sockets[3]!.closedWith?.code, 1000);
+    control.setVisible(true);
+    await clock.advance(0);
+    assert.deepEqual(endedReasons, ["paused_timeout"]);
+
+    // Step 6: 4002 credential_invalid stops reconnecting permanently for that session.
+    control.attach({ sessionId: "s2", installationId: "inst-1" });
+    await clock.advance(0);
+    const s2Socket = sockets.at(-1)!;
+    s2Socket.open();
+    await clock.advance(0);
+    s2Socket.closeFromServer(PLAYBACK_CONTROL_CLOSE_CREDENTIAL_INVALID, "credential_invalid");
+    const countAfter4002 = sockets.length;
+    await clock.advance(60_000);
+    assert.equal(sockets.length, countAfter4002);
+
+    // Step 7: Authority change tears down active connection immediately.
+    control.attach({ sessionId: "s3", installationId: "inst-1" });
+    await clock.advance(0);
+    const s3Socket = sockets.at(-1)!;
+    s3Socket.open();
+    await clock.advance(0);
+    await h.core.session.logout();
+    assert.equal(s3Socket.closedWith?.code, 1000);
+    control.stop();
+});
+
+test("PlaybackController rebinds control socket after recovery mints a replacement session and handles suspend/restore", async () => {
+    const rig = await controlRig();
+    const firstSocket = await startMovie(rig);
+    const firstSession = rig.server.sessions.keys().next().value as string;
+    assert.ok(firstSocket.url.includes(`/playback/sessions/${firstSession}/control/ws`));
+
+    // Suspend closes socket; restore reconnects after revalidation.
+    rig.controller.suspend();
+    await rig.h.clock.advance(0);
+    assert.equal(firstSocket.closedWith?.code, 1000);
+    rig.controller.restore();
+    await rig.h.clock.advance(0);
+    rig.avplay.finishRestore();
+    await rig.h.clock.advance(0);
+    const restoredSocket = rig.sockets.at(-1)!;
+    assert.notEqual(restoredSocket, firstSocket);
+    restoredSocket.open();
+    await rig.h.clock.advance(0);
+
+    // Trigger session loss (404 on progress) so recovery starts a fresh replacement session.
+    rig.h.fake.script(`/playback/${firstSession}/progress`, problem(404, "not_found", "Gone"));
+    await rig.h.clock.advance(10_000);
+    await rig.h.clock.advance(5_000);
+    rig.avplay.finishPrepare();
+    await rig.h.clock.advance(0);
+
+    const sessions = [...rig.server.sessions.keys()];
+    assert.ok(sessions.length >= 2, "expected recovery to mint a replacement session");
+    const replacementSession = sessions.at(-1)!;
+    const reboundSocket = rig.sockets.at(-1)!;
+    assert.ok(reboundSocket.url.includes(`/playback/sessions/${replacementSession}/control/ws`));
+    assert.equal(restoredSocket.closedWith?.code, 1000);
+    rig.controller.destroy();
+});
+
+test("advertises paused_timeout_v1, handles 410 paused timeout on progress, localizes fallback notices, and reconnects after transient restore failure", async () => {
+    registerSourceCatalogs();
+    setAppLanguage("de");
+    try {
+        const rig = await controlRig();
+        const socket = await startMovie(rig);
+        const sessionId = rig.server.sessions.keys().next().value as string;
+
+        // S1: paused_timeout_v1 advertised on start.
+        const startReq = rig.h.fake.requests.find((req) => req.path === "/playback/start");
+        assert.ok(Array.isArray(startReq?.body?.client_features) && startReq.body.client_features.includes("paused_timeout_v1"));
+
+        // S4: fallback notice uses selected language while server-supplied text stays intact.
+        socket.frame({ type: "command", command_id: "cmd-de-restart", session_id: sessionId, name: "server_restarting", payload: {} });
+        await rig.h.clock.advance(0);
+        const deView = rig.views.at(-1);
+        assert.ok(deView?.phase === "playing" || deView?.phase === "paused");
+        assert.notEqual(deView.remoteNotice?.title, "Server restarting");
+        socket.frame({ type: "command", command_id: "cmd-custom", session_id: sessionId, name: "display_message", payload: { title: "Custom", message: "Keep verbatim" } });
+        await rig.h.clock.advance(0);
+        const customView = rig.views.at(-1);
+        assert.ok(customView?.phase === "playing" || customView?.phase === "paused");
+        assert.equal(customView.remoteNotice?.title, "Custom");
+        assert.equal(customView.remoteNotice?.message, "Keep verbatim");
+
+        // S3: transient 503s during foreground restore fail revalidation, recover under the same session ID, and re-enable control socket.
+        rig.controller.suspend();
+        await rig.h.clock.advance(0);
+        const countBeforeRestore = rig.sockets.length;
+        const busy503 = { status: 503, body: { title: "Busy", status: 503 } };
+        rig.h.fake.script("/playback/capabilities", busy503, busy503);
+        rig.controller.restore();
+        await rig.h.clock.advance(5_000);
+        rig.avplay.finishPrepare();
+        await rig.h.clock.advance(0);
+        if (rig.avplay.calls.at(-1)?.startsWith("seekTo")) {
+            rig.avplay.finishSeek();
+            await rig.h.clock.advance(0);
+        }
+        assert.ok(rig.sockets.length > countBeforeRestore, "control socket reconnects after same-session recovery");
+        assert.ok(rig.sockets.at(-1)!.url.includes(`/playback/sessions/${sessionId}/control/ws`));
+
+        // S1: 410 playback_session_paused_timeout on progress surfaces localized paused-timeout error.
+        rig.h.fake.script(`/playback/${sessionId}/progress`, problem(410, "playback_session_paused_timeout", "Paused too long"));
+        await rig.h.clock.advance(10_000);
+        const pausedView = rig.views.at(-1);
+        assert.equal(pausedView?.phase, "error");
+        assert.equal(pausedView.error.kind, "terminal");
+        assert.equal(pausedView.error.reason, "playback_session_paused_timeout");
+        assert.equal(pausedView.error.message.includes("pausiert"), true);
+
+        rig.controller.destroy();
+    } finally {
+        setAppLanguage("en");
+    }
+});
+
+test("out-of-window remote seek waits for reanchor playback start and rejects when replan fails", async () => {
+    const partialTimeline = { timeline: { can_seek_anywhere: true, seek_window_end_seconds: 60 } };
+
+    // Case 1: Successful out-of-window seek completes only after replacement stream finishes preparing and starts.
+    const okRig = await controlRig();
+    okRig.server.next.push(partialTimeline, {
+        timeline: {
+            source_start_seconds: 600,
+            player_start_seconds: 0,
+            timeline_offset_seconds: 600,
+            stream_origin_seconds: 600,
+            can_seek_anywhere: true,
+            seek_window_end_seconds: 660,
+        },
+    });
+    const okSocket = await startMovie(okRig);
+    const okSession = okRig.server.sessions.keys().next().value as string;
+    okSocket.frame({ type: "command", command_id: "cmd-reanchor-ok", session_id: okSession, name: "seek", payload: { position: 600 } });
+    await okRig.h.clock.advance(0);
+    assert.equal(okSocket.sent.some((m) => m.command_id === "cmd-reanchor-ok" && m.type === "result"), false, "waits for replacement stream prepare");
+    okRig.avplay.finishPrepare();
+    await okRig.h.clock.advance(0);
+    if (okRig.avplay.calls.at(-1)?.startsWith("seekTo")) {
+        okRig.avplay.finishSeek();
+        await okRig.h.clock.advance(0);
+    }
+    assert.deepEqual(
+        okSocket.sent.find((m) => m.command_id === "cmd-reanchor-ok" && m.type === "result"),
+        { type: "result", command_id: "cmd-reanchor-ok", session_id: okSession, status: "completed" },
+    );
+    okRig.controller.destroy();
+
+    // Case 2: Refused out-of-window seek replan reports rejected rather than completed.
+    const failRig = await controlRig();
+    failRig.server.next.push(partialTimeline, { terminal: "transcode_unavailable", retryable: false });
+    const failSocket = await startMovie(failRig);
+    const failSession = failRig.server.sessions.keys().next().value as string;
+    failSocket.frame({ type: "command", command_id: "cmd-reanchor-fail", session_id: failSession, name: "seek", payload: { position: 600 } });
+    await failRig.h.clock.advance(0);
+    assert.deepEqual(
+        failSocket.sent.find((m) => m.command_id === "cmd-reanchor-fail" && m.type === "result"),
+        { type: "result", command_id: "cmd-reanchor-fail", session_id: failSession, status: "rejected", error: "seek_failed" },
+    );
+    failRig.controller.destroy();
+
+    // Case 3: HTTP 403 during out-of-window seek replan still sends result: rejected before teardown.
+    const httpErrRig = await controlRig();
+    httpErrRig.server.next.push(partialTimeline);
+    const httpErrSocket = await startMovie(httpErrRig);
+    const httpErrSession = httpErrRig.server.sessions.keys().next().value as string;
+    httpErrRig.h.fake.script(`/playback/${httpErrSession}/replan`, problem(403, "forbidden", "Denied"));
+    httpErrSocket.frame({ type: "command", command_id: "cmd-reanchor-403", session_id: httpErrSession, name: "seek", payload: { position: 600 } });
+    await httpErrRig.h.clock.advance(0);
+    assert.deepEqual(
+        httpErrSocket.sent.find((m) => m.command_id === "cmd-reanchor-403" && m.type === "result"),
+        { type: "result", command_id: "cmd-reanchor-403", session_id: httpErrSession, status: "rejected", error: "seek_failed" },
+    );
+    httpErrRig.controller.destroy();
+
+    // Case 4: Pressing Back during an acknowledged in-window seek sends result: rejected before closing socket.
+    const cancelRig = await controlRig();
+    const cancelSocket = await startMovie(cancelRig);
+    const cancelSession = cancelRig.server.sessions.keys().next().value as string;
+    cancelSocket.frame({ type: "command", command_id: "cmd-inwindow-back", session_id: cancelSession, name: "seek", payload: { position: 120 } });
+    await cancelRig.h.clock.advance(0);
+    assert.equal(cancelSocket.sent.some((m) => m.command_id === "cmd-inwindow-back" && m.type === "ack"), true);
+    cancelRig.controller.back();
+    await cancelRig.h.clock.advance(0);
+    assert.deepEqual(
+        cancelSocket.sent.find((m) => m.command_id === "cmd-inwindow-back" && m.type === "result"),
+        { type: "result", command_id: "cmd-inwindow-back", session_id: cancelSession, status: "rejected", error: "seek_failed" },
+    );
+    cancelRig.controller.destroy();
+
+    // Case 5: Suspending during an acknowledged in-window seek rejects the pending command before closing socket.
+    const suspendRig = await controlRig();
+    const suspendSocket = await startMovie(suspendRig);
+    const suspendSession = suspendRig.server.sessions.keys().next().value as string;
+    suspendSocket.frame({ type: "command", command_id: "cmd-inwindow-suspend", session_id: suspendSession, name: "seek", payload: { position: 120 } });
+    await suspendRig.h.clock.advance(0);
+    assert.equal(suspendSocket.sent.some((m) => m.command_id === "cmd-inwindow-suspend" && m.type === "ack"), true);
+    suspendRig.controller.suspend();
+    await suspendRig.h.clock.advance(0);
+    assert.deepEqual(
+        suspendSocket.sent.find((m) => m.command_id === "cmd-inwindow-suspend" && m.type === "result"),
+        { type: "result", command_id: "cmd-inwindow-suspend", session_id: suspendSession, status: "rejected", error: "playback_suspended" },
+    );
+    suspendRig.controller.destroy();
+});

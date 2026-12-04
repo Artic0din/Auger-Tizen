@@ -37,7 +37,7 @@ export type RecoveryVerdict =
     | { readonly kind: "start_new_session" }
     | { readonly kind: "give_up" }
     | { readonly kind: "installation_changed" }
-    | { readonly kind: "ended" }
+    | { readonly kind: "ended"; readonly pausedTimeout?: true }
     | { readonly kind: "revoked" };
 
 /** Delay before the next attempt once `attemptsAlreadyMade` attempts have been sent. */
@@ -60,7 +60,9 @@ export function recoveryVerdict(error: unknown, step: RecoveryStep): RecoveryVer
         return { kind: "give_up" };
     }
     if (error.status === 410) {
-        return { kind: "ended" };
+        return error.problemId === "playback_session_paused_timeout"
+            ? { kind: "ended", pausedTimeout: true }
+            : { kind: "ended" };
     }
     if (error.status === 401 || error.status === 403) {
         return { kind: "revoked" };

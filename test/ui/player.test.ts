@@ -6112,3 +6112,64 @@ test("Up Next moves focus cleanly when Play Now becomes unavailable and cleans u
         assert.deepEqual(logs, []);
     } finally { await page.close(); }
 });
+
+test("remote control notices render on the player alert card without stealing focus and yield to reconnecting", async () => {
+    const { page, logs } = await open();
+    try {
+        await show(page, playing(TRACKS));
+        assert.equal(await focused(page), "position");
+
+        await show(page, {
+            ...playing(TRACKS),
+            remoteNotice: { title: "Admin", message: "Dinner is ready", tone: "info" },
+        });
+        const info = await page.evaluate(() => {
+            const card = document.querySelector<HTMLElement>(".player-alert-notice")!;
+            return {
+                hidden: card.hidden,
+                title: card.querySelector(".player-alert-title")?.textContent,
+                detail: card.querySelector(".player-alert-detail")?.textContent,
+                warning: card.querySelector(".player-alert-mark")?.classList.contains("player-alert-warning") ?? false,
+            };
+        });
+        assert.deepEqual(info, { hidden: false, title: "Admin", detail: "Dinner is ready", warning: false });
+        assert.equal(await focused(page), "position", "remote notice must not steal remote focus");
+
+        await show(page, {
+            ...playing(TRACKS),
+            remoteNotice: { title: "Server restarting", message: "Reconnecting shortly", tone: "warning" },
+        });
+        const warn = await page.evaluate(() => {
+            const card = document.querySelector<HTMLElement>(".player-alert-notice")!;
+            return {
+                hidden: card.hidden,
+                title: card.querySelector(".player-alert-title")?.textContent,
+                detail: card.querySelector(".player-alert-detail")?.textContent,
+                warning: card.querySelector(".player-alert-mark")?.classList.contains("player-alert-warning") ?? false,
+            };
+        });
+        assert.deepEqual(warn, { hidden: false, title: "Server restarting", detail: "Reconnecting shortly", warning: true });
+
+        await show(page, {
+            phase: "loading",
+            title: "The Movie",
+            detail: "reconnecting",
+            remoteNotice: { title: "Server restarting", message: "Reconnecting shortly", tone: "warning" },
+        });
+        const reconnecting = await page.evaluate(() => {
+            const card = document.querySelector<HTMLElement>(".player-alert-notice")!;
+            return {
+                hidden: card.hidden,
+                warning: card.querySelector(".player-alert-mark")?.classList.contains("player-alert-warning") ?? false,
+                title: card.querySelector(".player-alert-title")?.textContent,
+            };
+        });
+        assert.equal(reconnecting.hidden, false);
+        assert.equal(reconnecting.warning, false);
+        assert.notEqual(reconnecting.title, "Server restarting");
+
+        await show(page, playing(TRACKS));
+        assert.equal(await page.locator(".player-alert-notice").evaluate(node => (node as HTMLElement).hidden), true);
+        assert.deepEqual(logs, []);
+    } finally { await page.close(); }
+});
