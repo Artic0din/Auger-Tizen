@@ -843,6 +843,10 @@ test("out-of-window remote seek waits for reanchor playback start and rejects wh
     const secondSock = dupRig.sockets[1]!;
     secondSock.open();
     await dupRig.h.clock.advance(0);
+    // Positive control: prove the replacement socket actively receives and acknowledges commands.
+    secondSock.frame({ type: "command", command_id: "cmd-live-check", session_id: dupSession, name: "show_notice", payload: { message: "Check" } });
+    await dupRig.h.clock.advance(0);
+    assert.equal(secondSock.sent.some((m) => m.command_id === "cmd-live-check" && m.type === "ack"), true);
     secondSock.frame({ type: "command", command_id: "cmd-reconnect-dup", session_id: dupSession, name: "seek", payload: { position: 90 } });
     await dupRig.h.clock.advance(0);
     assert.equal(seekCalls, 1, "does not re-dispatch in-flight command on reconnected socket");
@@ -852,5 +856,62 @@ test("out-of-window remote seek waits for reanchor playback start and rejects wh
     secondSock.frame({ type: "command", command_id: "cmd-reconnect-dup", session_id: dupSession, name: "seek", payload: { position: 90 } });
     await dupRig.h.clock.advance(0);
     assert.equal(seekCalls, 1, "keeps command deduplicated after in-flight execution settles");
+    // Aging cmd-reconnect-dup out of the 256-entry seenCommands window proves it was removed from inFlightCommands.
+    for (let i = 0; i < 256; i++) {
+        secondSock.frame({ type: "command", command_id: `cmd-evict-${i}`, session_id: dupSession, name: "show_notice", payload: { message: "Fill" } });
+    }
+    await dupRig.h.clock.advance(0);
+    secondSock.frame({ type: "command", command_id: "cmd-reconnect-dup", session_id: dupSession, name: "seek", payload: { position: 90 } });
+    await dupRig.h.clock.advance(0);
+    assert.equal(seekCalls, 2, "settled command aged out of bounded history rather than leaking in-flight");
+    dupRig.avplay.finishSeek();
     dupRig.controller.destroy();
+
+    // Case 8: Late completion of a command from a previous session cannot clear a replacement session's in-flight command with the same ID.
+    const epochRig = await controlRig();
+    const resolvers: Array<() => void> = [];
+    let epochDispatches = 0;
+    const epochSockets: FakeControlSocket[] = [];
+    const epochControl = new PlaybackControlSocket({
+        session: epochRig.h.core.session,
+        client: { name: "Auger-Tizen", version: "0.1.0" },
+        clock: epochRig.h.clock,
+        socket: (url, protocols) => {
+            const s = new FakeControlSocket(url, protocols);
+            epochSockets.push(s);
+            return s;
+        },
+        onCommand: () => {
+            epochDispatches += 1;
+            return new Promise((resolve) => {
+                resolvers.push(() => resolve({ status: "completed" }));
+            });
+        },
+    });
+    epochControl.attach({ sessionId: "sess-old", installationId: "inst-1" });
+    await epochRig.h.clock.advance(0);
+    epochSockets[0]!.open();
+    await epochRig.h.clock.advance(0);
+    epochSockets[0]!.frame({ type: "command", command_id: "cmd-shared", session_id: "sess-old", name: "pause" });
+    await epochRig.h.clock.advance(0);
+    assert.equal(epochDispatches, 1);
+
+    epochControl.attach({ sessionId: "sess-new", installationId: "inst-1" });
+    await epochRig.h.clock.advance(0);
+    epochSockets[1]!.open();
+    await epochRig.h.clock.advance(0);
+    epochSockets[1]!.frame({ type: "command", command_id: "cmd-shared", session_id: "sess-new", name: "pause" });
+    await epochRig.h.clock.advance(0);
+    assert.equal(epochDispatches, 2);
+
+    // Resolve the old session's command first; the new session's in-flight command must stay protected.
+    resolvers[0]!();
+    await epochRig.h.clock.advance(0);
+    epochSockets[1]!.frame({ type: "command", command_id: "cmd-shared", session_id: "sess-new", name: "pause" });
+    await epochRig.h.clock.advance(0);
+    assert.equal(epochDispatches, 2, "stale completion did not clear replacement session in-flight entry");
+    resolvers[1]!();
+    await epochRig.h.clock.advance(0);
+    epochControl.stop();
+    epochRig.controller.destroy();
 });
