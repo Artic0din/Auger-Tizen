@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+import re
 import unittest
 from unittest import mock
 
@@ -82,6 +83,46 @@ class MainTest(unittest.TestCase):
                 mock.patch("builtins.print") as printed:
             self.assertEqual(1, gate.main())
         printed.assert_called_once_with("#826 was pushed to while being checked; run again")
+
+
+class WorkflowAlignmentTest(unittest.TestCase):
+    def test_required_checks_match_local_workflows_and_release_trigger(self):
+        workflows_dir = Path(__file__).resolve().parent.parent / ".github" / "workflows"
+        job_names: set[str] = set()
+        reusable_prefixes: set[str] = set()
+        workflow_names: dict[str, str] = {}
+        for path in sorted(workflows_dir.glob("*.yml")):
+            text = path.read_text(encoding="utf-8")
+            wf_match = re.search(r"^name:\s*(.+?)\s*$", text, re.MULTILINE)
+            if wf_match:
+                workflow_names[path.name] = wf_match.group(1).strip("'\"")
+            for match in re.finditer(r"^\s{4}name:\s*(.+?)\s*$", text, re.MULTILINE):
+                name = match.group(1).strip("'\"")
+                if "${{ matrix.shard }}" in name:
+                    for shard in (1, 2, 3):
+                        job_names.add(name.replace("${{ matrix.shard }}", str(shard)))
+                else:
+                    job_names.add(name)
+            # Reusable workflow jobs (e.g. Standards / ...) prefix their caller job name.
+            for block in re.split(r"(?m)^  [a-zA-Z0-9_-]+:\s*$", text)[1:]:
+                if re.search(r"^\s{4}uses:\s*\S+/\.github/workflows/", block, re.MULTILINE):
+                    jm = re.search(r"^\s{4}name:\s*(.+?)\s*$", block, re.MULTILINE)
+                    if jm:
+                        reusable_prefixes.add(jm.group(1).strip("'\"") + " / ")
+
+        external_apps = {"Kody Code Review"}
+        for required in gate.REQUIRED_CHECKS:
+            if required in external_apps:
+                continue
+            if any(required.startswith(prefix) for prefix in reusable_prefixes):
+                continue
+            self.assertIn(required, job_names, f"REQUIRED_CHECKS entry {required!r} has no matching workflow job name")
+
+        release_text = (workflows_dir / "release.yml").read_text(encoding="utf-8")
+        trigger_match = re.search(r'workflows:\s*\["([^"]+)"\]', release_text)
+        self.assertIsNotNone(trigger_match, "release.yml workflow_run.workflows not found")
+        self.assertEqual(trigger_match.group(1), workflow_names["tizen-build.yml"])
+
 
 if __name__ == "__main__":
     unittest.main()

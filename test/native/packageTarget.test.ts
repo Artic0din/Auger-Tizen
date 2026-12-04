@@ -1,14 +1,57 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+const EXPECTED_PRIVILEGES = [
+    "http://developer.samsung.com/privilege/productinfo",
+    "http://tizen.org/privilege/internet",
+    "http://tizen.org/privilege/tv.inputdevice",
+];
+const TMDB_LOGO_SHA256 = "8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c";
+
 test("the packaged app requires Tizen 8.0", () => {
     const config = readFileSync(new URL("../../dist/wgt/config.xml", import.meta.url), "utf8");
     assert.match(config, /<tizen:application\b[^>]*\brequired_version="8\.0"/);
+});
+
+test("the package requests only the three allowed privileges and enables hardware keys", () => {
+    for (const rel of ["../../app/config.xml", "../../dist/wgt/config.xml"]) {
+        const config = readFileSync(new URL(rel, import.meta.url), "utf8");
+        const privileges = Array.from(config.matchAll(/<tizen:privilege\b[^>]*\bname="([^"]+)"/g), match => match[1]).sort();
+        assert.deepEqual(privileges, EXPECTED_PRIVILEGES, `${rel} privilege list`);
+        assert.match(config, /<tizen:setting\b[^>]*\bhwkey-event="enable"/, `${rel} enables hwkey-event`);
+    }
+});
+
+test("index.html loads Samsung webapis before the app bundle", () => {
+    for (const rel of ["../../app/index.html", "../../dist/wgt/index.html"]) {
+        const html = readFileSync(new URL(rel, import.meta.url), "utf8");
+        const webapisIndex = html.indexOf('<script src="$WEBAPIS/webapis/webapis.js"></script>');
+        const bundleIndex = html.indexOf('<script src="js/main.js"></script>');
+        assert.ok(webapisIndex >= 0, `${rel} loads $WEBAPIS/webapis/webapis.js`);
+        assert.ok(bundleIndex > webapisIndex, `${rel} loads js/main.js after webapis.js`);
+    }
+});
+
+test("the WGT stage ships the unmodified TMDB logo asset", () => {
+    for (const rel of ["../../app/third-party/tmdb-logo.svg", "../../dist/wgt/third-party/tmdb-logo.svg"]) {
+        const hash = createHash("sha256").update(readFileSync(new URL(rel, import.meta.url))).digest("hex");
+        assert.equal(hash, TMDB_LOGO_SHA256, `${rel} SHA-256`);
+    }
+});
+
+test("production startup keeps hidden audiobook code disabled", () => {
+    const main = readFileSync(new URL("../../src/main.ts", import.meta.url), "utf8");
+    const bootstrap = readFileSync(new URL("../../src/bootstrap.ts", import.meta.url), "utf8");
+    const platform = readFileSync(new URL("../../src/platform.ts", import.meta.url), "utf8");
+    assert.doesNotMatch(main, /\ballowAudiobooks\b/);
+    assert.doesNotMatch(bootstrap, /\ballowAudiobooks\b/);
+    assert.doesNotMatch(platform, /\ballowAudiobooks\b/);
 });
 
 test("the package allows generated artwork and its own player without relaxing scripts", () => {

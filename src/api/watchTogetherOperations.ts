@@ -40,7 +40,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // A room token is a JWT; this keeps it a legal header value.
 const HEADER_SAFE = /^[\x21-\x7e]+$/;
 
-function roomPath(roomId: string): string {
+function roomPath(roomId: string): `/${string}` {
     if (roomId === "") throw new RangeError("Room id is required");
     return `${BASE}/rooms/${encodeURIComponent(roomId)}`;
 }
@@ -54,7 +54,7 @@ function selectionBody(selection: RoomSelection): { content_id: string; file_id?
     return { content_id: selection.contentId, ...(selection.fileId === undefined ? {} : { file_id: selection.fileId }), ...(selection.libraryId === undefined ? {} : { library_id: selection.libraryId }) };
 }
 
-function suggestionPath(roomId: string, suggestionId: string): string {
+function suggestionPath(roomId: string, suggestionId: string): `/${string}` {
     if (suggestionId === "") throw new RangeError("Suggestion id is required");
     return `${roomPath(roomId)}/suggestions/${encodeURIComponent(suggestionId)}`;
 }

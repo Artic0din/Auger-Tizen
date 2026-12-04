@@ -2,11 +2,11 @@ import { decodeNotificationCapability, decodeNotificationPage, decodeUnreadCount
 import type { RequestSpec } from "./http.ts";
 
 function get<T>(path: string, decode: (value: unknown) => T): RequestSpec<T> {
-    return { method: "GET", path: "/notifications" + path, retry: "safe", decode };
+    return { method: "GET", path: `/notifications${path}`, retry: "safe", decode };
 }
 
 function post(path: string, body: Record<string, string>): RequestSpec<undefined> {
-    return { method: "POST", path: "/notifications/" + path, retry: "never", body, decode: () => undefined };
+    return { method: "POST", path: `/notifications/${path}`, retry: "never", body, decode: () => undefined };
 }
 
 export const notificationOperations = {
