@@ -1,6 +1,7 @@
 // The places browse can show, what each holds, and which view each state shows: loading,
 // failed, or its data (with a note when a refresh or page turn failed). Loading lives in browse.ts.
 
+import type { NotificationsInbox } from "./notifications.ts";
 import type { RequestPage } from "./requestsModule.ts";
 import type { Audiobook } from "../contracts/v2/audiobooks.ts";
 import type { AudiobookPlayRequest } from "../player/audiobookController.ts";
@@ -50,6 +51,7 @@ export interface Pages {
 
 export type RouteData =
     | { readonly kind: "for_you"; data: RecommendationRow[] | undefined }
+    | { readonly kind: "notifications"; readonly inbox: NotificationsInbox }
     | { readonly kind: "requests"; readonly page: RequestPage; readonly anchor?: string }
     | { readonly kind: "watchParty"; readonly watchParty: WatchPartyScreen; readonly anchor?: string }
     | { readonly kind: "calendar"; readonly calendar: CalendarState }
@@ -87,6 +89,7 @@ export function newPages(): Pages {
 
 export function hasData(current: Route): boolean {
     switch (current.kind) {
+        case "notifications": return true;
         case "requests": return current.page.hasData();
         // The hub reads nothing to open: its support answer comes with the entry point.
         case "watchParty": return true;

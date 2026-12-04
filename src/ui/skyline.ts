@@ -51,6 +51,7 @@ const PANEL_LEAVE_MILLISECONDS = 200;
 const LIBRARY_LIST_MAX_ROWS = 6;
 
 interface ProfileMenu {
+    readonly notifications?: () => void;
     readonly requests?: () => void;
     readonly watchParty?: () => void;
     readonly settings?: () => void;
@@ -113,6 +114,17 @@ export class Skyline {
         this.requestsEnabled = enabled;
         if (this.profileOpen) this.rebuildProfile();
         else if (!enabled) this.selector.querySelector('[data-focus="requests"]')?.remove();
+    }
+
+    private notificationsCount: number | undefined;
+    setNotifications(count: number | undefined): void {
+        if (count === this.notificationsCount) return;
+        this.notificationsCount = count;
+        if (this.profileOpen) this.rebuildProfile();
+    }
+
+    restoreNotificationsFocus(): void {
+        if (this.notificationsCount !== undefined) this.openProfile(false, false, "notifications");
     }
 
     private watchPartyEnabled = false;
@@ -1208,6 +1220,15 @@ export class Skyline {
         if (this.requestsEnabled && requests !== undefined) above.push(this.menuItem("requests", translate("menu.requests"), () => { this.close(); requests(); }));
         const watchParty = this.profiles.watchParty;
         if (this.watchPartyEnabled && watchParty !== undefined) above.push(this.menuItem("watch-party", translate(this.watchPartyEngaged ? "watchParty.menu.return" : "watchParty.menu.open"), () => { this.close(); watchParty(); }));
+        const notifications = this.profiles.notifications;
+        if (this.notificationsCount !== undefined && notifications) {
+            const row = this.menuItem("notifications", "Notifications", () => { this.close(); notifications(); });
+            if (this.notificationsCount > 0) {
+                row.element.append(el("span", "inbox-badge", String(this.notificationsCount)));
+                row.element.setAttribute("aria-label", `Notifications, ${this.notificationsCount} unread`);
+            }
+            above.push(row);
+        }
         const below: FocusItem[] = [];
         const settings = this.profiles.settings;
         if (settings !== undefined) below.push(this.menuItem("settings", translate("menu.settings"), () => { this.close(); settings(); }));

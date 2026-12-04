@@ -123,7 +123,7 @@ export interface DiagnosticsEvent {
     readonly text: string;
 }
 
-export type DiagnosticsScreen = "home" | "details" | "library" | "search" | "person" | "calendar" | "requests" | "audiobook" | "personal" | "watchParty" | "for_you";
+export type DiagnosticsScreen = "home" | "details" | "library" | "search" | "person" | "calendar" | "requests" | "audiobook" | "personal" | "watchParty" | "notifications" | "for_you";
 
 export interface DiagnosticsSnapshot {
     readonly precedingScreen?: DiagnosticsScreen;

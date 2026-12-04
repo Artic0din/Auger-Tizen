@@ -2651,3 +2651,17 @@ button.watch-party-seat-invite { box-sizing: content-box; padding: 0; margin: 0;
 @media (prefers-reduced-motion: reduce) {
     .rows-editor .rows-editor-row, .rows-editor .rows-editor-pill, .rows-editor-banner, .rows-editor-footer, .rows-editor .rows-editor-add-card, .rows-editor .rows-editor-add-tab, .rows-editor .rows-editor-add-done { transition: none; }
 }
+
+.inbox-rows { display: flex; flex-direction: column; gap: 14px; padding: 8px 4px; }
+.inbox-rows > button { width: 100%; text-align: start; }
+.inbox-row {
+    display: flex; align-items: center; gap: 24px; min-height: 100px;
+    padding: 16px 28px; border-radius: 14px; background: var(--silo-elevated); color: var(--silo-text);
+}
+.inbox-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.inbox-copy > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
+.inbox-copy > span, .inbox-time { font-size: 24px; opacity: 0.75; }
+.inbox-time { margin-inline-start: auto; white-space: nowrap; }
+.inbox-poster { position: relative; flex: none; width: 72px; height: 108px; border-radius: 6px; overflow: hidden; }
+.inbox-unread { width: 14px; height: 14px; border-radius: 50%; background: currentColor; flex: none; }
+.inbox-badge { margin-inline-start: auto; padding: 2px 10px; border-radius: 20px; background: var(--silo-selected); }
