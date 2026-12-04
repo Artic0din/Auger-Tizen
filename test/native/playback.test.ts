@@ -1701,7 +1701,7 @@ test("unsupported seek contracts keep legacy 10/10 without requesting unknown ke
             if (unsupported === "profile_client") return [{ ...def, allowed_scopes: ["profile_client"] }];
             if (unsupported === "integer") return [{ ...def, value_schema: { type: "integer", minimum: 5, maximum: 90 } }];
             if (unsupported === "enum20") return [{ ...def, value_schema: { type: "enum", values: [{ value: 20, label: "20 seconds" }] } }];
-            if (unsupported === "future-member") return [{ ...def, value_schema: { type: "enum", values: [5, 10, 15, 30, 45, 60, 90].map(value => ({ value, label: `${value} seconds`, introduced_in: value === 45 ? 25 : 9 })) } }];
+            if (unsupported === "future-member") return [{ ...def, value_schema: { type: "enum", values: [5, 10, 15, 30, 45, 60, 90].map(value => ({ value, label: `${value} seconds`, introduced_in: value === 45 ? settings.revision + 1 : 9 })) } }];
             return [def];
         });
         r.h.fake.script("/settings/contract", { status: 200, body: contract });
