@@ -55,6 +55,7 @@ const INITIAL_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
 const MAX_RETRY_AFTER_MS = 60_000;
 const MAX_HANDSHAKE_TIMEOUT_MS = 15_000;
+const STABLE_CONNECTION_MS = 30_000;
 const SEEN_COMMAND_LIMIT = 256;
 /** Browsers reject close codes outside 1000 and 3000..4999 with InvalidAccessError. */
 const NORMAL_CLOSURE = 1000;
@@ -140,6 +141,10 @@ export class PlaybackControlSocket {
         this.target = target;
         this.sessionTerminated = false;
         this.seenCommands.clear();
+        if (this.capability === "unavailable") {
+            this.capability = "unknown";
+            this.capabilityGeneration = -1;
+        }
         this.syncConnection();
     }
 
@@ -277,7 +282,6 @@ export class PlaybackControlSocket {
                 continue;
             }
 
-            const mintedAt = this.clock.now();
             let ticket: PlaybackControlTicket;
             try {
                 ticket = await this.session.call({
@@ -305,11 +309,6 @@ export class PlaybackControlSocket {
             }
 
             if (!this.isCurrent(generation, profileId, target.sessionId, controller)) break;
-            if (this.clock.now() - mintedAt >= ticket.expiresIn * 1000) {
-                failures++;
-                if (!await this.waitBackoff(backoffDelayMs(failures), signal, controller)) break;
-                continue;
-            }
 
             const outcome = await this.attachSocket(target.sessionId, ticket, generation, profileId, controller, () => {
                 failures = 0;
@@ -320,6 +319,10 @@ export class PlaybackControlSocket {
                 break;
             }
             if (outcome === "access_changed" || outcome === "lifetime_ended") {
+                if (outcome === "access_changed") {
+                    this.capability = "unknown";
+                    this.capabilityGeneration = -1;
+                }
                 failures = 0;
                 continue;
             }
@@ -370,6 +373,7 @@ export class PlaybackControlSocket {
             let lifetimeClosed = false;
             let cancelHandshake: (() => void) | undefined;
             let cancelLifetime: (() => void) | undefined;
+            let cancelStable: (() => void) | undefined;
             const pendingCommands = new Set<string>();
 
             const cleanup = (): void => {
@@ -378,6 +382,8 @@ export class PlaybackControlSocket {
                 cancelHandshake = undefined;
                 cancelLifetime?.();
                 cancelLifetime = undefined;
+                cancelStable?.();
+                cancelStable = undefined;
                 if (this.closeActiveSocket === abortClose) {
                     this.closeActiveSocket = undefined;
                 }
@@ -443,7 +449,10 @@ export class PlaybackControlSocket {
                     safeClose("protocol_error");
                     return;
                 }
-                onConnected();
+                cancelStable = this.clock.schedule(() => {
+                    cancelStable = undefined;
+                    onConnected();
+                }, STABLE_CONNECTION_MS);
                 cancelLifetime = this.clock.schedule(() => {
                     lifetimeClosed = true;
                     finish("lifetime_ended");
@@ -462,7 +471,7 @@ export class PlaybackControlSocket {
                 }
                 const frame = decodePlaybackControlFrame(frameText(event.data));
                 if (frame.type !== "command" || frame.sessionId !== sessionId) return;
-                if (!this.rememberCommand(frame.commandId)) return;
+                if (pendingCommands.has(frame.commandId) || this.seenCommands.has(frame.commandId)) return;
 
                 if (frame.name === "terminate" && frame.issuedByKind === "admin") {
                     this.sessionTerminated = true;
@@ -471,10 +480,16 @@ export class PlaybackControlSocket {
                 safeSend(encodePlaybackControlAck(sessionId, frame.commandId));
 
                 void Promise.resolve()
-                    .then(() => this.onCommand(frame))
+                    .then(() => {
+                        if (settled || !this.isCurrent(generation, profileId, sessionId, controller)) {
+                            return { status: "rejected" as const, error: "command_aborted" };
+                        }
+                        return this.onCommand(frame);
+                    })
                     .then(
                         (result) => {
                             if (!pendingCommands.delete(frame.commandId)) return;
+                            this.rememberCommand(frame.commandId);
                             if (result.status === "completed") {
                                 safeSend(encodePlaybackControlResult(sessionId, frame.commandId, "completed"));
                                 if (this.isCurrent(generation, profileId, sessionId, controller)) {
@@ -484,10 +499,10 @@ export class PlaybackControlSocket {
                             }
                             safeSend(encodePlaybackControlResult(sessionId, frame.commandId, "rejected", result.error));
                         },
-                        (error: unknown) => {
+                        () => {
                             if (!pendingCommands.delete(frame.commandId)) return;
-                            const message = error instanceof Error && error.message !== "" ? error.message : "command_failed";
-                            safeSend(encodePlaybackControlResult(sessionId, frame.commandId, "rejected", message));
+                            this.rememberCommand(frame.commandId);
+                            safeSend(encodePlaybackControlResult(sessionId, frame.commandId, "rejected", "command_failed"));
                         },
                     );
             };

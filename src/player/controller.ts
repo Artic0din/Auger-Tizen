@@ -4669,7 +4669,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                     return { status: "rejected", error: "watch_party_active" };
                 }
                 if (command.name === "pause" || command.name === "unpause" || command.name === "play_pause") {
-                    if (!attempt.started || attempt.busy || attempt.hidden || attempt.restoring) {
+                    if (!attempt.started || attempt.busy || attempt.hidden || attempt.restoring || attempt.restoreOpen !== undefined) {
                         return { status: "rejected", error: "playback_not_ready" };
                     }
                     const targetPaused = command.name === "pause"
@@ -4691,6 +4691,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                     attempt.busy ||
                     attempt.hidden ||
                     attempt.restoring ||
+                    attempt.restoreOpen !== undefined ||
                     (!seekableAt(attempt.plan, Math.max(0, Math.min(position, attempt.plan.durationSeconds ?? Number.MAX_VALUE))) && attempt.subtitles.subtitleSwitchOut)
                 ) {
                     return { status: "rejected", error: "seek_unavailable" };
@@ -4764,7 +4765,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             const message = reasonText ?? translate(isTerminate ? "player.notice.adminEnded" : "player.notice.adminStopped");
             this.fail(attempt, {
                 kind: "terminal",
-                reason: isTerminate ? "session_terminated" : "stopped_by_admin",
+                reason: isTerminate ? "session_terminated" : byAdmin ? "stopped_by_admin" : "stopped_by_server",
                 message,
                 retryable: false,
             }, !isTerminate);

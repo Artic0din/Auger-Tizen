@@ -499,7 +499,7 @@ test("PlaybackControlSocket handles capabilities unavailable, close codes 4001-4
             if (ticketStep === 1) {
                 return { status: 503, headers: { "retry-after": "5" }, body: { title: "Resuming", status: 503 } };
             }
-            if (ticketStep === 6) {
+            if (ticketStep === 7) {
                 return problem(410, "playback_session_paused_timeout", "Paused too long");
             }
             return {
@@ -574,7 +574,7 @@ test("PlaybackControlSocket handles capabilities unavailable, close codes 4001-4
     await clock.advance(0);
     assert.equal(sockets.length, 3);
 
-    // Step 4: 4004 authority_unavailable reconnects after backoff (1s).
+    // Step 4: Consecutive 4004 authority_unavailable closes back off exponentially (1s, 2s) instead of resetting on open.
     sockets[2]!.open();
     await clock.advance(0);
     sockets[2]!.closeFromServer(PLAYBACK_CONTROL_CLOSE_AUTHORITY_UNAVAILABLE, "authority_unavailable");
@@ -582,13 +582,20 @@ test("PlaybackControlSocket handles capabilities unavailable, close codes 4001-4
     assert.equal(sockets.length, 3);
     await clock.advance(500);
     assert.equal(sockets.length, 4);
+    sockets[3]!.open();
+    await clock.advance(0);
+    sockets[3]!.closeFromServer(PLAYBACK_CONTROL_CLOSE_AUTHORITY_UNAVAILABLE, "authority_unavailable");
+    await clock.advance(1_500);
+    assert.equal(sockets.length, 4);
+    await clock.advance(500);
+    assert.equal(sockets.length, 5);
 
     // Step 5: suspend/restore closes and reconnects, hitting 410 paused_timeout.
-    sockets[3]!.open();
+    sockets[4]!.open();
     await clock.advance(0);
     control.setVisible(false);
     await clock.advance(0);
-    assert.equal(sockets[3]!.closedWith?.code, 1000);
+    assert.equal(sockets[4]!.closedWith?.code, 1000);
     control.setVisible(true);
     await clock.advance(0);
     assert.deepEqual(endedReasons, ["paused_timeout"]);
@@ -621,17 +628,23 @@ test("PlaybackController rebinds control socket after recovery mints a replaceme
     const firstSession = rig.server.sessions.keys().next().value as string;
     assert.ok(firstSocket.url.includes(`/playback/sessions/${firstSession}/control/ws`));
 
-    // Suspend closes socket; restore reconnects after revalidation.
+    // Suspend closes socket; restore reconnects, rejecting transport commands until AVPlay warmRestore completes.
     rig.controller.suspend();
     await rig.h.clock.advance(0);
     assert.equal(firstSocket.closedWith?.code, 1000);
     rig.controller.restore();
     await rig.h.clock.advance(0);
-    rig.avplay.finishRestore();
-    await rig.h.clock.advance(0);
     const restoredSocket = rig.sockets.at(-1)!;
     assert.notEqual(restoredSocket, firstSocket);
     restoredSocket.open();
+    await rig.h.clock.advance(0);
+    restoredSocket.frame({ type: "command", command_id: "cmd-during-restore", session_id: firstSession, name: "seek", payload: { position: 120 } });
+    await rig.h.clock.advance(0);
+    assert.deepEqual(
+        restoredSocket.sent.find((m) => m.command_id === "cmd-during-restore" && m.type === "result"),
+        { type: "result", command_id: "cmd-during-restore", session_id: firstSession, status: "rejected", error: "seek_unavailable" },
+    );
+    rig.avplay.finishRestore();
     await rig.h.clock.advance(0);
 
     // Trigger session loss (404 on progress) so recovery starts a fresh replacement session.
@@ -795,4 +808,19 @@ test("out-of-window remote seek waits for reanchor playback start and rejects wh
         { type: "result", command_id: "cmd-inwindow-suspend", session_id: suspendSession, status: "rejected", error: "playback_suspended" },
     );
     suspendRig.controller.destroy();
+
+    // Case 6: 410 playback_session_paused_timeout during recovery replan surfaces terminal paused-timeout error without starting a new session.
+    const recRig = await controlRig();
+    const recSocket = await startMovie(recRig);
+    const recSession = recRig.server.sessions.keys().next().value as string;
+    recRig.h.fake.script(`/playback/${recSession}/replan`, problem(410, "playback_session_paused_timeout", "Paused too long"));
+    recRig.avplay.listener?.onerror("PLAYER_ERROR_CONNECTION_FAILED");
+    await recRig.h.clock.advance(2_000);
+    const recView = recRig.views.at(-1);
+    assert.equal(recView?.phase, "error");
+    assert.equal(recView.error.kind, "terminal");
+    assert.equal(recView.error.reason, "playback_session_paused_timeout");
+    assert.equal(recRig.server.sessions.size, 1, "does not start a replacement session after paused timeout");
+    assert.equal(recSocket.closedWith?.code, 1000);
+    recRig.controller.destroy();
 });
