@@ -571,6 +571,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     /** Increases on every AVPlay open and teardown; callbacks of an older value are dropped. */
     private transport = 0;
     private cancelStartup: (() => void) | undefined;
+    private releaseStartupSeek: (() => void) | undefined;
     private shownError: PlaybackError | undefined;
     private traceSeq = 0;
     private current: PlaybackView = { phase: "closed" };
@@ -2590,15 +2591,34 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             play();
             return;
         }
+        this.startResumeSeek(attempt, transport, startMs, play);
+    }
+
+    private startResumeSeek(attempt: Attempt, transport: number, startMs: number, onReady: () => void): void {
         enterStage(attempt.trace, "avplay_seek");
+        this.armStartup(attempt, transport);
+        let release: (() => void) | undefined;
+        const clearRelease = (): void => {
+            if (release !== undefined && this.releaseStartupSeek === release) {
+                this.releaseStartupSeek = undefined;
+            }
+        };
         try {
-            this.seekTo(startMs, play, () => {
+            release = this.seekTo(startMs, () => {
+                clearRelease();
+                onReady();
+            }, () => {
+                clearRelease();
                 if (transport === this.transport && attempt.live) {
                     noteAvplay(attempt, "seekTo:failed");
                     this.routeFailed(attempt, "avplay_resume_seek_failed");
                 }
             });
+            if (release !== undefined && transport === this.transport && attempt.live && !attempt.started) {
+                this.releaseStartupSeek = release;
+            }
         } catch (error) {
+            clearRelease();
             const name = error instanceof Error && error.name ? error.name : "error";
             noteAvplay(attempt, `seekTo:${name}`);
             this.routeFailed(attempt, "avplay_resume_seek_failed");
@@ -2736,6 +2756,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         this.startupDue = undefined;
         this.cancelStartup?.();
         this.cancelStartup = undefined;
+        this.releaseStartupSeek = undefined;
         const pending = [this.pending.seek, this.pending.restore].filter((op): op is Promise<void> => op !== undefined);
         if (pending.length > 0) {
             const closing = Promise.all(pending).then(() => this.closeAVPlay());
@@ -2755,26 +2776,38 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             this.deps.avplay.close();
             this.pending.deferredCloseGen = undefined;
         } catch {
-            // The pending seek has settled; a platform failure cannot be repaired here.
+            this.pending.deferredCloseGen = this.pending.streamGen;
         }
     }
 
-    private seekTo(milliseconds: number, success: () => void, error: () => void): void {
+    private seekTo(milliseconds: number, success: () => void, error: () => void): (() => void) | undefined {
+        const transport = this.transport;
+        const streamGen = this.pending.streamGen;
         let release: () => void = () => undefined;
         const seek = new Promise<void>((resolve) => { release = resolve; });
         this.pending.seek = seek;
-        const settled = (callback: () => void): void => {
+        let settled = false;
+        const finish = (callback?: () => void): void => {
+            if (settled) return;
+            settled = true;
             if (this.pending.seek === seek) {
                 this.pending.seek = undefined;
             }
             release();
-            callback();
+            callback?.();
+        };
+        const onNativeCallback = (callback: () => void): void => {
+            if (!settled) finish(callback);
+            if (this.pending.deferredCloseGen === streamGen && transport !== this.transport) {
+                this.closeAVPlay();
+            }
         };
         try {
-            this.deps.avplay.seekTo(milliseconds, () => settled(success), () => settled(error));
+            this.deps.avplay.seekTo(milliseconds, () => onNativeCallback(success), () => onNativeCallback(error));
         } catch {
-            settled(error);
+            finish(error);
         }
+        return settled ? undefined : () => finish();
     }
 
     // --- progress and stop ---
@@ -3511,9 +3544,14 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     private armStartup(attempt: Attempt, transport: number, deadline = this.deps.clock.now() + STARTUP_TIMEOUT_MS): void {
         this.startupDue = deadline;
         this.cancelStartup?.();
+        this.cancelStartup = undefined;
+        if (attempt.hidden || attempt.restoring) return;
         this.cancelStartup = this.deps.clock.schedule(() => {
             this.startupDue = undefined;
             if (transport === this.transport && !attempt.started && !attempt.hidden && attempt.live) {
+                const releaseSeek = this.releaseStartupSeek;
+                this.releaseStartupSeek = undefined;
+                releaseSeek?.();
                 noteAvplay(attempt, "startup_timeout");
                 this.routeFailed(attempt, "avplay_startup_timeout");
             }

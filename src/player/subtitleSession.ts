@@ -17,7 +17,7 @@ import {
     orderedInventory,
     parseAVPlayTextTracks,
     renditionSwitch,
-    sameDirectTransport,
+    sameOverlayTransport,
     selectableSubtitle,
     selectedSubtitle,
     startingDefault,
@@ -569,7 +569,8 @@ export class SubtitleSession {
         decision: Extract<PlaybackDecision, { readonly outcome: "playable" }>,
         isCurrent: () => boolean,
     ): Promise<void> {
-        const currentPlan = this.host.snapshot().plan;
+        const snap = this.host.snapshot();
+        const currentPlan = snap.plan;
         if (currentPlan === undefined) {
             if (decision.plan.effectiveMediaFileId !== plan.effectiveMediaFileId) {
                 this.state = { phase: "idle" };
@@ -594,7 +595,7 @@ export class SubtitleSession {
             this.finishSubtitleReport(decision.plan, decision.serverFeatures, selected);
             return;
         }
-        if (sameDirectTransport(currentPlan, decision.plan, selected)) {
+        if (snap.started && sameOverlayTransport(currentPlan, decision.plan, selected)) {
             await this.host.waitForPendingSeeks(false);
             if (!isCurrent() || this.host.snapshot().plan === undefined) return;
             this.applyKeptSubtitle(decision.plan, decision.serverFeatures);
@@ -701,7 +702,7 @@ export class SubtitleSession {
             this.finishSettlement(false, postSettle, undefined, undefined);
             return;
         }
-        if (current !== undefined && sameDirectTransport(current, next, reported)) {
+        if (current !== undefined && sameOverlayTransport(current, next, reported)) {
             this.applyKeptSubtitle(next, serverFeatures);
             return;
         }

@@ -188,14 +188,33 @@ export function streamRenditionAnswer(plan: PlaybackPlan, id: string | undefined
  * artifact, or a different native embedded selection does not.
  */
 export function sameDirectTransport(current: PlaybackPlan, next: PlaybackPlan, requested?: SelectedTracks): boolean {
-    if (!sameDirectStreamUrl(current.streamUrl, next.streamUrl) || current.delivery !== "original_http" || next.delivery !== "original_http") return false;
-    if (current.effectiveMediaFileId !== next.effectiveMediaFileId || current.streamProtocol !== next.streamProtocol) return false;
+    if (current.delivery !== "original_http") return false;
+    return sameOverlayStream(current, next, requested) && nativeEmbeddedSelection(current) === nativeEmbeddedSelection(next);
+}
+
+/**
+ * Same HLS remux/transcode stream carrying overlay or off subtitles (no HLS rendition switch or native embedded selection).
+ * AVPlay cannot send headers, so a renewed `st` stays on the open stream.
+ */
+export function sameHlsOverlayTransport(current: PlaybackPlan, next: PlaybackPlan, requested?: SelectedTracks): boolean {
+    if ((current.delivery !== "server_remux_hls" && current.delivery !== "server_transcode_hls") || current.streamProtocol !== "hls") return false;
+    if (next.subtitle.hlsRendition !== undefined || next.subtitle.embedded !== undefined) return false;
+    return sameOverlayStream(current, next, requested);
+}
+
+/** True when a track-change decision preserves the active transport and only updates the caption overlay or turns subtitles off. */
+export function sameOverlayTransport(current: PlaybackPlan, next: PlaybackPlan, requested?: SelectedTracks): boolean {
+    return sameDirectTransport(current, next, requested) || sameHlsOverlayTransport(current, next, requested);
+}
+
+function sameOverlayStream(current: PlaybackPlan, next: PlaybackPlan, requested?: SelectedTracks): boolean {
+    if (!sameDirectStreamUrl(current.streamUrl, next.streamUrl)) return false;
+    if (current.delivery !== next.delivery || current.effectiveMediaFileId !== next.effectiveMediaFileId || current.streamProtocol !== next.streamProtocol) return false;
     if (current.timeline.streamOriginSeconds !== next.timeline.streamOriginSeconds || current.timeline.timelineOffsetSeconds !== next.timeline.timelineOffsetSeconds) return false;
     if (!samePlanAudio(current.selectedTracks.audio, next.selectedTracks.audio)) return false;
     if (requestedAudioChanges(current.selectedTracks.audio, requested?.audio)) return false;
     if (current.subtitle.mode === "burn_in" || next.subtitle.mode === "burn_in" || current.subtitle.mode === "unknown" || next.subtitle.mode === "unknown") return false;
     if ((next.subtitle.mode === "render" || next.subtitle.mode === "convert") && next.subtitle.artifact === undefined) return false;
-    if (nativeEmbeddedSelection(current) !== nativeEmbeddedSelection(next)) return false;
     if ((current.recipe !== undefined || next.recipe !== undefined) && !sameRecipe(current.recipe, next.recipe)) return false;
     return true;
 }
@@ -271,7 +290,10 @@ function sameRecipe(left: PlaybackPlan["recipe"], right: PlaybackPlan["recipe"])
         && left.audioCodec === right.audioCodec
         && left.width === right.width
         && left.height === right.height
-        && left.bitrateKbps === right.bitrateKbps;
+        && left.bitrateKbps === right.bitrateKbps
+        && left.frameRate === right.frameRate
+        && left.dynamicRange === right.dynamicRange
+        && left.audioChannels === right.audioChannels;
 }
 
 function sameRenditions(left: PlaybackPlan, right: PlaybackPlan): boolean {
