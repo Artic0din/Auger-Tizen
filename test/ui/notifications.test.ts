@@ -411,4 +411,17 @@ journey("ambiguous write reconciles without rolling back, multi-page foreground 
         async () => tv.fake.paths().includes(`POST /notifications/${id(2)}/read`) && await key(tv, id(2)).getAttribute("data-unread") === "false",
         "queued read replayed after ambiguous bulk failure reload",
     );
+
+    // 5. Starting Mark all read aborts an in-flight snapshot reset so stale reset rows cannot overwrite the bulk result.
+    tv.fake.script("/notifications/unread-count", count(5));
+    tv.fake.script(list, { status: 200, body: { items: [row(10, "episode.available", { series_title: "Stale Reset Row" })], read_cutoff: "stale-reset", page: { has_more: false } } });
+    const heldReset = tv.fake.hold(list, true);
+    await tv.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await tv.eventually(async () => tv.fake.heldReplies > 0, "foreground reset held");
+    tv.fake.script("/notifications/unread-count", count(1));
+    tv.fake.script(list, { status: 200, body: { items: [row(11, "episode.available", { series_title: "Post-Bulk Authoritative" })], read_cutoff: "fresh-post-bulk", page: { has_more: false } } });
+    await key(tv, "mark-all").click();
+    heldReset.release();
+    await tv.page.getByText("Post-Bulk Authoritative", { exact: true }).waitFor();
+    assert.equal(await tv.page.getByText("Stale Reset Row", { exact: true }).count(), 0, "aborted reset cannot overwrite post-bulk state");
 });

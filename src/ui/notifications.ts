@@ -19,6 +19,7 @@ export class NotificationBadge {
     private pending = 0;
     private probeRevision = 0;
     private droppedDuringWrite = false;
+    private droppedFromProbe = false;
     private inFlight: { readonly revision: number; fromProbe: boolean; promise: Promise<void> } | undefined;
     private readonly session: NativeSession;
     private readonly signal: AbortSignal;
@@ -68,9 +69,11 @@ export class NotificationBadge {
                 if (this.signal.aborted) return;
                 if (revision !== this.revision || this.pending) {
                     this.droppedDuringWrite = true;
+                    if (entry.fromProbe) this.droppedFromProbe = true;
                     return;
                 }
                 this.droppedDuringWrite = false;
+                this.droppedFromProbe = false;
                 const previousCount = this.count;
                 this.count = count;
                 this.changed();
@@ -86,10 +89,11 @@ export class NotificationBadge {
 
     beginWrite(): void { this.revision++; this.pending++; }
     endWrite(): void { this.revision++; this.pending--; }
-    consumeDroppedDuringWrite(): boolean {
-        const had = this.droppedDuringWrite;
+    consumeDroppedDuringWrite(): { readonly retry: boolean; readonly fromProbe: boolean } {
+        const result = { retry: this.droppedDuringWrite, fromProbe: this.droppedFromProbe };
         this.droppedDuringWrite = false;
-        return had;
+        this.droppedFromProbe = false;
+        return result;
     }
 }
 
@@ -110,7 +114,7 @@ export class NotificationsInbox {
     private markedThroughAt: number | undefined;
     private reloadNeeded = false;
     private readonly queuedReads: { readonly item: NotificationItem; readonly now: number }[] = [];
-    private readonly deferredReads: { readonly id: string; readonly now: number }[] = [];
+    private readonly deferredReads: { readonly item: NotificationItem; readonly now: number }[] = [];
     private readonly pendingItemReads = new Map<string, number>();
     private readonly optimisticRows = new WeakSet<NotificationItem>();
     private readonly rowCache = new Map<string, { readonly item: FocusItem; timeEl: HTMLElement; contentKey: string; unread: boolean; timeText: string; select: () => void }>();
@@ -130,7 +134,7 @@ export class NotificationsInbox {
             const hasNewer = fromProbe && (count > previousCount || (this.page.nextCursor === undefined && count > loadedUnread));
             if (this.page.readCutoff === undefined || hasNewer) {
                 this.reloadNeeded = true;
-                if (!this.covered && this.writes === 0) {
+                if (!this.covered && this.writes === 0 && (fromProbe || !this.readIsReset)) {
                     this.read?.abort();
                     this.read = undefined;
                     void this.load(true);
@@ -169,7 +173,7 @@ export class NotificationsInbox {
         this.readIsReset = reset;
         const cursor = reset ? undefined : this.page?.nextCursor;
         let nextFocus: FocusTarget | undefined;
-        let loaded = false;
+        let reconciledReset = false;
         this.changed();
         try {
             const page = await this.session.call({ ...api.list(cursor), profileScoped: true, signal: request.signal });
@@ -209,7 +213,7 @@ export class NotificationsInbox {
             }
             this.failure = undefined;
             this.page = { ...page, readCutoff: current ? current.readCutoff : page.readCutoff, items: [...existing, ...added] };
-            loaded = true;
+            reconciledReset = reset;
         } catch (error) {
             if (!request.signal.aborted) this.failure = errorState(error);
         } finally {
@@ -217,17 +221,16 @@ export class NotificationsInbox {
                 this.read = undefined;
                 this.readIsReset = false;
                 this.changed(nextFocus);
-                if (loaded && this.deferredReads.length > 0 && !this.lifetime.signal.aborted) {
-                    const remaining: typeof this.deferredReads = [];
+                if (reconciledReset && this.deferredReads.length > 0 && !this.lifetime.signal.aborted) {
                     for (const queued of this.deferredReads.splice(0)) {
-                        const fresh = this.page?.items.find(row => row.id === queued.id);
+                        const fresh = this.page?.items.find(row => row.id === queued.item.id);
                         if (fresh) {
                             if (fresh.readAt === undefined) void this.mark(fresh, queued.now);
-                        } else if (this.page?.nextCursor !== undefined) {
-                            remaining.push(queued);
+                        } else {
+                            // Persist older-page selections without waiting for the viewer to paginate back.
+                            void this.mark(queued.item, queued.now);
                         }
                     }
-                    this.deferredReads.push(...remaining);
                 }
             }
         }
@@ -249,7 +252,8 @@ export class NotificationsInbox {
             this.readIsReset = false;
             this.reloadNeeded = true;
         }
-        const decrement = item && this.badge.count > 0 ? 1 : 0;
+        const onCurrentPage = item !== undefined && page.items.includes(item);
+        const decrement = onCurrentPage && this.badge.count > 0 ? 1 : 0;
         this.writes++;
         this.badge.beginWrite();
         this.writeFailure = undefined;
@@ -314,23 +318,24 @@ export class NotificationsInbox {
                 if (wasBulk && !bulkSucceeded && pendingReads.length > 0) {
                     if (ambiguousFailure || this.reloadNeeded) {
                         for (const queued of pendingReads) {
-                            if (!this.deferredReads.some(entry => entry.id === queued.item.id)) {
-                                this.deferredReads.push({ id: queued.item.id, now: queued.now });
+                            if (!this.deferredReads.some(entry => entry.item.id === queued.item.id)) {
+                                this.deferredReads.push(queued);
                             }
                         }
                     } else {
                         for (const queued of pendingReads) void this.mark(queued.item, queued.now);
                     }
                 }
+                const dropped = this.writes === 0 ? this.badge.consumeDroppedDuringWrite() : { retry: false, fromProbe: false };
                 if (this.writes === 0 && (ambiguousFailure || this.reloadNeeded)) {
-                    void this.badge.refresh();
+                    void this.badge.refresh(dropped.fromProbe);
                     if (!this.covered) {
                         this.read?.abort();
                         this.read = undefined;
                         void this.load(true);
                     }
-                } else if (bulkSucceeded || (this.writes === 0 && this.badge.consumeDroppedDuringWrite())) {
-                    void this.badge.refresh();
+                } else if (bulkSucceeded || dropped.retry || (item && !onCurrentPage && this.writes === 0)) {
+                    void this.badge.refresh(dropped.fromProbe);
                 }
             }
         }
