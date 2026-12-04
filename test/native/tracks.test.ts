@@ -4475,3 +4475,157 @@ test("#874 subtitles Off reports nothing drawn, no load and no cue count", async
     const record = publicMediaEvidence(evidence);
     assert.deepEqual(record.s, { mode: "off", via: "none", ld: "not_needed", sec: false });
 });
+
+function hlsOverlayShape(
+    delivery: "server_remux_hls" | "server_transcode_hls",
+    st: string,
+    overrides: Partial<NonNullable<Rig["server"]["next"][number]>> = {},
+) {
+    return {
+        delivery,
+        protocol: "hls",
+        container: "hls",
+        url: (id: string) => `/api/v2/stream/${id}/master.m3u8?st=${st}`,
+        timeline: {
+            source_start_seconds: 115,
+            stream_origin_seconds: 0,
+            player_start_seconds: 115,
+            timeline_offset_seconds: 0,
+        },
+        ...overrides,
+    };
+}
+
+for (const delivery of ["server_remux_hls", "server_transcode_hls"] as const) {
+    test(`downloading an overlay subtitle during ${delivery} keeps AVPlay open and renders cues (#1089)`, async () => {
+        const r = await rig();
+        try {
+            r.server.next.push(hlsOverlayShape(delivery, "s1"));
+            const id = await playMovie(r, { ...MOVIE, startSeconds: 115 });
+            assert.equal(r.avplay.positionMs, 115000);
+
+            r.h.fake.script("/subtitles/providers/status", { status: 200, body: { schema_version: 1, enabled: true, providers: ["opensubtitles"], revision: "r", state: "available", allowed: true } });
+            r.h.fake.script("/settings/contract", { status: 200, body: { option_sets: { playback_subtitle_languages: { options: [{ value: "en", label: "English" }] } } } });
+            r.h.fake.script("/subtitles/search", { status: 200, body: { results: [{ id: "opaque-result", provider: "opensubtitles", language: "en", release_name: "Example.Release", format: "srt", score: 82, downloads: 12, hearing_impaired: false }], warnings: [] } });
+            r.h.fake.script("/subtitles/download", { status: 200, body: { subtitle: { id: "7", media_file_id: "42", provider: "opensubtitles", language: "en", format: "srt", release_name: "Example.Release", score: 82, hearing_impaired: false, created_at: "2026-01-02T03:04:05.678Z" } } });
+
+            r.controller.subtitleTool({ kind: "search-open" });
+            await settle(r);
+            r.controller.subtitleTool({ kind: "search-language", code: "en" });
+            await settle(r);
+
+            const file = r.server.files.get("42");
+            assert.ok(file !== undefined);
+            const lastIndex = file.inventory.length - 1;
+            r.server.files.set("42", {
+                ...file,
+                inventory: file.inventory.map((entry, index) => index === lastIndex ? { ...entry, sync_key: "stored-7" } : entry),
+            });
+            r.h.fake.script("/captions?token=dl7", { status: 200, text: "WEBVTT\n\n01:50.000 --> 02:10.000\nDownloaded HLS line" });
+            r.server.next.push(
+                hlsOverlayShape(delivery, "s1"),
+                hlsOverlayShape(delivery, "s1", {
+                    subtitle: 4,
+                    subtitleArtifact: { url: `${r.h.fake.origin}/api/v2/captions?token=dl7`, format: "vtt", timing_origin_seconds: 0 },
+                }),
+            );
+
+            const callsBefore = r.avplay.calls.length;
+            const urlsBefore = r.avplay.urls.length;
+            r.controller.subtitleTool({ kind: "search-download", key: "opensubtitles:opaque-result" });
+            for (let step = 0; step < 8; step++) await r.h.clock.advance(0);
+
+            assert.equal(r.avplay.urls.length, urlsBefore, "no stream reopen across stored refresh and selection");
+            assert.equal(
+                r.avplay.calls.slice(callsBefore).some(call => call === "close" || call.startsWith("open ") || call === "prepareAsync" || call.startsWith("seekTo ")),
+                false,
+                `unexpected transport restart calls: ${r.avplay.calls.slice(callsBefore).join(", ")}`,
+            );
+            assert.equal(r.avplay.state, "PLAYING");
+            assert.equal(tracks(r).selectedSubtitleId, "file:42:subtitle:4");
+            const view = last(r.views);
+            assert.ok(view.phase === "playing");
+            assert.equal(view.captions?.text, "Downloaded HLS line");
+            assert.ok(r.server.sessions.get(id) !== undefined);
+        } finally { r.controller.destroy(); }
+    });
+}
+
+test("switching overlay tracks and Off on HLS keeps AVPlay open without reopening (#1089)", async () => {
+    const r = await rig();
+    try {
+        r.h.fake.script("/captions?token=en", { status: 200, text: "WEBVTT\n\n01:50.000 --> 02:10.000\nEnglish HLS" });
+        r.h.fake.script("/captions?token=fr", { status: 200, text: "WEBVTT\n\n01:50.000 --> 02:10.000\nFrench HLS" });
+        r.server.next.push(hlsOverlayShape("server_remux_hls", "s1", {
+            subtitle: 0,
+            subtitleArtifact: { url: `${r.h.fake.origin}/api/v2/captions?token=en`, format: "vtt", timing_origin_seconds: 0 },
+        }));
+        await playMovie(r, { ...MOVIE, startSeconds: 115 });
+
+        const callsBefore = r.avplay.calls.length;
+        const urlsBefore = r.avplay.urls.length;
+
+        r.server.next.push(
+            hlsOverlayShape("server_remux_hls", "s1", {
+                subtitle: 1,
+                subtitleArtifact: { url: `${r.h.fake.origin}/api/v2/captions?token=fr`, format: "vtt", timing_origin_seconds: 0 },
+            }),
+            hlsOverlayShape("server_remux_hls", "s1", { clearSubtitle: true }),
+        );
+
+        r.controller.selectSubtitle("file:42:subtitle:1");
+        await settle(r);
+        let view = last(r.views);
+        assert.ok(view.phase === "playing");
+        assert.equal(view.captions?.text, "French HLS");
+        assert.equal(tracks(r).selectedSubtitleId, "file:42:subtitle:1");
+
+        r.controller.selectSubtitle(undefined);
+        await settle(r);
+        view = last(r.views);
+        assert.ok(view.phase === "playing");
+        assert.equal(view.captions?.text ?? "", "");
+        assert.equal(tracks(r).selectedSubtitleId, undefined);
+        assert.equal(r.avplay.urls.length, urlsBefore);
+        assert.equal(
+            r.avplay.calls.slice(callsBefore).some(call => call === "close" || call.startsWith("open ") || call === "prepareAsync" || call.startsWith("seekTo ")),
+            false,
+        );
+        r.avplay.listener?.onerror("PLAYER_ERROR_NOT_SUPPORTED_FORMAT");
+        assert.equal(r.controller.incidentTrace()?.first?.stage, "playing");
+    } finally { r.controller.destroy(); }
+});
+
+test("HLS overlay replans still reopen when URL, delivery, timeline, recipe, or burn-in changes (#1089)", async () => {
+    type CaseShape = Partial<NonNullable<Rig["server"]["next"][number]>> & { readonly burnIn?: boolean };
+    const cases: readonly [string, CaseShape][] = [
+        ["url path", { url: (id: string) => `/api/v2/stream/${id}/variant.m3u8?st=s1` }],
+        ["renewed st", { url: (id: string) => `/api/v2/stream/${id}/master.m3u8?st=s2` }],
+        ["non-st query", { url: (id: string) => `/api/v2/stream/${id}/master.m3u8?st=s1&v=2` }],
+        ["delivery", { delivery: "server_transcode_hls" }],
+        ["timeline", { timeline: { source_start_seconds: 115, stream_origin_seconds: 110, player_start_seconds: 5, timeline_offset_seconds: 110 } }],
+        ["recipe", { recipeKbps: 4000 }],
+        ["burn_in", { burnIn: true }],
+    ];
+
+    for (const [label, { burnIn, ...override }] of cases) {
+        const r = await rig();
+        try {
+            r.server.next.push(hlsOverlayShape("server_remux_hls", "s1"));
+            await playMovie(r, { ...MOVIE, startSeconds: 115 });
+            const urlsBefore = r.avplay.urls.length;
+            const replanShape = hlsOverlayShape("server_remux_hls", "s1", {
+                subtitle: 1,
+                ...(burnIn === true ? {} : { subtitleArtifact: { url: `${r.h.fake.origin}/api/v2/captions?token=fr`, format: "vtt", timing_origin_seconds: 0 } }),
+                ...override,
+            });
+            r.h.fake.script("/captions?token=fr", { status: 200, text: "WEBVTT\n\n01:50.000 --> 02:10.000\nFrench HLS" });
+            r.server.next.push(replanShape);
+
+            r.controller.selectSubtitle("file:42:subtitle:1");
+            await settle(r);
+            assert.equal(r.avplay.urls.length, urlsBefore + 1, `${label}: expected reopen`);
+            assert.equal(r.avplay.state, "IDLE", `${label}: replacement waiting on prepareAsync`);
+        } finally { r.controller.destroy(); }
+    }
+});

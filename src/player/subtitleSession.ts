@@ -11,13 +11,14 @@ import type { LiveStats } from "./playerHUD.ts";
 import { CAPTION_FAILED, SubtitleCaptions, SUBTITLE_REFETCH_DELAYS_MS, downloadSubtitle, type CaptionsOverlayView } from "./subtitleCaptions.ts";
 import { SubtitleTools } from "./subtitleTools.ts";
 import {
+    captionKeyOf,
     inStreamCandidate,
     keepsHlsTransport,
     loadsEmbeddedFile,
     orderedInventory,
     parseAVPlayTextTracks,
     renditionSwitch,
-    sameDirectTransport,
+    sameOverlayTransport,
     selectableSubtitle,
     selectedSubtitle,
     startingDefault,
@@ -569,7 +570,8 @@ export class SubtitleSession {
         decision: Extract<PlaybackDecision, { readonly outcome: "playable" }>,
         isCurrent: () => boolean,
     ): Promise<void> {
-        const currentPlan = this.host.snapshot().plan;
+        const snap = this.host.snapshot();
+        const currentPlan = snap.plan;
         if (currentPlan === undefined) {
             if (decision.plan.effectiveMediaFileId !== plan.effectiveMediaFileId) {
                 this.state = { phase: "idle" };
@@ -594,11 +596,10 @@ export class SubtitleSession {
             this.finishSubtitleReport(decision.plan, decision.serverFeatures, selected);
             return;
         }
-        if (sameDirectTransport(currentPlan, decision.plan, selected)) {
+        if (snap.started && sameOverlayTransport(currentPlan, decision.plan, selected)) {
             await this.host.waitForPendingSeeks(false);
             if (!isCurrent() || this.host.snapshot().plan === undefined) return;
-            this.applyKeptSubtitle(decision.plan, decision.serverFeatures);
-            return;
+            if (this.applyKeptSubtitle(decision.plan, decision.serverFeatures)) return;
         }
         if (this.state.phase === "direct_embedded_switching") {
             await this.host.waitForPendingSeeks(true);
@@ -701,11 +702,14 @@ export class SubtitleSession {
             this.finishSettlement(false, postSettle, undefined, undefined);
             return;
         }
-        if (current !== undefined && sameDirectTransport(current, next, reported)) {
-            this.applyKeptSubtitle(next, serverFeatures);
+        if (current !== undefined && sameOverlayTransport(current, next, reported) && this.applyKeptSubtitle(next, serverFeatures)) {
             return;
         }
         this.state = { phase: "idle" };
+        if (state.endedWhileOut) {
+            this.host.settleSwitch(false, { kind: "complete_stream" });
+            return;
+        }
         this.host.adoptPlan(next, serverFeatures, false);
     }
 
@@ -744,17 +748,21 @@ export class SubtitleSession {
         void this.executeReplan(next, selected, "hls_reporting");
     }
 
-    private applyKeptSubtitle(next: PlaybackPlan, serverFeatures: readonly string[]): void {
+    private applyKeptSubtitle(next: PlaybackPlan, serverFeatures: readonly string[]): boolean {
+        const snap = this.host.snapshot();
+        const hadActiveNative = this.activeNativeOverride()?.id !== undefined;
+        const silenced = this.host.nativeText.setSilentSubtitle(true);
+        if (hadActiveNative && !silenced && (!(snap.hidden || snap.restoring) || captionKeyOf(next) === undefined)) return false;
         const prev = this.state;
         const pendingPick = this.extractPendingPick();
         const pendingStored = this.extractPendingStored();
         const postSettle = this.postSettleOf(prev);
-        this.host.nativeText.setSilentSubtitle(true);
         this.rememberKeptPlan(next, serverFeatures);
         const keptInventory = postSettle.kind !== "complete_stream";
         if (!keptInventory) this.tools.notifyDroppedStored(pendingStored);
         this.state = { phase: "idle" };
         this.finishSettlement(prev.phase === "direct_embedded_switching", postSettle, pendingPick, keptInventory ? pendingStored : undefined);
+        return true;
     }
 
     private rememberKeptPlan(plan: PlaybackPlan, serverFeatures: readonly string[]): void {
