@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.29.1] - 2026-12-04
+
+### Fixes
+
+- **Playback**: Keep HLS stream on overlay subtitle updates and bound start seek timeout ([#1090](https://github.com/Artic0din/Auger-Tizen/pull/1090), [`861e744f`](https://github.com/Artic0din/Auger-Tizen/commit/861e744f))
+
 ## [0.29.0] - 2026-12-04
 
 ### Features
