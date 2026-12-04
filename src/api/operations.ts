@@ -67,6 +67,7 @@ import { markerOperations } from "./markerOperations.ts";
 import { bandwidthProbeOperations } from "./bandwidthProbeOperations.ts";
 import { audiobookOperations } from "./audiobookOperations.ts";
 import { eventsOperations } from "./eventsOperations.ts";
+import { playbackControlOperations } from "./playbackControlOperations.ts";
 
 type Spec<T> = RequestSpec<T>;
 
@@ -109,6 +110,7 @@ export const operations = {
     ...audiobookOperations,
     ...bandwidthProbeOperations,
     ...eventsOperations,
+    ...playbackControlOperations,
     ...recommendationOperations,
     ...ratingOperations,
     ...profileSectionOperations,

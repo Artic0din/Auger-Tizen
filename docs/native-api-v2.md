@@ -469,7 +469,16 @@ All are Bearer plus Profile, with refresh replay left at its default.
 | stopPlayback | `DELETE /playback/{sessionId}` with a JSON body | never |
 | getPlaybackConnection | `GET /playback/connection` | safe |
 | resetPlaybackLearnedLimit | `DELETE /playback/connection/learned-limit` | never |
+| playbackControlCapabilities | `GET /playback/sessions/control/capabilities` | safe |
+| playbackControlTicket | `POST /playback/sessions/{sessionId}/control/ws-ticket` | never |
 | playback defaults | `GET /settings/values/effective?keys=...` | safe |
+
+Active video playback sessions connect to `GET /playback/sessions/{sessionId}/control/ws` (`src/player/playbackControlSocket.ts`) offering subprotocols `["silo.playback-control.v2", "silo.ticket.<ticket>"]` after minting a single-use ticket with `installation_id`.
+On open the client sends `hello` advertising `pause`, `unpause`, `play_pause`, `seek`, `stop`, `terminate`, `display_message`, `server_restarting`, and `server_shutting_down` (omitting `set_volume`).
+Incoming commands are deduplicated by `command_id` across in-flight commands and the last 256 settled IDs for the attached session, acknowledged with `ack`, executed on `PlaybackController`, and answered with `result` (`completed` or `rejected`).
+While a Watch Party owns transport, `pause`, `unpause`, `play_pause`, and `seek` return `rejected`, while admin and server commands (`stop`, `terminate`, `display_message`, `server_restarting`, `server_shutting_down`) still run.
+Close codes `4001` (`access_changed`) and `4003` (`lifetime_ended`) mint a fresh ticket under active Profile Authority; `4002` (`credential_invalid`) and HTTP `410` stop reconnecting for that session (`playback_session_paused_timeout` surfaces the paused-timeout error); `4004` and `503` `Retry-After` reconnect with bounded backoff.
+Companion phone LAN "Play on TV" discovery (`_silocast._tcp` mDNS and inbound TLS-PSK TCP server) is platform-blocked on Tizen `.wgt` under Auger's privilege ceiling.
 
 Gating (`src/player/controller.ts`): playback proceeds only when the capability answer has `state` available, `allowed`, protocol version 3 in `protocol_versions`, an `installation_id`, and an active profile.
 Otherwise the player fails with "unavailable".
