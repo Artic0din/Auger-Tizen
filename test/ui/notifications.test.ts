@@ -424,4 +424,19 @@ journey("ambiguous write reconciles without rolling back, multi-page foreground 
     heldReset.release();
     await tv.page.getByText("Post-Bulk Authoritative", { exact: true }).waitFor();
     assert.equal(await tv.page.getByText("Stale Reset Row", { exact: true }).count(), 0, "aborted reset cannot overwrite post-bulk state");
+
+    // 6. A foreground probe count dropped during a pending single-read write retains probe provenance on retry and reloads a multi-page inbox.
+    await tv.remote(10009);
+    await enter(tv, page([row(20, "request.fulfilled"), row(21, "webhook.auto_disabled")], cursor));
+    const heldRead = tv.fake.hold(`/notifications/${id(20)}/read`);
+    await key(tv, id(20)).click();
+    await tv.eventually(async () => tv.fake.heldReplies > 0, "single-read held");
+    tv.fake.script("/notifications/unread-count", count(6), count(6));
+    tv.fake.script(list, page([row(22, "episode.available", { series_title: "Dropped Probe Arrival" }), row(20, "request.fulfilled", { read_at: "2026-01-02T03:06:00Z" })], cursor));
+    const countBeforeDrop = tv.fake.requests.filter(r => r.path === "/notifications/unread-count").length;
+    await tv.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await tv.eventually(async () => tv.fake.requests.filter(r => r.path === "/notifications/unread-count").length > countBeforeDrop, "foreground probe count dropped during write");
+    await afterPaint(tv);
+    heldRead.release();
+    await tv.page.getByText("Dropped Probe Arrival", { exact: true }).waitFor();
 });

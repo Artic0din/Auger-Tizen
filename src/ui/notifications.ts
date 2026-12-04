@@ -68,6 +68,13 @@ export class NotificationBadge {
                 const count = await this.session.call({ ...api.unreadCount(), profileScoped: true, signal: this.signal });
                 if (this.signal.aborted) return;
                 if (revision !== this.revision || this.pending) {
+                    if (this.pending === 0) {
+                        this.droppedDuringWrite = false;
+                        this.droppedFromProbe = false;
+                        if (this.inFlight?.revision === revision) this.inFlight = undefined;
+                        void this.refresh(entry.fromProbe);
+                        return;
+                    }
                     this.droppedDuringWrite = true;
                     if (entry.fromProbe) this.droppedFromProbe = true;
                     return;
@@ -113,9 +120,12 @@ export class NotificationsInbox {
     private covered = false;
     private markedThroughAt: number | undefined;
     private reloadNeeded = false;
+    private recheckAfterReset = false;
+    private badgeRefreshNeeded = false;
     private readonly queuedReads: { readonly item: NotificationItem; readonly now: number }[] = [];
     private readonly deferredReads: { readonly item: NotificationItem; readonly now: number }[] = [];
     private readonly pendingItemReads = new Map<string, number>();
+    private readonly completedItemReads = new Map<string, number>();
     private readonly optimisticRows = new WeakSet<NotificationItem>();
     private readonly rowCache = new Map<string, { readonly item: FocusItem; timeEl: HTMLElement; contentKey: string; unread: boolean; timeText: string; select: () => void }>();
     private readonly rowsNode = el("div", "inbox-rows");
@@ -134,10 +144,14 @@ export class NotificationsInbox {
             const hasNewer = fromProbe && (count > previousCount || (this.page.nextCursor === undefined && count > loadedUnread));
             if (this.page.readCutoff === undefined || hasNewer) {
                 this.reloadNeeded = true;
-                if (!this.covered && this.writes === 0 && (fromProbe || !this.readIsReset)) {
-                    this.read?.abort();
-                    this.read = undefined;
-                    void this.load(true);
+                if (!this.covered && this.writes === 0) {
+                    if (fromProbe || !this.readIsReset) {
+                        this.read?.abort();
+                        this.read = undefined;
+                        void this.load(true);
+                    } else {
+                        this.recheckAfterReset = true;
+                    }
                 }
             }
         });
@@ -163,6 +177,7 @@ export class NotificationsInbox {
         this.queuedReads.length = 0;
         this.deferredReads.length = 0;
         this.pendingItemReads.clear();
+        this.completedItemReads.clear();
         this.lifetime.abort();
     }
 
@@ -189,10 +204,15 @@ export class NotificationsInbox {
             for (const row of page.items) {
                 if (known.has(row.id)) continue;
                 known.add(row.id);
-                const pendingAt = this.pendingItemReads.get(row.id);
-                if (pendingAt !== undefined && row.readAt === undefined) {
-                    row.readAt = pendingAt;
-                    this.optimisticRows.add(row);
+                const completedAt = this.completedItemReads.get(row.id);
+                if (completedAt !== undefined) {
+                    row.readAt ??= completedAt;
+                } else {
+                    const pendingAt = this.pendingItemReads.get(row.id);
+                    if (pendingAt !== undefined && row.readAt === undefined) {
+                        row.readAt = pendingAt;
+                        this.optimisticRows.add(row);
+                    }
                 }
                 added.push(row);
             }
@@ -221,6 +241,8 @@ export class NotificationsInbox {
                 this.read = undefined;
                 this.readIsReset = false;
                 this.changed(nextFocus);
+                const recheck = reconciledReset && this.recheckAfterReset;
+                if (reconciledReset) this.recheckAfterReset = false;
                 if (reconciledReset && this.deferredReads.length > 0 && !this.lifetime.signal.aborted) {
                     for (const queued of this.deferredReads.splice(0)) {
                         const fresh = this.page?.items.find(row => row.id === queued.item.id);
@@ -230,6 +252,13 @@ export class NotificationsInbox {
                             // Persist older-page selections without waiting for the viewer to paginate back.
                             void this.mark(queued.item, queued.now);
                         }
+                    }
+                }
+                if (recheck && !this.covered && this.writes === 0 && !this.lifetime.signal.aborted && this.page !== undefined) {
+                    const loadedUnread = this.page.items.filter(row => row.readAt === undefined).length;
+                    if (this.badge.count > loadedUnread && this.page.nextCursor === undefined) {
+                        this.reloadNeeded = true;
+                        void this.load(true);
                     }
                 }
             }
@@ -269,7 +298,9 @@ export class NotificationsInbox {
         try {
             const operation = item ? api.markRead(item.id) : api.markAllRead(page.readCutoff!);
             await this.session.call({ ...operation, profileScoped: true, replayAfterRefresh: false, signal: this.lifetime.signal });
-            if (!item && !this.lifetime.signal.aborted) {
+            if (item) {
+                this.completedItemReads.set(item.id, now);
+            } else if (!this.lifetime.signal.aborted) {
                 bulkSucceeded = true;
                 this.markedThroughAt = now;
                 for (const row of this.page?.items ?? []) row.readAt ??= now;
@@ -326,7 +357,10 @@ export class NotificationsInbox {
                         for (const queued of pendingReads) void this.mark(queued.item, queued.now);
                     }
                 }
+                if (item && !onCurrentPage) this.badgeRefreshNeeded = true;
                 const dropped = this.writes === 0 ? this.badge.consumeDroppedDuringWrite() : { retry: false, fromProbe: false };
+                const needBadge = this.writes === 0 && this.badgeRefreshNeeded;
+                if (needBadge) this.badgeRefreshNeeded = false;
                 if (this.writes === 0 && (ambiguousFailure || this.reloadNeeded)) {
                     void this.badge.refresh(dropped.fromProbe);
                     if (!this.covered) {
@@ -334,7 +368,7 @@ export class NotificationsInbox {
                         this.read = undefined;
                         void this.load(true);
                     }
-                } else if (bulkSucceeded || dropped.retry || (item && !onCurrentPage && this.writes === 0)) {
+                } else if (bulkSucceeded || dropped.retry || needBadge) {
                     void this.badge.refresh(dropped.fromProbe);
                 }
             }
