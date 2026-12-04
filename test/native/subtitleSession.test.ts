@@ -1350,3 +1350,31 @@ test("finishSubtitleReport reopens instead of keeping when silencing an active n
         } finally { session.destroy(); }
     }
 });
+
+test("finishSubtitleReport completes stream without adopting when ended during report and native silence fails (#1089)", async () => {
+    const { h, clock, host, session, profileId } = await rig();
+    try {
+        const current = makeHlsPlan(h.fake.origin, undefined, "off");
+        const next = makeHlsPlan(h.fake.origin, undefined, "off");
+        host.plan = current;
+        session.onPlanAdopted(current, profileId);
+        await flush(clock);
+
+        let resolveReport: (() => void) | undefined;
+        host.nextReplans.push(() => new Promise((resolve) => {
+            resolveReport = () => resolve({ outcome: "playable", sessionId: host.sessionId, plan: next, serverFeatures: [] });
+        }));
+        session.selectSubtitle("file:42:subtitle:0");
+        await flush(clock);
+        assert.ok(resolveReport !== undefined);
+
+        assert.equal(session.onStreamCompleted(), "deferred");
+        host.refuseSetSilent = true;
+        resolveReport();
+        await flush(clock);
+
+        assert.equal(host.keptPlans.length, 0);
+        assert.equal(host.adoptedPlans.length, 0);
+        assert.deepEqual(host.settled[host.settled.length - 1], { keepBusyIfSeeking: false, postSettle: { kind: "complete_stream" } });
+    } finally { session.destroy(); }
+});
