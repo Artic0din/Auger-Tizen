@@ -78,7 +78,7 @@ What this establishes:
   `playlistUnreadable` reads only the master and the first video variant, so it does not catch this.
 - A long copy remux plays on AVPlay when the plan carries no subtitle rendition.
 - Without the rendition features the server sends an HLS plan's text track as an artifact, and the app's overlay draws it.
-  Choosing, changing or turning off a text track on HLS then replans and reopens the stream.
+  Choosing, changing or turning off an overlay text track on HLS keeps the open AVPlay stream when the server preserves the exact HLS stream URL (including `st`), `expires_at`, delivery, file, timeline origin/offset, recipe and audio track without native rendition/embedded or burn-in mode, and reopens AVPlay otherwise (the 29 Nov 2026 run on 0.14.17 reopened the stream before this overlay reuse landed).
 - One earlier run with a subtitle on ended after about 4 minutes.
   The server log shows normal playlist polls and segment reads up to that second, no stop request, and the app cold-starting 20 seconds later with no navigation after it.
   Whether the app crashed or was closed from the remote is not known, and the next run did not repeat it.

@@ -1083,12 +1083,10 @@ for (const delivery of ["server_remux_hls", "server_transcode_hls"] as const) {
             });
             const refreshedPlan = makeHlsOverlayPlan(h.fake.origin, delivery, {
                 planId: "plan-refresh",
-                streamUrl: `${h.fake.origin}/api/v2/stream/sess-1/master.m3u8?st=tok2`,
                 subtitle: { ...plan.subtitle, inventory: [...plan.subtitle.inventory, dlTrack] },
             });
             const activatedPlan = makeHlsOverlayPlan(h.fake.origin, delivery, {
                 planId: "plan-dl",
-                streamUrl: `${h.fake.origin}/api/v2/stream/sess-1/master.m3u8?st=tok3`,
                 selectedTracks: { audio: { id: "file:42:audio:0", index: 0 }, subtitle: { id: dlTrack.trackId } },
                 subtitle: {
                     mode: "render",
@@ -1147,12 +1145,10 @@ test("HLS keeps the open transport across AI subtitle refresh, overlay switching
         });
         const refreshedPlan = makeHlsOverlayPlan(h.fake.origin, "server_remux_hls", {
             planId: "plan-ai-refresh",
-            streamUrl: `${h.fake.origin}/api/v2/stream/sess-1/master.m3u8?st=tok2`,
             subtitle: { ...plan.subtitle, inventory: [...plan.subtitle.inventory, aiTrack] },
         });
         const aiSelectedPlan = makeHlsOverlayPlan(h.fake.origin, "server_remux_hls", {
             planId: "plan-ai-on",
-            streamUrl: `${h.fake.origin}/api/v2/stream/sess-1/master.m3u8?st=tok3`,
             selectedTracks: { audio: { id: "file:42:audio:0", index: 0 }, subtitle: { id: aiTrack.trackId } },
             subtitle: {
                 mode: "render",
@@ -1165,7 +1161,6 @@ test("HLS keeps the open transport across AI subtitle refresh, overlay switching
         });
         const frSelectedPlan = makeHlsOverlayPlan(h.fake.origin, "server_remux_hls", {
             planId: "plan-fr-on",
-            streamUrl: `${h.fake.origin}/api/v2/stream/sess-1/master.m3u8?st=tok4`,
             selectedTracks: { audio: { id: "file:42:audio:0", index: 0 }, subtitle: { id: "file:42:subtitle:1" } },
             subtitle: {
                 mode: "render",
@@ -1178,7 +1173,6 @@ test("HLS keeps the open transport across AI subtitle refresh, overlay switching
         });
         const offPlan = makeHlsOverlayPlan(h.fake.origin, "server_remux_hls", {
             planId: "plan-off",
-            streamUrl: `${h.fake.origin}/api/v2/stream/sess-1/master.m3u8?st=tok5`,
             subtitle: {
                 mode: "off",
                 trackId: undefined,
@@ -1225,15 +1219,18 @@ test("HLS overlay subtitle replans reopen when stream, timeline, recipe, audio, 
     };
     const overlayReply = (overrides: Partial<PlaybackPlan>): PlaybackPlan => makeHlsOverlayPlan(origin, "server_remux_hls", {
         planId: "plan-next",
-        streamUrl: `${origin}/api/v2/stream/sess-1/master.m3u8?st=tok2`,
+        streamUrl: `${origin}/api/v2/stream/sess-1/master.m3u8?st=tok1`,
         selectedTracks: { audio: { id: "file:42:audio:0", index: 0 }, subtitle: { id: "file:42:subtitle:0" } },
         subtitle: overlaySubtitle,
         ...overrides,
     });
 
     const reopenCases: readonly [string, PlaybackPlan, PlaybackPlan][] = [
-        ["path changed", base, overlayReply({ streamUrl: `${origin}/api/v2/stream/sess-1/other.m3u8?st=tok2` })],
-        ["non-st query changed", base, overlayReply({ streamUrl: `${origin}/api/v2/stream/sess-1/master.m3u8?st=tok2&v=2` })],
+        ["path changed", base, overlayReply({ streamUrl: `${origin}/api/v2/stream/sess-1/other.m3u8?st=tok1` })],
+        ["st renewed on HLS", base, overlayReply({ streamUrl: `${origin}/api/v2/stream/sess-1/master.m3u8?st=tok2` })],
+        ["non-st query changed", base, overlayReply({ streamUrl: `${origin}/api/v2/stream/sess-1/master.m3u8?st=tok1&v=2` })],
+        ["expiresAt changed", base, overlayReply({ expiresAt: "2030-01-02T00:00:00Z" })],
+        ["expiresAt missing", base, overlayReply({ expiresAt: undefined })],
         ["delivery changed", base, overlayReply({ delivery: "server_transcode_hls" })],
         ["file changed", base, overlayReply({ effectiveMediaFileId: "43" })],
         ["streamOriginSeconds changed", base, overlayReply({ timeline: { ...base.timeline, streamOriginSeconds: 120 } })],
@@ -1248,6 +1245,9 @@ test("HLS overlay subtitle replans reopen when stream, timeline, recipe, audio, 
         ["target mode is unknown", base, overlayReply({ subtitle: { ...overlaySubtitle, mode: "unknown" } })],
         ["render without artifact", base, overlayReply({ subtitle: { ...overlaySubtitle, mode: "render", artifact: undefined } })],
         ["target hlsRendition present", base, overlayReply({ subtitle: { ...overlaySubtitle, hlsRendition: { groupId: "subs", name: "English", format: "vtt", index: 1 } } })],
+        ["current hlsRendition to Off", makeHlsOverlayPlan(origin, "server_remux_hls", { subtitle: { ...overlaySubtitle, artifact: undefined, hlsRendition: { groupId: "subs", name: "English", format: "vtt", index: 1 } } }), makeHlsOverlayPlan(origin, "server_remux_hls", { planId: "plan-off", subtitle: { ...base.subtitle, mode: "off", trackId: undefined, artifact: undefined, hlsRendition: undefined } })],
+        ["current hlsRendition to overlay", makeHlsOverlayPlan(origin, "server_remux_hls", { selectedTracks: { audio: { id: "file:42:audio:0", index: 0 }, subtitle: { id: "file:42:subtitle:1" } }, subtitle: { ...overlaySubtitle, trackId: "file:42:subtitle:1", artifact: undefined, hlsRendition: { groupId: "subs", name: "French", format: "vtt", index: 2 } } }), overlayReply({})],
+        ["current embedded to overlay", makeHlsOverlayPlan(origin, "server_remux_hls", { selectedTracks: { audio: { id: "file:42:audio:0", index: 0 }, subtitle: { id: "file:42:subtitle:1" } }, subtitle: { ...overlaySubtitle, trackId: "file:42:subtitle:1", artifact: undefined, embedded: { streamIndex: 2 } } }), overlayReply({})],
     ];
 
     for (const [label, current, next] of reopenCases) {
@@ -1265,4 +1265,88 @@ test("HLS overlay subtitle replans reopen when stream, timeline, recipe, audio, 
     }
 
     assert.equal(sameOverlayTransport(base, overlayReply({}), { audio: { id: "file:42:audio:1" }, subtitle: { id: "file:42:subtitle:0" } }), false, "requested audio change forces reopen");
+});
+
+test("pre-start same-transport replan adopts replacement plan instead of keeping when snap.started is false (#1089)", async () => {
+    const { h, clock, host, session, profileId } = await rig();
+    try {
+        const current = makeHlsOverlayPlan(h.fake.origin, "server_remux_hls");
+        const next = makeHlsOverlayPlan(h.fake.origin, "server_remux_hls", {
+            planId: "plan-next",
+            selectedTracks: { audio: { id: "file:42:audio:0", index: 0 }, subtitle: { id: "file:42:subtitle:0" } },
+            subtitle: {
+                ...current.subtitle,
+                mode: "render",
+                trackId: "file:42:subtitle:0",
+                artifact: { url: `${h.fake.origin}/api/v2/captions/en.vtt?token=synthetic`, format: "vtt", origin: 0 },
+            },
+        });
+        host.plan = current;
+        session.onPlanAdopted(current, profileId);
+        await flush(clock);
+        let releaseReplan: (() => void) | undefined;
+        host.nextReplans.push(() => new Promise((resolve) => {
+            releaseReplan = () => resolve({ outcome: "playable", sessionId: host.sessionId, plan: next, serverFeatures: [] });
+        }));
+        session.selectSubtitle("file:42:subtitle:0");
+        await flush(clock);
+        assert.ok(releaseReplan !== undefined);
+        host.started = false;
+        releaseReplan();
+        await flush(clock);
+        assert.equal(host.keptPlans.length, 0, "must not keep stream while playback has not started");
+        assert.equal(host.adoptedPlans.length, 1, "must adopt replacement plan when snap.started is false");
+    } finally { session.destroy(); }
+});
+
+test("finishSubtitleReport reopens instead of keeping when silencing an active native rendition fails (#1089)", async () => {
+    for (const refuse of [true, false] as const) {
+        const { h, clock, host, session, profileId } = await rig();
+        try {
+            const current = makeHlsPlan(h.fake.origin, undefined, "off");
+            const overlay = makeHlsOverlayPlan(h.fake.origin, "server_remux_hls", {
+                planId: "plan-overlay",
+                streamUrl: current.streamUrl,
+                expiresAt: current.expiresAt,
+                recipe: current.recipe,
+                timeline: current.timeline,
+                selectedTracks: { audio: { id: "file:42:audio:0", index: 0 }, subtitle: { id: "file:42:subtitle:0" } },
+                subtitle: {
+                    mode: "render",
+                    trackId: "file:42:subtitle:0",
+                    artifact: { url: `${h.fake.origin}/api/v2/captions/en.vtt?token=synthetic`, format: "vtt", origin: 0 },
+                    embedded: undefined,
+                    hlsRendition: undefined,
+                    inventory: [
+                        track("file:42:subtitle:0", { combinedIndex: 0, source: "embedded", delivery: "sidecar", language: "en", label: "English", url: `${h.fake.origin}/api/v2/captions/en.vtt?token=synthetic` }),
+                    ],
+                },
+            });
+            h.fake.script("/captions/en.vtt?token=synthetic", { status: 200, text: "WEBVTT\n\n00:00.000 --> 01:00.000\nOverlay" });
+            host.plan = current;
+            session.onPlanAdopted(current, profileId);
+            await flush(clock);
+
+            let resolveReport: (() => void) | undefined;
+            host.nextReplans.push(() => new Promise((resolve) => {
+                resolveReport = () => resolve({ outcome: "playable", sessionId: host.sessionId, plan: overlay, serverFeatures: [] });
+            }));
+            session.selectSubtitle("file:42:subtitle:0");
+            await flush(clock);
+            assert.ok(resolveReport !== undefined);
+
+            host.refuseSetSilent = refuse;
+            resolveReport();
+            await flush(clock);
+
+            if (refuse) {
+                assert.equal(host.keptPlans.length, 0, "failed native silence must not settle as kept overlay");
+                assert.equal(host.adoptedPlans.length, 1, "failed native silence must reopen via adoptPlan");
+            } else {
+                assert.equal(host.keptPlans.length, 1);
+                assert.equal(host.adoptedPlans.length, 0);
+                assert.equal(host.silentHistory[host.silentHistory.length - 1], true);
+            }
+        } finally { session.destroy(); }
+    }
 });

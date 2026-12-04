@@ -2753,12 +2753,20 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             attempt.deferredOpen = false;
             attempt.restoreOpen = undefined;
         }
+        const startupDue = this.startupDue;
         this.startupDue = undefined;
         this.cancelStartup?.();
         this.cancelStartup = undefined;
+        const releaseStartupSeek = this.releaseStartupSeek;
         this.releaseStartupSeek = undefined;
         const pending = [this.pending.seek, this.pending.restore].filter((op): op is Promise<void> => op !== undefined);
         if (pending.length > 0) {
+            if (releaseStartupSeek !== undefined && this.pending.seek !== undefined) {
+                const seek = this.pending.seek;
+                const waitMs = startupDue === undefined ? STARTUP_TIMEOUT_MS : Math.max(0, startupDue - this.deps.clock.now());
+                const cancel = this.deps.clock.schedule(() => { releaseStartupSeek(); }, waitMs);
+                void seek.then(cancel);
+            }
             const closing = Promise.all(pending).then(() => this.closeAVPlay());
             this.pending.closing = closing;
             void closing.then(() => {

@@ -4523,8 +4523,8 @@ for (const delivery of ["server_remux_hls", "server_transcode_hls"] as const) {
             });
             r.h.fake.script("/captions?token=dl7", { status: 200, text: "WEBVTT\n\n01:50.000 --> 02:10.000\nDownloaded HLS line" });
             r.server.next.push(
-                hlsOverlayShape(delivery, "s2"),
-                hlsOverlayShape(delivery, "s3", {
+                hlsOverlayShape(delivery, "s1"),
+                hlsOverlayShape(delivery, "s1", {
                     subtitle: 4,
                     subtitleArtifact: { url: `${r.h.fake.origin}/api/v2/captions?token=dl7`, format: "vtt", timing_origin_seconds: 0 },
                 }),
@@ -4566,11 +4566,11 @@ test("switching overlay tracks and Off on HLS keeps AVPlay open without reopenin
         const urlsBefore = r.avplay.urls.length;
 
         r.server.next.push(
-            hlsOverlayShape("server_remux_hls", "s2", {
+            hlsOverlayShape("server_remux_hls", "s1", {
                 subtitle: 1,
                 subtitleArtifact: { url: `${r.h.fake.origin}/api/v2/captions?token=fr`, format: "vtt", timing_origin_seconds: 0 },
             }),
-            hlsOverlayShape("server_remux_hls", "s3", { clearSubtitle: true }),
+            hlsOverlayShape("server_remux_hls", "s1", { clearSubtitle: true }),
         );
 
         r.controller.selectSubtitle("file:42:subtitle:1");
@@ -4599,8 +4599,9 @@ test("switching overlay tracks and Off on HLS keeps AVPlay open without reopenin
 test("HLS overlay replans still reopen when URL, delivery, timeline, recipe, or burn-in changes (#1089)", async () => {
     type CaseShape = Partial<NonNullable<Rig["server"]["next"][number]>> & { readonly burnIn?: boolean };
     const cases: readonly [string, CaseShape][] = [
-        ["url path", { url: (id: string) => `/api/v2/stream/${id}/variant.m3u8?st=s2` }],
-        ["non-st query", { url: (id: string) => `/api/v2/stream/${id}/master.m3u8?st=s2&v=2` }],
+        ["url path", { url: (id: string) => `/api/v2/stream/${id}/variant.m3u8?st=s1` }],
+        ["renewed st", { url: (id: string) => `/api/v2/stream/${id}/master.m3u8?st=s2` }],
+        ["non-st query", { url: (id: string) => `/api/v2/stream/${id}/master.m3u8?st=s1&v=2` }],
         ["delivery", { delivery: "server_transcode_hls" }],
         ["timeline", { timeline: { source_start_seconds: 115, stream_origin_seconds: 110, player_start_seconds: 5, timeline_offset_seconds: 110 } }],
         ["recipe", { recipeKbps: 4000 }],
@@ -4613,7 +4614,7 @@ test("HLS overlay replans still reopen when URL, delivery, timeline, recipe, or 
             r.server.next.push(hlsOverlayShape("server_remux_hls", "s1"));
             await playMovie(r, { ...MOVIE, startSeconds: 115 });
             const urlsBefore = r.avplay.urls.length;
-            const replanShape = hlsOverlayShape("server_remux_hls", "s2", {
+            const replanShape = hlsOverlayShape("server_remux_hls", "s1", {
                 subtitle: 1,
                 ...(burnIn === true ? {} : { subtitleArtifact: { url: `${r.h.fake.origin}/api/v2/captions?token=fr`, format: "vtt", timing_origin_seconds: 0 } }),
                 ...override,

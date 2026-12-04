@@ -193,11 +193,13 @@ export function sameDirectTransport(current: PlaybackPlan, next: PlaybackPlan, r
 }
 
 /**
- * Same HLS remux/transcode stream carrying overlay or off subtitles (no HLS rendition switch or native embedded selection).
- * AVPlay cannot send headers, so a renewed `st` stays on the open stream.
+ * Same HLS remux/transcode stream carrying overlay or off subtitles with no active or target native rendition/embedded track.
+ * Requires the exact `streamUrl` (including `st`) and `expiresAt` the server preserved when keeping the running HLS transport.
  */
 export function sameHlsOverlayTransport(current: PlaybackPlan, next: PlaybackPlan, requested?: SelectedTracks): boolean {
     if ((current.delivery !== "server_remux_hls" && current.delivery !== "server_transcode_hls") || current.streamProtocol !== "hls") return false;
+    if (current.streamUrl !== next.streamUrl || current.expiresAt === undefined || current.expiresAt !== next.expiresAt) return false;
+    if (current.subtitle.hlsRendition !== undefined || current.subtitle.embedded !== undefined) return false;
     if (next.subtitle.hlsRendition !== undefined || next.subtitle.embedded !== undefined) return false;
     return sameOverlayStream(current, next, requested);
 }
