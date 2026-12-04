@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { SETTINGS_KEYS } from "../../src/contracts/v2/settings.ts";
+import { CLIENT_FEATURES, clientCapabilities, playbackContext } from "../../src/player/capabilities.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -253,4 +254,52 @@ test("diagnostics relay worker and its shared test fixtures stay free of node: i
     ];
     const hits = findViolations(relayFiles, /["']node:/, false);
     assert.deepEqual(hits, [], "diagnostics relay code and fixtures must remain browser/Worker-portable without node: imports");
+});
+
+test("playback capabilities and delivery contexts preserve Samsung AVPlay codec, HDR, and subtitle guardrails", () => {
+    const hdrReport = { panel: { hdr10: true, hlg: false, dolbyVision: false }, preference: { hdrEnabled: true } };
+    const cases = [
+        clientCapabilities(),
+        clientCapabilities(hdrReport, "1080p"),
+        clientCapabilities(hdrReport, "2160p"),
+    ];
+    const dtsPattern = /^(?:dts|dca)/i;
+    for (const cap of cases) {
+        assert.deepEqual(
+            cap.codecs_audio.filter(codec => dtsPattern.test(codec)),
+            [],
+            "Samsung Tizen 7.0+ must never advertise DTS or DCA audio codecs",
+        );
+        if (cap.hdr_details !== undefined) {
+            assert.equal(cap.hdr_details.hdr10_plus, false, "HDR10+ stays unclaimed under single-boolean probe");
+            assert.equal(cap.hdr_details.hlg, false, "HLG stays unclaimed under single-boolean probe");
+            assert.deepEqual(cap.hdr_details.dolby_vision_profiles, [], "Samsung TVs do not support Dolby Vision");
+        }
+    }
+
+    const ctx = playbackContext("QA77S95CAWXXY", "0.29.1", hdrReport);
+    const originalHttp = ctx.deliveries.original_http;
+    const hls = ctx.deliveries.hls;
+    assert.ok(originalHttp !== undefined, "original_http delivery must be declared");
+    assert.ok(hls !== undefined, "hls delivery must be declared");
+    assert.equal(originalHttp.subtitles.embedded_text, false, "S95C ignores setSubtitlePosition on AVPlay-drawn text (#538)");
+    const allFeatures = [
+        ...CLIENT_FEATURES,
+        ...(originalHttp.features ?? []),
+        ...(hls.features ?? []),
+    ];
+    assert.deepEqual(
+        allFeatures.filter(feature => /hls_.*subtitle_renditions/i.test(feature)),
+        [],
+        "HLS subtitle rendition features freeze or error on Samsung AVPlay (#650, #314)",
+    );
+    for (const delivery of Object.values(ctx.deliveries)) {
+        if (delivery === undefined) continue;
+        assert.deepEqual(
+            [...delivery.audio_decode_codecs, ...delivery.audio_passthrough_codecs].filter(codec => dtsPattern.test(codec)),
+            [],
+            "delivery audio codecs must never advertise DTS or DCA",
+        );
+        assert.deepEqual(delivery.audio_passthrough_codecs, [], "Samsung TVs do not advertise audio passthrough");
+    }
 });
