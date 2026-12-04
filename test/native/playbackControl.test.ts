@@ -904,12 +904,20 @@ test("out-of-window remote seek waits for reanchor playback start and rejects wh
     await epochRig.h.clock.advance(0);
     assert.equal(epochDispatches, 2);
 
-    // Resolve the old session's command first; the new session's in-flight command must stay protected.
+    // Resolve the old session's command first, then age cmd-shared out of the 256-entry seenCommands
+    // ring so any stale deletion of inFlightCommands cannot be masked by seenCommands.
     resolvers[0]!();
     await epochRig.h.clock.advance(0);
+    for (let i = 0; i < 256; i++) {
+        epochSockets[1]!.frame({ type: "command", command_id: `cmd-epoch-evict-${i}`, session_id: "sess-new", name: "pause" });
+        await epochRig.h.clock.advance(0);
+        resolvers[i + 2]!();
+        await epochRig.h.clock.advance(0);
+    }
+    assert.equal(epochDispatches, 258);
     epochSockets[1]!.frame({ type: "command", command_id: "cmd-shared", session_id: "sess-new", name: "pause" });
     await epochRig.h.clock.advance(0);
-    assert.equal(epochDispatches, 2, "stale completion did not clear replacement session in-flight entry");
+    assert.equal(epochDispatches, 258, "stale completion did not clear replacement session in-flight entry");
     resolvers[1]!();
     await epochRig.h.clock.advance(0);
     epochControl.stop();
