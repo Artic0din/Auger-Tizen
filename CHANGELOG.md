@@ -6,6 +6,24 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.29.0] - 2026-12-04
+
+### Features
+
+- **Interface**: Add TV notifications inbox screen ([#1088](https://github.com/Artic0din/Auger-Tizen/pull/1088), [`e88193b4`](https://github.com/Artic0din/Auger-Tizen/commit/e88193b4))
+
+## [0.28.0] - 2026-12-04
+
+### Features
+
+- **Playback**: Support remote playback control for active TV sessions ([#1087](https://github.com/Artic0din/Auger-Tizen/pull/1087), [`d0c20a82`](https://github.com/Artic0din/Auger-Tizen/commit/d0c20a82))
+
+## [0.27.0] - 2026-12-03
+
+### Features
+
+- **Home**: Live refresh Home rows over the events socket ([#1082](https://github.com/Artic0din/Auger-Tizen/pull/1082), [`cd03023b`](https://github.com/Artic0din/Auger-Tizen/commit/cd03023b))
+
 ## [0.26.5] - 2026-12-02
 
 ### Fixes

@@ -7,6 +7,7 @@ import { mock, test } from "node:test";
 import { type PlaybackDeps, type PlaybackError, PlaybackController, type PlaybackView, type PlayRequest } from "../../src/player/controller.ts";
 import type { EpisodeSpoilerSettings } from "../../src/ui/episodeSpoilers.ts";
 import { FakeAVPlay } from "./support/fakeAVPlay.ts";
+import { transportLock } from "../../src/player/avplayTransport.ts";
 import { FakePlayback } from "./support/fakePlayback.ts";
 import { FakeSilo, fixture, problem, type RecordedRequest, type Reply } from "./support/fakeSilo.ts";
 import { ManualClock } from "./support/clock.ts";
@@ -7670,4 +7671,279 @@ test("every request from a connected session names Auger and the app version the
         assert.equal(request.headers["x-silo-client-version"], "0.26.3", `${request.method} ${request.path}`);
     }
     controller.destroy();
+});
+
+test("avplay_seek gets a dedicated 15s startup budget after a slow prepareAsync (#1089)", async () => {
+    // Case 1: prepareAsync takes 14s, then seekTo succeeds at 14.999s (28.999s total) without timing out.
+    const r = await rig();
+    r.controller.play(MOVIE);
+    await r.h.clock.advance(14000);
+    assert.equal(bodies(r.h, "/replan").length, 0);
+
+    r.avplay.finishPrepare();
+    await r.h.clock.advance(14999);
+    assert.equal(bodies(r.h, "/replan").length, 0, "avplay_seek gets its own 15s budget after prepareAsync finishes");
+
+    r.avplay.finishSeek();
+    await r.h.clock.advance(0);
+    assert.equal(r.avplay.state, "PLAYING");
+    assert.equal(last(r.views).phase, "playing");
+    assert.equal(bodies(r.h, "/replan").length, 0);
+    r.controller.destroy();
+
+    // Case 2: prepareAsync takes 14s, then avplay_seek times out at exactly 15s (29s total).
+    const r2 = await rig();
+    r2.controller.play(MOVIE);
+    await r2.h.clock.advance(14000);
+    r2.avplay.finishPrepare();
+    r2.server.next.push({ terminal: "adaptation_unavailable" });
+    await r2.h.clock.advance(14999);
+    assert.equal(bodies(r2.h, "/replan").length, 0);
+    await r2.h.clock.advance(1);
+    assert.deepEqual(only(bodies(r2.h, "/replan")).failure, { classification: "avplay_startup_timeout" });
+    assert.equal(r2.controller.diagnosticsDetails()?.avplayError, "startup_timeout");
+    assert.equal(r2.controller.incidentTrace()?.first?.stage, "avplay_seek");
+    r2.controller.destroy();
+});
+
+test("visibility suspend/restore preserves the remaining avplay_seek startup deadline (#1089)", async () => {
+    const r = await rig();
+    r.controller.play(MOVIE);
+    await r.h.clock.advance(14000);
+    r.avplay.finishPrepare(); // avplay_seek deadline = 29000
+
+    await r.h.clock.advance(4000); // t = 18000
+    r.controller.suspend();
+    await r.h.clock.advance(5000); // hidden at t = 23000
+    r.controller.restore();
+    await r.h.clock.advance(0);
+
+    await r.h.clock.advance(5999); // t = 28999
+    assert.equal(bodies(r.h, "/replan").length, 0);
+    await r.h.clock.advance(1); // t = 29000
+    assert.deepEqual(bodies(r.h, "/replan")[0]?.failure, { classification: "avplay_startup_timeout" });
+    assert.equal(r.controller.incidentTrace()?.first?.code, "startup_timeout");
+    r.controller.destroy();
+});
+
+test("prepareAsync completing while hidden sets avplay_seek deadline and respects it on restore (#1089)", async () => {
+    // Subcase A: restore before the fresh 15s seek deadline (at t = 24000 > old 15000) fires only at t = 29000.
+    const r = await rig();
+    r.controller.play(MOVIE);
+    await r.h.clock.advance(2000);
+    r.controller.suspend();
+    await r.h.clock.advance(12000); // t = 14000 while hidden
+
+    r.avplay.finishPrepare(); // enters avplay_seek while hidden (deadline = 29000)
+    await r.h.clock.advance(10000); // t = 24000 while still hidden (> old 15000)
+    assert.equal(bodies(r.h, "/replan").length, 0, "startup_timeout does not fire while hidden");
+
+    r.controller.restore();
+    await r.h.clock.advance(4999); // t = 28999
+    assert.equal(bodies(r.h, "/replan").length, 0, "fresh 15s seek deadline survives hidden prepareAsync");
+    await r.h.clock.advance(1); // t = 29000
+    assert.deepEqual(bodies(r.h, "/replan")[0]?.failure, { classification: "avplay_startup_timeout" });
+    assert.equal(r.controller.incidentTrace()?.first?.code, "startup_timeout");
+    r.controller.destroy();
+
+    // Subcase B: restore after the seek deadline has elapsed fires immediately on restore.
+    const r2 = await rig();
+    r2.controller.play(MOVIE);
+    await r2.h.clock.advance(2000);
+    r2.controller.suspend();
+    await r2.h.clock.advance(12000); // t = 14000 while hidden
+    r2.avplay.finishPrepare(); // deadline = 29000
+    await r2.h.clock.advance(20000); // t = 34000 while still hidden
+    assert.equal(bodies(r2.h, "/replan").length, 0);
+    r2.controller.restore();
+    await r2.h.clock.advance(0);
+    await r2.h.clock.advance(0);
+    assert.deepEqual(bodies(r2.h, "/replan")[0]?.failure, { classification: "avplay_startup_timeout" });
+    assert.equal(r2.controller.incidentTrace()?.first?.code, "startup_timeout");
+    r2.controller.destroy();
+});
+
+function dropNextSeek(avplay: FakeAVPlay): { success?: () => void; error?: (err: { name: string }) => void } {
+    const dropped: { success?: () => void; error?: (err: { name: string }) => void } = {};
+    const realSeekTo = avplay.seekTo.bind(avplay);
+    avplay.seekTo = (ms, success, error) => {
+        avplay.seekTo = realSeekTo;
+        avplay.calls.push(`seekTo ${ms}`);
+        dropped.success = success;
+        dropped.error = error;
+    };
+    return dropped;
+}
+
+test("hung start seek with dropped callback releases PendingTransport.seek on startup_timeout so fallback opens and ignores late callback (#1089)", async () => {
+    // Case 1: callback dropped natively (AVPlay does not block close/open), recovery replan returns fallback route that opens & plays.
+    const r = await rig();
+    const dropped1 = dropNextSeek(r.avplay);
+
+    r.controller.play(MOVIE);
+    await r.h.clock.advance(0);
+    r.avplay.finishPrepare();
+    await r.h.clock.advance(0);
+    assert.ok(transportLock(r.avplay).seek !== undefined, "pending.seek is active during avplay_seek");
+    assert.ok(dropped1.success !== undefined);
+
+    await r.h.clock.advance(15000);
+    assert.equal(transportLock(r.avplay).seek, undefined, "startup_timeout releases pending.seek");
+    assert.equal(transportLock(r.avplay).closing, undefined, "closeTransport completes without hanging");
+    assert.equal(bodies(r.h, "/replan").length, 1);
+    assert.equal(r.avplay.urls.length, 2, "replacement stream opens instead of deadlocking on pending.seek");
+
+    r.avplay.finishPrepare();
+    await r.h.clock.advance(0);
+    r.avplay.finishSeek();
+    await r.h.clock.advance(0);
+    assert.equal(r.avplay.state, "PLAYING");
+    assert.equal(last(r.views).phase, "playing");
+
+    // Late callback from superseded start seek must be ignored completely.
+    const callsBefore = r.avplay.calls.length;
+    dropped1.success();
+    await r.h.clock.advance(0);
+    assert.equal(r.avplay.state, "PLAYING");
+    assert.equal(r.avplay.calls.length, callsBefore, "late callback touches nothing on the new transport");
+    assert.equal(bodies(r.h, "/replan").length, 1);
+    r.controller.destroy();
+
+    // Case 2: dropped callback + adaptation_unavailable closes AVPlay cleanly and ends on error screen.
+    const r2 = await rig();
+    const dropped2 = dropNextSeek(r2.avplay);
+    r2.controller.play(MOVIE);
+    await r2.h.clock.advance(0);
+    r2.avplay.finishPrepare();
+    r2.server.next.push({ terminal: "adaptation_unavailable" });
+    await r2.h.clock.advance(15000);
+    assert.equal(transportLock(r2.avplay).seek, undefined);
+    assert.equal(transportLock(r2.avplay).closing, undefined);
+    assert.equal(r2.avplay.state, "NONE");
+    assert.equal(last(r2.views).phase, "error");
+    dropped2.error?.({ name: "UnknownError" });
+    await r2.h.clock.advance(0);
+    assert.equal(r2.avplay.state, "NONE");
+    r2.controller.destroy();
+});
+
+test("hung start seek where AVPlay blocks close() sets deferredCloseGen on startup_timeout and closes on late callback (#1089)", async () => {
+    // Case 3: adaptation_unavailable teardown while FakeAVPlay still holds native seek lock -> deferred close on late callback.
+    const r = await rig();
+    r.controller.play(MOVIE);
+    await r.h.clock.advance(0);
+    r.avplay.finishPrepare();
+    r.server.next.push({ terminal: "adaptation_unavailable" });
+    await r.h.clock.advance(15000);
+
+    const lock = transportLock(r.avplay);
+    assert.equal(lock.seek, undefined);
+    assert.equal(lock.closing, undefined);
+    assert.equal(lock.deferredCloseGen, lock.streamGen);
+    assert.equal(last(r.views).phase, "error");
+    assert.equal(r.avplay.state, "READY", "close() deferred while AVPlay still blocks during seekTo");
+
+    const playsBefore = r.avplay.calls.filter(call => call === "play").length;
+    r.avplay.finishSeek();
+    await r.h.clock.advance(0);
+    assert.equal(r.avplay.state, "NONE", "late callback runs deferred closeAVPlay");
+    assert.equal(lock.deferredCloseGen, undefined);
+    assert.equal(r.avplay.calls.filter(call => call === "play").length, playsBefore, "late callback never calls play()");
+    r.controller.destroy();
+
+    // Case 4: recovery attempts exhaust cleanly without deadlocking while native seekTo holds AVPlay, then late callback frees AVPlay for Retry.
+    const r2 = await rig();
+    r2.controller.play(MOVIE);
+    await r2.h.clock.advance(0);
+    r2.avplay.finishPrepare();
+    const openSpy = mock.method(r2.avplay, "open");
+    try {
+        await r2.h.clock.advance(15000);
+
+        const replans2 = bodies(r2.h, "/replan");
+        assert.equal(replans2.length, 3);
+        assert.deepEqual(replans2[0]?.failure, { classification: "avplay_startup_timeout" });
+        assert.deepEqual(replans2[1]?.failure, { classification: "avplay_open_failed" });
+        assert.deepEqual(replans2[2]?.failure, { classification: "avplay_open_failed" });
+        assert.equal(openSpy.mock.callCount(), 3, "automatic recovery attempts to open each returned fallback");
+    } finally {
+        openSpy.mock.restore();
+    }
+
+    const lock2 = transportLock(r2.avplay);
+    assert.equal(lock2.seek, undefined);
+    assert.equal(lock2.closing, undefined);
+    assert.equal(lock2.deferredCloseGen, lock2.streamGen);
+    assert.equal(last(r2.views).phase, "error");
+
+    r2.avplay.finishSeek();
+    await r2.h.clock.advance(0);
+    assert.equal(r2.avplay.state, "NONE");
+    assert.equal(lock2.deferredCloseGen, undefined);
+
+    r2.controller.retryCompletion();
+    await r2.h.clock.advance(0);
+    r2.avplay.finishPrepare();
+    await r2.h.clock.advance(0);
+    r2.avplay.finishSeek();
+    await r2.h.clock.advance(0);
+    assert.equal(r2.avplay.state, "PLAYING");
+    r2.controller.destroy();
+});
+
+test("teardown during a hung start seek bounds wait at startup deadline without breaking normal wait-for-seek (#1089)", async () => {
+    // Subcase A: switching playback while start seek callback is dropped waits until remaining startup deadline, then opens replacement.
+    const r = await rig();
+    const dropped = dropNextSeek(r.avplay);
+    r.controller.play(MOVIE);
+    await r.h.clock.advance(0);
+    r.avplay.finishPrepare();
+    await r.h.clock.advance(5000);
+
+    r.controller.play({ ...MOVIE, fileId: "43", startSeconds: 0 });
+    await r.h.clock.advance(0);
+    assert.equal(r.avplay.urls.length, 1, "replacement waits for active start seek while deadline has not expired");
+
+    await r.h.clock.advance(9999);
+    assert.equal(r.avplay.urls.length, 1, "still waiting at t = 14999 ms");
+    await r.h.clock.advance(1);
+    assert.equal(transportLock(r.avplay).seek, undefined);
+    assert.equal(transportLock(r.avplay).closing, undefined);
+    assert.equal(r.avplay.urls.length, 2, "bounded teardown releases pending.seek at startup deadline so replacement opens");
+
+    r.avplay.finishPrepare();
+    await r.h.clock.advance(0);
+    assert.equal(r.avplay.state, "PLAYING");
+    assert.equal(last(r.views).phase, "playing");
+    dropped.success?.();
+    await r.h.clock.advance(0);
+    assert.equal(r.avplay.state, "PLAYING");
+    r.controller.destroy();
+    assert.equal(r.h.clock.scheduled, 0);
+
+    // Subcase B: back() while AVPlay holds native seek lock releases closing at remaining deadline, sets deferredCloseGen, and closes on late callback.
+    const r2 = await rig();
+    r2.controller.play(MOVIE);
+    await r2.h.clock.advance(0);
+    r2.avplay.finishPrepare();
+    await r2.h.clock.advance(5000);
+
+    r2.controller.back();
+    await r2.h.clock.advance(9999);
+    assert.ok(transportLock(r2.avplay).seek !== undefined);
+    assert.equal(r2.avplay.state, "READY");
+
+    await r2.h.clock.advance(1);
+    const lock2 = transportLock(r2.avplay);
+    assert.equal(lock2.seek, undefined);
+    assert.equal(lock2.closing, undefined);
+    assert.equal(lock2.deferredCloseGen, lock2.streamGen);
+    assert.equal(r2.avplay.state, "READY");
+
+    r2.avplay.finishSeek();
+    await r2.h.clock.advance(0);
+    assert.equal(r2.avplay.state, "NONE");
+    assert.equal(lock2.deferredCloseGen, undefined);
+    assert.equal(r2.h.clock.scheduled, 0);
+    r2.controller.destroy();
 });

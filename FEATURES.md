@@ -65,7 +65,7 @@ File pointers are repository-relative.
 | Home marquee (logo, meta chips, scores, aired date, cast) | ✅ | ✅ | ✅ | Apple: `TVFocusMarquee`. Android: `TvFocusMarquee` |
 | Poster badges, watched checks, poster size (Compact/Standard/Large) | ✅ | ✅ | ✅ | Size is set in Settings › General. Android: `TvMediaCard` overlays and watched badge, Poster Size setting |
 | Card actions on Select-hold (watched, favourites, watchlist) | ✅ | ✅ | ✅ | Desktop tests only; real Samsung Select repeat/release is unverified. Android: `TvMediaCardActions`. Apple: `TVMediaCard` context menu (`MediaStateMenuItems`) |
-| Live home refresh (events socket) | 🚧 | ➖ | ✅ | #1068. Android: `HomeRealtimeCoordinator`. Apple: draft spec only (`docs/realtime-updates-spec.md`); no events subscriber |
+| Live home refresh (events socket) | ✅ | ➖ | ✅ | #1068. Subscribes to `/api/v2/events/ws` (`user_state`, `catalog`) with single-use `/api/v2/events/ws-ticket` subprotocol auth (`src/contracts/v2/events.ts`, `src/api/eventsOperations.ts`, `src/ui/homeRealtime.ts`, `src/ui/browse.ts`) and quietly refreshes Home rows and library tabs in place without moving focus. Live-server and Samsung TV verification pending. Android: `HomeRealtimeCoordinator`. Apple: draft spec only (`docs/realtime-updates-spec.md`); no events subscriber |
 | Row headings non-focusable | ✅ | ✅ | ✅ | Tizen and Apple end a row with an Explore all tile. Apple: `MediaRow` header is plain text on tvOS. Android: `TvSectionHeader` title is plain text; only its See all link takes focus |
 | Customise Home and library rows (reorder, hide, add rows and collections, Home options, reset) | ✅ | ✅ | 🟡 | Settings › General opens a rows editor for Home and each visible library: reorder, hide, show, move to top or bottom and delete a profile-built row, add rows from recipes, your collections and server collections, Home Options (Next Up Mode, New Releases First, Hide Watched Items) and Reset to Server Default, saved to `/api/v2/profile/sections` and the profile's settings ([settings.md](docs/settings.md#home-and-library-rows)). Not yet proven on a Samsung TV. Apple: `TVHomeCustomizeOverlay`, opened from `TVGeneralSettingsView`. Android: `TvHomeSectionsEditor` in Settings moves and hides rows only, stored on the device (`TvHomeSectionPreferences`) |
 
@@ -159,7 +159,7 @@ File pointers are repository-relative.
 | In-player aspect mode, auto-play switch, subtitle appearance and delay | 🟡 | ✅ | ✅ | #1075. The Video tab has Aspect (Fit, Stretch) and Auto-play next, and the Subtitles tab has Appearance and Delay. Fill is missing: AVPlay has no crop mode for it. Apple: `TVPlayerInfoHUD`. Android: `TvPlayerHud` |
 | HDR, Dolby Vision, 4K, audio passthrough | 🟡 | ✅ | ✅ | #1076. HDR10 is claimed when `webapis.avinfo.isHdrTvSupport()` is true and the HDR setting is on. HDR10+ and HLG stay unclaimed: the probe is one boolean, and Samsung does not document those formats for every Tizen 8.0 TV. Dolby Vision is excluded because Samsung TV hardware does not support it. Resolution is 2160p when `webapis.productinfo.isUdPanelSupported()` returns true, and 1080p otherwise. No passthrough and no DTS (`src/player/capabilities.ts`). Android: `MediaCodecCapabilitiesProbe`, `DisplayHdrProbe`, `AudioCapabilityManager`; Dolby Vision profiles are 🟡 in silo-android |
 | Watch Party | 🟡 | 🟡 | 🟡 | #54. Off by default under Extra Features; synchronized AVPlay playback, in-player capsule, permission gating, and room panel are built (`docs/features/watch-party.md`), pending mixed-client live validation on a physical Samsung S95C. Apple: opt-in under Extra Features. Android: experimental, behind Settings → Experimental → Watch Party |
-| Phone "Play on TV" / remote control | 🚧 | ✅ | ✅ | #1064. Apple: `TVControlReceiver`. Android: `TvSiloCastReceiver` |
+| Phone "Play on TV" / remote control | 🟡 | ✅ | ✅ | Active video sessions connect to `/api/v2` `silo.playback-control.v2` (`src/player/playbackControlSocket.ts`) for remote `pause`, `unpause`, `play_pause`, `seek`, `stop`, `terminate`, `display_message`, `server_restarting`, and `server_shutting_down` commands (omitting `set_volume`, rejecting transport commands during Watch Party). Companion phone LAN "Play on TV" (`_silocast._tcp` mDNS + inbound TLS-PSK TCP server) is platform-blocked on Tizen `.wgt` under Auger's privilege ceiling. Apple: `TVControlReceiver`. Android: `TvSiloCastReceiver` |
 | Smart Hub / Top Shelf row | 🚧 | ✅ | ✅ | #1066. Apple: [`iosApp/TopShelf`](https://github.com/Silo-Server/silo-apple/tree/main/iosApp/TopShelf). Android: Watch Next row (`WatchNextRepository`) |
 
 ## Subtitles & audio
@@ -202,7 +202,7 @@ File pointers are repository-relative.
 | Feature | Tizen | Apple TV | Android TV | Notes |
 |---|:---:|:---:|:---:|---|
 | Diagnostics reports | ✅ | ✅ | ✅ | Tizen: 1-click **Send Diagnostics Report** (Cloudflare Worker relay → GitHub issue) plus zero-backend **Share via QR Code** backup; first-party server upload is not used for third-party clients. Android: `TvDiagnosticsReportScreen` |
-| Notifications inbox | 🚧 | ➖ | ✅ | #1069. No inbox screen found in the Apple tree. Android: `TvInboxScreen` |
+| Notifications inbox | ✅ | ➖ | ✅ | Profile menu inbox with unread count, mark-read actions and title or library navigation. |
 
 ## Platform & release
 

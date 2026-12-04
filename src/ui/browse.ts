@@ -11,6 +11,7 @@ import { type Clock, systemClock } from "../api/clock.ts";
 import { ApiError } from "../api/errors.ts";
 import { browseCache } from "../session/browseCache.ts";
 import type { CatalogPage } from "../contracts/v2/catalog.ts";
+import { NotificationBadge, NotificationsInbox } from "./notifications.ts";
 import type { MediaRequest } from "../contracts/v2/requests.ts";
 import type { ProfileSummary } from "../contracts/v2/wire.ts";
 import { requestsView, type RequestsSource } from "./requests.ts";
@@ -32,6 +33,7 @@ import { freshPlayPosition } from "./playbackPreparation.ts";
 import { SeriesEpisodes } from "./seriesEpisodes.ts";
 import { CardActions } from "./cardActions.ts";
 import type { ConnectedServer } from "../session/core.ts";
+import { SessionError } from "../session/session.ts";
 import type { PublicStorage } from "../session/deviceIdentity.ts";
 import type { TizenKeyManager } from "../session/secretStore.ts";
 import { Skyline, type SkylineNowPlaying } from "./skyline.ts";
@@ -94,6 +96,8 @@ import { samePlaybackContext } from "../player/watchPartySync.ts";
 import { translate } from "../i18n/translate.ts";
 import { watchPartyScreen } from "./watchParty.ts";
 import type { MediaChoice } from "./watchPartyChoice.ts";
+import { HomeRealtimeCoordinator, type HomeRealtimeRefreshRequest } from "./homeRealtime.ts";
+import type { RoomSocketFactory } from "./watchPartySocket.ts";
 
 export type { PlayRequest } from "./browseModel.ts";
 
@@ -125,6 +129,10 @@ export interface BrowseOptions {
     readonly themeOutput?: (grant: ThemePlayback) => ThemeAudioOutput;
     /** Shows audiobooks: the Audiobooks tab and its Settings, filters, and cards. The Samsung TV app leaves it off, so its audiobook code stays unreachable. */
     readonly allowAudiobooks?: boolean;
+    /** Replaces the WebSocket constructor behind live Home events. For tests. */
+    readonly eventsSocket?: RoomSocketFactory;
+    /** Reports app-owned modal overlays mounted outside Browse (Exit, Accounts, Add Profile). */
+    readonly isExternalOverlayOpen?: () => boolean;
 }
 
 export interface Browse {
@@ -156,6 +164,8 @@ export interface Browse {
     watchPartyHub(): WatchPartyHub | undefined;
     /** Prepares Browse and any open menus for Watch Party playback takeover. */
     enterWatchPartyPlayback(): void;
+    /** Notifies Browse that an external app-level overlay (such as the Exit dialog) closed. */
+    notifyOverlayClosed(): void;
 }
 
 /** SearchViewModel.onQueryChanged and RequestSearchSectionViewModel.onQueryChanged both wait 300 ms. */
@@ -473,7 +483,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         clock,
         adapter: {
             hasData,
-            admissible: route => route.kind === "requests" ? route.page.admissible() : true,
+            admissible: route => route.kind === "requests" ? route.page.admissible() : route.kind !== "notifications" || notifications.enabled,
             isRoot: route => isHubRoot(route),
             isPersonalRoot,
             isProfileMenu: route => isHubRoot(route) || route.kind === "personal" || route.kind === "watchParty",
@@ -524,6 +534,15 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     let torn = false;
     let detailWork: DetailsState | undefined;
     let settingsScreen: SettingsScreen | undefined;
+    let homeRealtime: HomeRealtimeCoordinator | undefined;
+    let homeLoadInFlight = false;
+    let homeLoadToken = 0;
+    let homeAccessToken = 0;
+    let pendingHomeRefusal: {
+        readonly error: ApiError;
+        readonly libraries: { readonly all: UserLibrary[]; readonly visible: UserLibrary[] } | undefined;
+    } | undefined;
+    const isDocumentVisible = (): boolean => !document.hidden && document.visibilityState === "visible";
     let calendarLibrariesStale = false;
     let homeLibrariesFailed = false;
     let homeLibrariesNeedForeground = false;
@@ -577,10 +596,15 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             const origin = menuOrigin;
             menuOrigin = undefined;
             if (!torn && !playing && origin !== undefined && top() === origin.route) {
+                if (origin.route === home && pendingHomeRefusal !== undefined && !isHomeOverlayOpen()) {
+                    notifyHomeOverlayClosed();
+                    return;
+                }
                 origin.route.focus = origin.focus;
                 showRoute(origin.route, origin.focus);
                 render(origin.focus);
             }
+            notifyHomeOverlayClosed();
         },
         pendingElsewhere: () => detailWork?.pending === true,
         canAlert: () => !torn && !playing && settingsScreen === undefined && !requestMenu.active,
@@ -603,6 +627,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         const active = top();
         if (active?.kind === "person") active.person.cover();
         else if (active?.kind === "search") active.search.cover();
+        else if (active?.kind === "notifications") active.inbox.cover();
         else if (active?.kind === "requests") active.page.cover();
         for (const row of titleRowWork) row.stop();
         titleRowWork = [];
@@ -769,6 +794,12 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     let shuffleGeneration = 0;
     let shuffleFailure: { route: Route; text: string } | undefined;
     const requestsController = new AbortController();
+    const notifications = new NotificationBadge(session, requestsController.signal, () => {
+        if (torn) return;
+        shell.setNotifications(notifications.enabled ? notifications.count : undefined);
+        if (!notifications.enabled) browseStack.closeInadmissible();
+        else if (top()?.kind === "notifications") render();
+    });
     const probeShuffles = (): Promise<void> => shuffleProbe ??= session.call({ ...operations.shuffleCapabilities(), profileScoped: true, signal: requestsController.signal }).then(capability => {
         if (torn) return;
         shuffleCapability = capability;
@@ -905,6 +936,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         if (route.kind === "person") route.person.retire();
         if (route.kind === "search") route.search.retire();
         if (route.kind === "requests") route.page.retire();
+        if (route.kind === "notifications") { route.inbox.retire(); host.forgetVisit("notifications"); }
         const visit = detailVisits.get(route);
         if (visit !== undefined) host.forgetPresentation(visit);
     };
@@ -981,9 +1013,10 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             throw error;
         }), sections => {
             homeArtworkAttempt = query;
-            if (sections !== undefined) {
+            const currentData = home.data;
+            if (sections !== undefined && currentData !== undefined) {
                 const artwork = new Map(sections.map(section => [section.id, new Map(section.items.map(card => [card.id, card]))]));
-                home.data = { ...data, sections: data.sections.map(section => ({ ...section, items: section.items.map(card => {
+                home.data = { ...currentData, sections: currentData.sections.map(section => ({ ...section, items: section.items.map(card => {
                     const sized = artwork.get(section.id)?.get(card.id);
                     return sized === undefined ? card : { ...card,
                         posterUrl: sized.posterUrl ?? card.posterUrl,
@@ -1020,6 +1053,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     }, () => undefined);
     void probeImages();
     const requestsVisibility = (): void => {
+        homeRealtime?.setVisible(isDocumentVisible());
         if (document.hidden) {
             // A libraries miss is read again on the next foreground, as Apple does
             // after backgrounding (TVMainTabView scenePhase, TVMainTabView.swift:334-342).
@@ -1027,6 +1061,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             return;
         }
         void requests.probe();
+        void notifications.probe();
         const current = top();
         if (current !== undefined) recoverCachedRoute(current);
         if (!homeLibrariesFailed || !homeLibrariesNeedForeground) return;
@@ -1058,6 +1093,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         if (activeBrowse !== undefined) stopFeed(activeBrowse);
         if (activePersonal !== undefined) stopFeed(activePersonal);
         homeDetails.stop();
+        homeRealtime?.stop();
         navigation.destroy();
         requestsController.abort();
         requests.dispose();
@@ -1094,7 +1130,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     /** Browse routes whose read in flight is a next page, not a full re-read. */
     const browseAppends = new WeakSet<Route>();
     /** Runs one read for the top route; an answer for a route or query no longer shown is dropped. */
-    const load = <T>(current: Route, read: (signal: AbortSignal) => Promise<T>, apply: (value: T) => FocusTarget | void, quiet = false): void => {
+    const load = <T>(current: Route, read: (signal: AbortSignal) => Promise<T>, apply: (value: T) => FocusTarget | void, quiet = false, onSettled?: () => void): void => {
         readStamps.set(current, notInterestedStore.stamp());
         const entryRevision = inputRevision;
         const enterResults = !quiet && (current.kind === "personal" || (current.kind === "library" && host.focused()?.key !== "sort"));
@@ -1181,7 +1217,9 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     render();
                 }
             },
-        );
+        ).finally(() => {
+            onSettled?.();
+        });
     };
 
     const read = <T>(spec: RequestSpec<T>, signal: AbortSignal): Promise<T> => cache.read({ ...spec, signal }, request => session.call({ ...request, profileScoped: true }));
@@ -1227,6 +1265,17 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             throw error;
         });
     };
+    const readHomeSections = async (signal: AbortSignal, artworkQuery: ReturnType<typeof homeArtworkQuery>): Promise<HomeSection[]> => {
+        await probeHomeLimit(signal);
+        const limit = homeItemLimit();
+        try {
+            return await read(operations.listHomeSections(artworkQuery, limit), signal);
+        } catch (error) {
+            if (limit === undefined || !unsupportedHomeItemLimit(error)) throw error;
+            rememberHomeLimit(null);
+            return await read(operations.listHomeSections(artworkQuery), signal);
+        }
+    };
     // Library tabs are not part of the Home rows. Apple paints sections without waiting
     // for them (HomeViewModel.fetchAndApplySections, HomeViewModel.swift:237).
     const libraryTabsKey = JSON.stringify([server.server.serverId, session.account?.id, session.activeProfile.id]);
@@ -1234,24 +1283,34 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         rememberedLibraryTabs.set(libraryTabsKey, visible.map(library => ({ ...library })));
     };
     let pendingHomeLibraries: UserLibrary[] | undefined = rememberedLibraryTabs.get(libraryTabsKey)?.map(library => ({ ...library }));
+    let knownHiddenLibraries: readonly string[] | undefined = cache.peek(operations.hiddenLibraries());
+    const readVisibleLibraries = (signal: AbortSignal): Promise<{ all: UserLibrary[]; visible: UserLibrary[] }> =>
+        Promise.all([
+            read(operations.listUserLibraries(), signal),
+            read(operations.hiddenLibraries(), signal).then(
+                hidden => {
+                    knownHiddenLibraries = hidden;
+                    return hidden;
+                },
+                (error: unknown) => {
+                    if (error instanceof ApiError && !error.aborted) {
+                        return knownHiddenLibraries ?? cache.peek(operations.hiddenLibraries()) ?? [];
+                    }
+                    throw error;
+                },
+            ),
+        ]).then(([all, hidden]) => ({ all, visible: visibleLibraries(all, hidden) }));
     const readHomeLibraries = (current: Extract<Route, { kind: "home" }>): void => {
         homeLibraries?.abort();
         const controller = new AbortController();
         homeLibraries = controller;
         const signal = controller.signal;
-        void Promise.all([
-            read(operations.listUserLibraries(), signal),
-            read(operations.hiddenLibraries(), signal).catch((error: unknown) => {
-                if (error instanceof ApiError && !error.aborted) return [];
-                throw error;
-            }),
-        ]).then(([libraries, hidden]) => {
+        void readVisibleLibraries(signal).then(({ all, visible }) => {
             if (signal.aborted || torn || current.kind !== "home") return;
             homeLibrariesFailed = false;
             knownLibrariesLoaded = true;
-            knownAudiobookLibraryIds = new Set(libraries.filter(library => library.type === "audiobooks").map(library => library.id));
+            knownAudiobookLibraryIds = new Set(all.filter(library => library.type === "audiobooks").map(library => library.id));
             const hadAudiobooks = audiobooksInSearch();
-            const visible = visibleLibraries(libraries, hidden);
             rememberLibraryTabs(visible);
             pendingHomeLibraries = visible;
             const audiobooksChanged = audiobooksInSearch() !== hadAudiobooks;
@@ -1305,6 +1364,250 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             }
             clock.schedule(() => { throw error; }, 0);
         });
+    };
+    const isHomeOverlayOpen = (): boolean =>
+        cardActions.active
+        || requestMenu.active
+        || settingsScreen !== undefined
+        || shell.confirmationOpen
+        || (options.isExternalOverlayOpen?.() ?? false);
+    const readQuietly = <T>(
+        promise: Promise<T>,
+        signal: AbortSignal,
+    ): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: ApiError | SessionError }> =>
+        promise.then(
+            value => ({ ok: true as const, value }),
+            (error: unknown) => {
+                if (signal.aborted || (error instanceof ApiError && error.aborted)) throw error;
+                if (error instanceof ApiError || error instanceof SessionError) return { ok: false as const, error };
+                throw error;
+            },
+        );
+    const fetchHomeRefreshData = async (
+        request: HomeRealtimeRefreshRequest,
+        artworkQuery: ReturnType<typeof homeArtworkQuery>,
+    ): Promise<{
+        readonly sections: HomeSection[] | undefined;
+        readonly sectionsError: ApiError | SessionError | undefined;
+        readonly libraries: { readonly all: UserLibrary[]; readonly visible: UserLibrary[] } | undefined;
+        readonly librariesFailed: boolean;
+    }> => {
+        if (!request.refreshLibraries) {
+            const sectionsResult = await readQuietly(readHomeSections(request.signal, artworkQuery), request.signal);
+            return {
+                sections: sectionsResult.ok ? sectionsResult.value : undefined,
+                sectionsError: sectionsResult.ok ? undefined : sectionsResult.error,
+                libraries: undefined,
+                librariesFailed: false,
+            };
+        }
+        const [sectionsResult, librariesResult] = await Promise.all([
+            readQuietly(readHomeSections(request.signal, artworkQuery), request.signal),
+            readQuietly(readVisibleLibraries(request.signal), request.signal),
+        ]);
+        return {
+            sections: sectionsResult.ok ? sectionsResult.value : undefined,
+            sectionsError: sectionsResult.ok ? undefined : sectionsResult.error,
+            libraries: librariesResult.ok ? librariesResult.value : undefined,
+            librariesFailed: !librariesResult.ok,
+        };
+    };
+    const refreshHomeQuietly = async (request: HomeRealtimeRefreshRequest): Promise<void> => {
+        if (torn || playing || top() !== home || request.signal.aborted) return;
+        if (homeLoadInFlight) {
+            homeRealtime?.defer({
+                reason: request.reason,
+                refreshLibraries: request.refreshLibraries,
+                ...(request.invalidatedIds === undefined ? {} : { invalidatedIds: request.invalidatedIds }),
+            });
+            return;
+        }
+        if (home.kind === "home" && home.data === undefined) {
+            loadRoute(home, false);
+            return;
+        }
+        const generation = session.authorityGeneration;
+        const profileId = session.activeProfile?.id;
+        if (profileId === undefined) return;
+        const loadToken = homeLoadToken;
+        const accessToken = homeAccessToken;
+        const artworkQuery = homeArtworkQuery(imageCapability, window.devicePixelRatio);
+        if (request.refreshLibraries) {
+            homeLibraries?.abort();
+            homeLibraries = undefined;
+        }
+        if (request.reason === "access_changed") {
+            cache.invalidate();
+        }
+        let result: {
+            readonly sections: HomeSection[] | undefined;
+            readonly sectionsError: ApiError | SessionError | undefined;
+            readonly libraries: { readonly all: UserLibrary[]; readonly visible: UserLibrary[] } | undefined;
+            readonly librariesFailed: boolean;
+        };
+        try {
+            result = await fetchHomeRefreshData(request, artworkQuery);
+        } catch (error) {
+            if (request.signal.aborted || torn || (error instanceof ApiError && error.aborted)) return;
+            if (error instanceof ApiError || error instanceof SessionError) return;
+            clock.schedule(() => { throw error; }, 0);
+            return;
+        }
+        if (torn || playing || top() !== home || request.signal.aborted
+            || homeLoadInFlight || homeLoadToken !== loadToken || homeAccessToken !== accessToken
+            || session.authorityGeneration !== generation || session.activeProfile?.id !== profileId) {
+            return;
+        }
+        if (isHomeOverlayOpen()) {
+            const sectionsRefused = result.sectionsError instanceof ApiError
+                && (result.sectionsError.status === 403 || result.sectionsError.status === 404);
+            if (sectionsRefused && result.sectionsError instanceof ApiError) {
+                pendingHomeRefusal = { error: result.sectionsError, libraries: result.libraries };
+                return;
+            }
+            homeRealtime?.defer({
+                reason: request.reason,
+                refreshLibraries: request.refreshLibraries,
+                ...(request.invalidatedIds === undefined ? {} : { invalidatedIds: request.invalidatedIds }),
+            });
+            return;
+        }
+        if (result.librariesFailed) homeLibrariesFailed = true;
+        const onlineSections = result.sections !== undefined && !cache.isOffline(operations.listHomeSections());
+        const onlineLibraries = result.libraries !== undefined && !cache.isOffline(operations.listUserLibraries());
+        const onlineRefresh = onlineSections || onlineLibraries;
+        if (onlineRefresh && request.refreshLibraries && request.reason !== "access_changed" && request.reason !== "catalog") {
+            const staleSpecs: RequestSpec<unknown>[] = [operations.recommendations()];
+            for (const id of request.invalidatedIds ?? []) {
+                staleSpecs.push(operations.getCatalogItem(id), operations.listSeriesSeasons(id), operations.getAudiobook(id));
+            }
+            cache.discardMany(staleSpecs);
+        }
+        if (request.reason === "access_changed" || (onlineRefresh && request.refreshLibraries && request.reason !== "catalog")) {
+            browseStack.publish({ kind: "catalog.changed" });
+        }
+        const sectionsRefused = result.sectionsError instanceof ApiError
+            && (result.sectionsError.status === 403 || result.sectionsError.status === 404);
+        if (result.sections === undefined && result.libraries === undefined && !sectionsRefused) return;
+        const focus = host.focused();
+        if (sectionsRefused && result.sectionsError instanceof ApiError) {
+            applyHomeRefusal(result.sectionsError, result.libraries);
+            return;
+        }
+        if (result.libraries !== undefined) {
+            homeLibrariesFailed = false;
+            knownLibrariesLoaded = true;
+            knownAudiobookLibraryIds = new Set(result.libraries.all.filter(library => library.type === "audiobooks").map(library => library.id));
+            rememberLibraryTabs(result.libraries.visible);
+            pendingHomeLibraries = result.libraries.visible;
+            shell.update(result.libraries.visible);
+        }
+        if (result.sections !== undefined) {
+            pendingHomeRefusal = undefined;
+            const activeLibraries = result.libraries?.visible ?? pendingHomeLibraries ?? (home.kind === "home" ? home.data?.libraries : undefined) ?? [];
+            const visibleSections = filterHomeSections(home, result.sections);
+            if (home.kind === "home") {
+                home.data = { libraries: activeLibraries, sections: visibleSections };
+                home.stale = false;
+                home.failure = undefined;
+                home.error = undefined;
+            }
+            homeArtworkAttempt = artworkQuery;
+            presentEnrichment(visibleSections, false);
+            queueMicrotask(upgradeHomeArtwork);
+            render(focus);
+            return;
+        }
+        if (result.libraries !== undefined) {
+            let homeSectionsChanged = false;
+            if (home.kind === "home" && home.data !== undefined) {
+                const prevSections = home.data.sections;
+                const sourceSections = pendingHomeSections.get(home) ?? prevSections;
+                const nextSections = filterHomeSections(home, sourceSections);
+                homeSectionsChanged = sectionsChanged(prevSections, nextSections);
+                home.data = { ...home.data, libraries: result.libraries.visible, sections: nextSections };
+                if (homeSectionsChanged) presentEnrichment(nextSections, false);
+            }
+            if (homeSectionsChanged) render(focus);
+            else refreshChrome(focus);
+        }
+    };
+    function applyHomeRefusal(
+        error: ApiError,
+        libraries: { readonly all: UserLibrary[]; readonly visible: UserLibrary[] } | undefined,
+    ): void {
+        pendingHomeRefusal = undefined;
+        if (top() === home) {
+            homeLoadToken++;
+            homeLoadInFlight = false;
+            foreground.abort();
+        }
+        if (libraries !== undefined) {
+            homeLibrariesFailed = false;
+            knownLibrariesLoaded = true;
+            knownAudiobookLibraryIds = new Set(libraries.all.filter(library => library.type === "audiobooks").map(library => library.id));
+            rememberLibraryTabs(libraries.visible);
+            pendingHomeLibraries = libraries.visible;
+            shell.update(libraries.visible);
+        } else {
+            shell.update([]);
+        }
+        if (home.kind === "home") {
+            home.data = undefined;
+            home.failure = failureText(error, home) ?? "Something went wrong. Try again.";
+            const state = errorState(error);
+            const body = failureBody(error, home);
+            home.error = body === undefined ? state : { ...state, route: body };
+        }
+        render();
+    }
+    function notifyHomeOverlayClosed(): void {
+        if (torn) return;
+        if (pendingHomeRefusal !== undefined && !isHomeOverlayOpen() && !playing && top() === home) {
+            const refusal = pendingHomeRefusal;
+            applyHomeRefusal(refusal.error, refusal.libraries);
+        }
+        homeRealtime?.notifyOverlayClosed();
+    }
+    homeRealtime = new HomeRealtimeCoordinator({
+        session,
+        clock,
+        refresh: refreshHomeQuietly,
+        onCatalogChanged: (ids) => {
+            if (torn) return;
+            const staleSpecs: RequestSpec<unknown>[] = [
+                operations.listHomeSections(),
+                operations.recommendations(),
+                operations.listUserLibraries(),
+                operations.hiddenLibraries(),
+            ];
+            for (const id of ids) {
+                staleSpecs.push(operations.getCatalogItem(id), operations.listSeriesSeasons(id), operations.getAudiobook(id));
+            }
+            cache.discardMany(staleSpecs);
+            browseStack.publish({ kind: "catalog.changed" });
+        },
+        onAccessChanged: () => {
+            if (torn) return;
+            homeAccessToken++;
+            if (homeLoadInFlight || top() === home) {
+                homeLoadToken++;
+                homeLoadInFlight = false;
+                foreground.abort();
+            }
+            homeLibraries?.abort();
+            homeLibraries = undefined;
+            cache.invalidate();
+            rememberedLibraryTabs.delete(libraryTabsKey);
+            pendingHomeLibraries = undefined;
+            browseStack.publish({ kind: "catalog.changed" });
+        },
+        isDeferred: () => homeLoadInFlight || isHomeOverlayOpen(),
+        ...(options.eventsSocket === undefined ? {} : { socket: options.eventsSocket }),
+    });
+    homeRealtime.setVisible(isDocumentVisible());
+    const syncHomeRealtime = (): void => {
+        homeRealtime?.setHomeActive(!torn && !playing && top() === home);
     };
     // Detail the rows don't carry. Continue Watching reads its saved file when the row loads, four at a time.
     // Every other title waits until the marquee has rested (TVFocusMarquee.loadEnrichment).
@@ -1614,6 +1917,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     const active = host.focused();
                     state.data = { query: data.query, days: data.days };
                     if (data.libraries !== undefined) {
+                        knownHiddenLibraries = data.libraries[1];
                         const libraries = visibleLibraries(data.libraries[0], data.libraries[1]);
                         rememberLibraryTabs(libraries);
                         pendingHomeLibraries = libraries;
@@ -1686,20 +1990,14 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 }, quiet);
                 return;
             case "home": {
+                pendingHomeRefusal = undefined;
                 presentation.ensure();
                 const artworkQuery = homeArtworkQuery(imageCapability, window.devicePixelRatio);
                 if (current.kind === "home") readHomeLibraries(current);
-                load(current, async (signal) => {
-                    await probeHomeLimit(signal);
-                    const limit = homeItemLimit();
-                    try {
-                        return await read(operations.listHomeSections(artworkQuery, limit), signal);
-                    } catch (error) {
-                        if (limit === undefined || !unsupportedHomeItemLimit(error)) throw error;
-                        rememberHomeLimit(null);
-                        return await read(operations.listHomeSections(artworkQuery), signal);
-                    }
-                }, sections => {
+                const token = ++homeLoadToken;
+                homeLoadInFlight = true;
+                homeRealtime?.cancelInFlightRefresh();
+                load(current, signal => readHomeSections(signal, artworkQuery), sections => {
                     const focus = host.focused();
                     const libraries = pendingHomeLibraries ?? (current.kind === "home" ? current.data?.libraries : undefined) ?? [];
                     const visibleSections = filterHomeSections(current, sections);
@@ -1710,7 +2008,12 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     // Changed tabs replace the nav nodes, including the still-present avatar.
                     queueMicrotask(upgradeHomeArtwork);
                     return quiet || focus?.zone === "nav" ? focus : undefined;
-                }, quiet);
+                }, quiet, () => {
+                    if (homeLoadToken === token) {
+                        homeLoadInFlight = false;
+                        homeRealtime?.notifyLoadSettled();
+                    }
+                });
                 return;
             }
             case "library":
@@ -2001,7 +2304,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     });
 
     const pop = (): void => {
-        browseStack.pop();
+        const removed = browseStack.pop();
+        if (removed?.kind === "notifications") shell.restoreNotificationsFocus();
         if (options.onWatchPartyContext !== undefined) queueMicrotask(flushPendingWatchPartyContext);
     };
     const push = (next: Route, focus?: FocusTarget): void => browseStack.push(next, focus);
@@ -2024,6 +2328,13 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     const replaceTop = (next: Route): void => { browseStack.replaceTop(next); };
 
     const showRoute = (current: Route, focus: FocusTarget | undefined, arrival: Arrival = "push"): void => {
+        if (current === home && pendingHomeRefusal !== undefined && !isHomeOverlayOpen()) {
+            const refusal = pendingHomeRefusal;
+            syncHomeRealtime();
+            applyHomeRefusal(refusal.error, refusal.libraries);
+            homeRealtime?.notifyOverlayClosed();
+            return;
+        }
         if (current.kind === "home" && current.data === undefined) {
             const sections = cache.peek(operations.listHomeSections());
             if (sections !== undefined) {
@@ -2063,8 +2374,13 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             input.value = current.search.snapshot().query;
         }
         requests.setVisible(current.kind === "requests" ? current.page : undefined);
+        syncHomeRealtime();
         homeDetails.suspend();
         render(focus);
+        if (current.kind === "notifications") {
+            current.inbox.arrive();
+            return;
+        }
         if (current.kind === "person") {
             if (current.stale) {
                 current.person.markStale();
@@ -2194,6 +2510,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         current.focus = focus ?? host.focused();
         stopDetails();
         playing = true;
+        syncHomeRealtime();
         // Theme audio is gone before the player opens AVPlay.
         syncThemeMusic();
         cancelCalendarDay();
@@ -2220,6 +2537,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         host.stop();
         container.hidden = true;
         playing = true;
+        syncHomeRealtime();
         syncThemeMusic();
         open(() => {
             if (torn) return;
@@ -2262,9 +2580,11 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             && !(current.kind === "library" && current.discovery?.panel !== undefined) && shuffleFailure?.route !== current) {
             syncOfflineRefresh(current);
             host.updateZones(shell.syncChrome(lastRoot.baseZones), focus);
+            if (!shell.confirmationOpen) notifyHomeOverlayClosed();
             return;
         }
         render(focus);
+        if (!shell.confirmationOpen) notifyHomeOverlayClosed();
     };
 
     const draw = (focus?: FocusTarget): void => {
@@ -2323,7 +2643,20 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             activePersonal = undefined;
         }
         if (isSectionRoute(current)) activeSection = sectionCatalog(current);
-        const view = current.kind === "requests"
+        const view = current.kind === "notifications"
+            ? current.inbox.view(context.baseUrl, clock.now(), pop, item => {
+                const id = item.seriesId || item.episodeId;
+                if (id) {
+                    const seriesContext = item.seriesId && (item.episodeId !== undefined || item.seasonNumber !== undefined)
+                        ? { seasonNumber: item.seasonNumber, episodeId: item.episodeId }
+                        : undefined;
+                    open({ kind: "item", id, title: item.seriesTitle || item.episodeTitle || "", ...(seriesContext === undefined ? {} : { seriesContext }) });
+                } else if (item.libraryId) {
+                    const library = serverLibrary(item.libraryId) ?? { ...NO_LIBRARY, id: item.libraryId };
+                    push(newRoute({ kind: "library", library, pages: newPages() }));
+                }
+            })
+            : current.kind === "requests"
             ? requestsView(current.page, {
                 baseUrl: context.baseUrl,
                 back: pop,
@@ -2370,7 +2703,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             const decorated = shell.decorate(view, selected, preview, modal ? () => { view.back?.(); } : current.kind === "personal" || isHubRoot(current) ? () => {
                 if (host.focused()?.zone === "nav") pop();
                 else render(tabFocus(current));
-            } : undefined, current.kind === "library" ? `library:${current.library.id}:${current.library.type}:${current.discovery?.mode ?? "Recommended"}` : undefined);
+            } : current.kind === "library" && browseStack.entries().at(-2)?.kind === "notifications" ? pop : undefined, current.kind === "library" ? `library:${current.library.id}:${current.library.type}:${current.discovery?.mode ?? "Recommended"}` : undefined);
             // A bar-focused return does not focus a card to restore this page's hero.
             if (preview && host.name !== view.name) previews.get(current)?.();
             const nav = container.querySelector<HTMLElement>(".browse-nav");
@@ -2426,6 +2759,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 // Capability loss may have replaced Requests with Home while the menu was open.
                 if (top() === current) render(origin);
                 else render(host.focused());
+                notifyHomeOverlayClosed();
             },
         });
     };
@@ -2616,6 +2950,18 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             route.focus === undefined || route.focus.zone === "nav",
         );
     }, {
+        notifications: () => {
+            if (!notifications.enabled) return;
+            const inbox: NotificationsInbox = new NotificationsInbox(session, notifications, focus => {
+                if (torn) return;
+                shell.setNotifications(notifications.enabled ? notifications.count : undefined);
+                const current = top();
+                if (current?.kind === "notifications" && current.inbox === inbox) render(focus);
+            });
+            const route = newRoute({ kind: "notifications", inbox });
+            push(route);
+            void notifications.refresh();
+        },
         requests: () => { host.forgetVisit("requests:hub"); openRequests({ kind: "hub" }); },
         watchParty: () => { host.forgetVisit("watchParty:hub"); openWatchParty(); },
         name: profileName,
@@ -2635,6 +2981,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             settingsScreen = mountSettings(root, session, (hiddenChanged, titleArt, rowsChanged) => {
                 settingsScreen = undefined;
                 if (torn) return;
+                if (rowsChanged === true || hiddenChanged) homeRealtime?.clearPendingRefresh();
                 if (titleArt !== undefined) presentation.acceptTitleArt(titleArt);
                 // HomeSectionsEditorModel.refreshScope: Home and library pages read their rows again.
                 if (rowsChanged === true) {
@@ -2666,6 +3013,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                     reconcileLanguage(false);
                     host.listen();
                 });
+                syncHomeRealtime();
+                notifyHomeOverlayClosed();
                 const spoilersAfterSettings = episodeSpoilers?.settings;
                 if (spoilersBeforeSettings?.hidesImages !== spoilersAfterSettings?.hidesImages || spoilersBeforeSettings?.hidesOverviews !== spoilersAfterSettings?.hidesOverviews) shell.repaint();
                 probeWatchParty();
@@ -2756,6 +3105,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     shell.setShowAudiobooks(showAudiobooks?.value === true);
     shell.update(pendingHomeLibraries ?? []);
     void navigation.reload();
+    void notifications.probe();
     void requests.probe();
     probeWatchParty();
     options.diagnostics?.navigation.attach(navigationSource);
@@ -2832,6 +3182,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 if (current !== undefined) current.focus = host.focused();
                 stopDetails();
                 playing = true;
+                syncHomeRealtime();
                 syncThemeMusic();
                 cancelCalendarDay();
                 host.holdVisit();
@@ -2841,6 +3192,9 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
             }
             if (cardActions.active) cardActions.close();
             if (requestMenu.active) requestMenu.close();
+        },
+        notifyOverlayClosed() {
+            notifyHomeOverlayClosed();
         },
     };
 }

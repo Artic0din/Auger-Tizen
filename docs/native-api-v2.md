@@ -354,6 +354,20 @@ Date-only releases have no time pill.
 A quiet refresh retains cached events on failure; an empty-week failure shows Apple's ErrorView (Sign In Again first after a 401).
 For Calendar week-strip layout, focus rules, empty states, and simulator verification gates, see [Calendar](features/calendar.md) and [simulator-evidence.md](evidence/simulator-evidence.md).
 
+### Notifications inbox
+
+The operations in `src/api/notificationOperations.ts` use the active profile.
+
+| Method and path | How the inbox uses it |
+| --- | --- |
+| `GET /api/v2/notifications/capabilities` | Shows Notifications in the profile menu when `in_app.enabled` is true. |
+| `GET /api/v2/notifications/unread-count` | Reads the menu badge on profile activation, inbox entry and foreground return. |
+| `GET /api/v2/notifications?status=all&limit=24` | Reads newest-first deliveries. Pass `page.next_cursor` as `cursor` for the next page with the same filter and limit. |
+| `POST /api/v2/notifications/{id}/read` | Sends `{}` to mark one delivery read. |
+| `POST /api/v2/notifications/read-all` | Sends the first page’s opaque `read_cutoff` as `through`, preserving newer deliveries. |
+
+Both writes return 204 and the client sends them once.
+
 ### Requests
 
 Defined in `src/api/requestOperations.ts`, all under `/requests`.
@@ -468,7 +482,16 @@ All are Bearer plus Profile, with refresh replay left at its default.
 | stopPlayback | `DELETE /playback/{sessionId}` with a JSON body | never |
 | getPlaybackConnection | `GET /playback/connection` | safe |
 | resetPlaybackLearnedLimit | `DELETE /playback/connection/learned-limit` | never |
+| playbackControlCapabilities | `GET /playback/sessions/control/capabilities` | safe |
+| playbackControlTicket | `POST /playback/sessions/{sessionId}/control/ws-ticket` | never |
 | playback defaults | `GET /settings/values/effective?keys=...` | safe |
+
+Active video playback sessions connect to `GET /playback/sessions/{sessionId}/control/ws` (`src/player/playbackControlSocket.ts`) offering subprotocols `["silo.playback-control.v2", "silo.ticket.<ticket>"]` after minting a single-use ticket with `installation_id`.
+On open the client sends `hello` advertising `pause`, `unpause`, `play_pause`, `seek`, `stop`, `terminate`, `display_message`, `server_restarting`, and `server_shutting_down` (omitting `set_volume`).
+Incoming commands are deduplicated by `command_id` across in-flight commands and the last 256 settled IDs for the attached session, acknowledged with `ack`, executed on `PlaybackController`, and answered with `result` (`completed` or `rejected`).
+While a Watch Party owns transport, `pause`, `unpause`, `play_pause`, and `seek` return `rejected`, while admin and server commands (`stop`, `terminate`, `display_message`, `server_restarting`, `server_shutting_down`) still run.
+Close codes `4001` (`access_changed`) and `4003` (`lifetime_ended`) mint a fresh ticket under active Profile Authority; `4002` (`credential_invalid`) and HTTP `410` stop reconnecting for that session (`playback_session_paused_timeout` surfaces the paused-timeout error); `4004` and `503` `Retry-After` reconnect with bounded backoff.
+Companion phone LAN "Play on TV" discovery (`_silocast._tcp` mDNS and inbound TLS-PSK TCP server) is platform-blocked on Tizen `.wgt` under Auger's privilege ceiling.
 
 Gating (`src/player/controller.ts`): playback proceeds only when the capability answer has `state` available, `allowed`, protocol version 3 in `protocol_versions`, an `installation_id`, and an active profile.
 Otherwise the player fails with "unavailable".
@@ -503,7 +526,8 @@ The player shows the playback error page and the console logs the reason.
 A playlist that cannot be read here (refused, no answer, another origin) is no verdict, and AVPlay gets it as before.
 A define only in a rendition playlist would still be missed.
 The client therefore requests no HLS subtitle rendition (`CLIENT_FEATURES`, `src/player/capabilities.ts`), and the server sends HLS text tracks as artifacts.
-Choosing, changing or turning off a text track on an HLS plan replans and reopens the stream.
+Choosing, changing, or turning off an overlay text track on an HLS plan replans (`track_change`) and keeps the open AVPlay stream without reopening when the server returns the exact same HLS `stream_url` (including `st`) and `expires_at`, delivery, file, timeline origin/offset, recipe, and audio track with no active or target native rendition/embedded or burn-in subtitle mode.
+Changes to the stream URL (including a renewed `st`), `expires_at`, delivery, file, timeline origin/offset, recipe, audio selection, or native rendition/embedded/burn-in subtitle mode still reopen AVPlay.
 On the S95C a master that lists a rendition per text track stopped the page even with a literal video playlist, and one with a single rendition failed to start ([TV results](playback/hls-define-workarounds.md#tv-results-29-nov-2026)).
 
 Audio tracks: `original_http` carries the validated claim `client_selected_audio_track_v1`, as Apple TV 4K's does, so the server keeps a non-default audio track on direct play instead of converting it.
@@ -644,6 +668,21 @@ The Settings rows editor reads with the first two, saves with replace, resets wi
 - A settings list with an empty or repeated row id is refused as `invalid_response`, as Apple's `incompleteHomeLayout`.
 - The replace body sends only `SectionOverrideWrite` members: never `created_at` or `updated_at`, no `section_id` for a row the profile built, and no `config` or `user_config` when none is saved, because `{}` saves an explicitly empty one.
 - `layoutOverrides` (`src/ui/profileHomeLayout.ts`) builds that body from an edited row list, as Apple's `ProfileHomeLayout.overrides`: positions are written only once the profile orders the page.
+
+### Realtime events (Home)
+
+Defined in `src/api/eventsOperations.ts`, decoded in `src/contracts/v2/events.ts`, and driven by `HomeRealtimeCoordinator` (`src/ui/homeRealtime.ts`) from `src/ui/browse.ts`.
+Contracts and lifecycle follow upstream `silo-server` `866af599`, `silo-android` (`HomeRealtimeCoordinator`, `9a443da1`), and `silo-apple` (`HomeWatchStateRealtime`, `199deab1`).
+
+| Operation | Method and path | Retry |
+| --- | --- | --- |
+| `eventsSocketTicket` | `POST /events/ws-ticket` | `never` (Bearer plus Profile) |
+| events socket | `GET /events/ws?channels=user_state,catalog` (`ws:` / `wss:` over API root) | managed reconnect |
+
+- **Ticket mint and subprotocol auth:** before dialing, `HomeRealtimeCoordinator` captures `session.authorityGeneration` and `session.activeProfile.id` and mints a single-use ticket (`protocol === "silo.events.v2"`, subprotocol-safe token characters, `expires_in` 1–30 s, `max_connection_seconds` 1–300 s). The WebSocket offers `["silo.events.v2", "silo.ticket.<ticket>"]` via subprotocols only (never in the query string) and checks that the server negotiates `silo.events.v2` (`1000` `"protocol_error"` close and retry on mismatch). Expired tickets are discarded without dialing, and tickets are never reused.
+- **Subscribe and frame handling:** sends `{"type":"subscribe","channels":["user_state","catalog"]}` on open (or on `hello` with `required_action !== "none"`). Server frames are decoded defensively without throwing. On `subscribed` confirming `user_state` or `catalog`, reconnect backoff resets and a catch-up REST refresh schedules after initial Home load completes. `user_state.changed` triggers a refresh only when `data.profile_id` matches the active Profile ID; any `catalog` event invalidates Home and library caches and refreshes both sections and library tabs.
+- **Close codes, rotation, and degradation:** proactively closes and rotates before `max_connection_seconds` or on `4003` (`lifetime_ended`) with a fresh ticket and no backoff. `access_changed` frames or `4001` closes invalidate Home/library caches, immediately refetch sections and libraries without debounce, and reconnect with zero backoff. `4002` (`credential_invalid`) stops reconnecting. `4004` (`authority_unavailable`), transport failures, or transient ticket errors back off exponentially from `1 s` up to `30 s`, honoring server `Retry-After` capped at `60 s`. Permanent `401`, `403`, `404`, `405`, or `501` ticket refusals degrade silently to pull-only REST without showing any error banner.
+- **Coalescing, lifecycle, and Authority fencing:** `user_state` and `catalog` events coalesce behind a `1 s` trailing debounce with at most one follow-up refresh if events arrive mid-flight. The socket connects only while Home is the top route, playback is inactive, and the document is visible (`!document.hidden && document.visibilityState === "visible"`). Backgrounding, leaving Home, playback takeover, or any `NativeSession` Authority change aborts in-flight mints/refreshes, closes the socket, cancels pending timers, and discards prior-Authority frames/responses. Returning visible on Home reconnects and schedules a catch-up refresh even when the events socket is unsupported. Quiet refreshes preserve FocusHost `{ zone, key }` and scroll offsets, defer while overlays (`CardActions`, `RequestRecordMenu`, `Settings`, Sign Out confirmation, `app.ts` `ExitDialog`) are open, and leave existing rows visible if a quiet REST read fails.
 
 ## Failure handling summary
 

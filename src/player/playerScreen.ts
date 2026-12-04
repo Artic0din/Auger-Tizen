@@ -28,6 +28,7 @@ import { artwork, thumbnailProgress } from "../ui/browseViews.ts";
 import { artworkSymbol, defaultArtwork } from "../ui/defaultArtwork.ts";
 import { episodeAirDate, episodeRuntime } from "../ui/episodeCaption.ts";
 import type { WatchPartyHub } from "../ui/watchPartyHub.ts";
+import { browserSocket, type RoomSocketFactory } from "../ui/watchPartySocket.ts";
 import type { WatchPartySyncStatus } from "../ui/watchPartyPlayback.ts";
 import { mountWatchPartyRoomPanel, type WatchPartyRoomPanel } from "../ui/watchPartyRoomPanel.ts";
 import type { AVPlay } from "./avplay.ts";
@@ -1189,18 +1190,27 @@ export function mountPlayerScreen(
         const pill = live?.bufferingPill;
         const reconnecting = view.phase === "loading" && (view.detail === "reconnecting" || view.detail === "restoring");
         const notice = live?.bufferingNotice;
-        noticeCard.hidden = !reconnecting && notice === undefined;
+        const remoteNotice = live?.remoteNotice;
+        noticeCard.hidden = !reconnecting && remoteNotice === undefined && notice === undefined;
         if (reconnecting) {
             // PlayerViewModel.presentedNotice (silo-apple 3289bedb, PlayerViewModel.swift:513-527): reconnect notice takes precedence over transient notices.
             noticeTitle.textContent = translate("player.notice.reconnectingTitle");
             noticeDetail.textContent = translate("player.notice.reconnectingBody");
             noticeDetail.hidden = false;
             noticeMark.innerHTML = infoCircleIcon();
+            noticeMark.className = "player-alert-mark";
+        } else if (remoteNotice !== undefined) {
+            noticeTitle.textContent = remoteNotice.title;
+            noticeDetail.textContent = remoteNotice.message;
+            noticeDetail.hidden = remoteNotice.message === "";
+            noticeMark.innerHTML = remoteNotice.tone === "warning" ? warningTriangleIcon() : infoCircleIcon();
+            noticeMark.className = remoteNotice.tone === "warning" ? "player-alert-mark player-alert-warning" : "player-alert-mark";
         } else if (notice !== undefined) {
             noticeTitle.textContent = notice.text;
             noticeDetail.textContent = "";
             noticeDetail.hidden = true;
             noticeMark.innerHTML = notice.lowered ? arrowDownCircleIcon() : infoCircleIcon();
+            noticeMark.className = "player-alert-mark";
         }
         bufferingCard.hidden = pill === undefined;
         if (pill?.kind !== drawnBufferingKind) {
@@ -2575,6 +2585,7 @@ export interface PlayerPlatform {
     readonly model: string;
     readonly appVersion: string;
     readonly clock?: Clock;
+    readonly controlSocket?: RoomSocketFactory;
 }
 
 /**
@@ -2660,6 +2671,7 @@ export function startPlayback(
         ...(resolutionCap === undefined ? {} : { resolutionCap }),
         ...(settingsFlusher === undefined ? {} : { settingsFlusher }),
         ...(stillWatchingThreshold === undefined ? {} : { stillWatchingThreshold }),
+        controlSocket: platform.controlSocket ?? browserSocket,
     });
     if (diagnostics !== undefined && scope !== undefined) {
         let lastAvplayKey: string | undefined;

@@ -87,6 +87,9 @@ import type {
     TrackChange,
     TrackChoice,
 } from "./subtitleTypes.ts";
+import { type PlaybackControlCommand, readNoticePayload, readSeekPosition } from "../contracts/v2/playbackControl.ts";
+import type { RoomSocketFactory } from "../ui/watchPartySocket.ts";
+import { PlaybackControlSocket, type PlaybackControlCommandResult } from "./playbackControlSocket.ts";
 import { WatchPartyPlaybackAdapter, type WatchPartyPlaybackHost } from "./watchPartyAdapter.ts";
 import { WatchPartyHeldSeek, WatchPartyInPlaceCatchup, WatchPartyReloadBudget } from "./watchPartyCatchup.ts";
 import {
@@ -209,10 +212,17 @@ export interface TrackView {
     readonly secondary?: { readonly choices: readonly TrackChoice[]; readonly selectedId: string | undefined } | undefined;
 }
 
+export interface RemoteNoticeView {
+    readonly title: string;
+    readonly message: string;
+    readonly tone: "info" | "warning";
+}
+
 /** Apple's buffering prompt, undo pill and notice, drawn over loading and playback alike. */
 export interface BufferingOverlay {
     readonly bufferingPill?: BufferingPillView | undefined;
     readonly bufferingNotice?: BufferingNoticeView | undefined;
+    readonly remoteNotice?: RemoteNoticeView | undefined;
 }
 
 export type PlaybackView =
@@ -341,6 +351,8 @@ export interface PlaybackDeps {
     readonly settingsFlusher?: PlayerSettingsFlusher;
     /** Local Still Watching threshold (0 = Off, 1..20 consecutive auto-advances; default 3) (#796). */
     readonly stillWatchingThreshold?: () => number;
+    /** Outbound `silo.playback-control.v2` WebSocket factory; enabled by `startPlayback` and remote-control tests. */
+    readonly controlSocket?: RoomSocketFactory;
 }
 
 const PROGRESS_INTERVAL_MS = 10000;
@@ -537,6 +549,11 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     private readonly deps: PlaybackDeps;
     private readonly flusher: PlayerSettingsFlusher;
     private readonly ownsFlusher: boolean;
+    private readonly controlSocket: PlaybackControlSocket | undefined;
+    private readonly seekOutcomes = new WeakMap<Promise<void>, boolean>();
+    private remoteReanchor: { readonly attempt: Attempt; readonly resolve: (moved: boolean) => void } | undefined;
+    private remoteNotice: RemoteNoticeView | undefined;
+    private cancelRemoteNotice: (() => void) | undefined;
     private readonly stillWatching = new PlayerStillWatchingGuard();
     private readonly readStillWatchingThreshold: () => number;
     private nextStartUnattended = false;
@@ -554,6 +571,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     /** Increases on every AVPlay open and teardown; callbacks of an older value are dropped. */
     private transport = 0;
     private cancelStartup: (() => void) | undefined;
+    private releaseStartupSeek: (() => void) | undefined;
     private shownError: PlaybackError | undefined;
     private traceSeq = 0;
     private current: PlaybackView = { phase: "closed" };
@@ -591,6 +609,14 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         });
         this.stopFlusherCommit = this.flusher.onCommit(key => {
             if (key === AUTO_NEXT_KEY && this.attempt !== undefined) this.attempt.settingsEpoch += 1;
+        });
+        this.controlSocket = deps.controlSocket === undefined ? undefined : new PlaybackControlSocket({
+            session: deps.session,
+            client: { name: "Auger-Tizen", version: deps.device.appVersion },
+            clock: deps.clock,
+            socket: deps.controlSocket,
+            onCommand: (command) => this.handleRemoteControlCommand(command),
+            onSessionEnded: (reason) => this.handleRemoteSessionEnded(reason),
         });
         this.pending = transportLock(deps.avplay);
         globalThis.addEventListener?.("online", this.onConnectivity);
@@ -956,26 +982,33 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             }
             return;
         }
+        this.applyPaused(attempt, paused);
+    }
+
+    private applyPaused(attempt: Attempt, paused: boolean): boolean {
         this.stillWatching.recordViewerAction();
         attempt.transportCommandCount++;
         // A seek reanchor replaces the transport; preparation must use the latest intent.
         if (!attempt.started) {
-            if (attempt.presented) attempt.paused = paused;
-            return;
+            if (attempt.presented) {
+                attempt.paused = paused;
+                return true;
+            }
+            return false;
         }
         // AVPlay rejects play and pause while seekTo is outstanding. Keep the request and apply it when the seek ends.
         if (attempt.busy && this.pending.seek !== undefined && !changeHoldsBusy(attempt)) {
             attempt.pauseAfterSeek = paused;
             this.showPlayback(attempt);
-            return;
+            return true;
         }
-        if (attempt.paused === paused) { this.showPlayback(attempt); return; }
+        if (attempt.paused === paused) { this.showPlayback(attempt); return true; }
         if (attempt.busy && !attempt.subtitles.isReporting && !(attempt.change.state === "changing" && attempt.change.kind === "quality")) {
-            return;
+            return false;
         }
         if (attempt.hidden || attempt.restoring) {
             attempt.paused = paused;
-            return;
+            return true;
         }
         try {
             if (paused) {
@@ -984,10 +1017,13 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 this.deps.avplay.play();
             }
             attempt.paused = paused;
+            this.showPlayback(attempt);
+            return true;
         } catch {
             // Not allowed in the player's state right now; the next key press tries again.
+            this.showPlayback(attempt);
+            return false;
         }
-        this.showPlayback(attempt);
     }
 
     seekBy(seconds: number): void {
@@ -1186,7 +1222,11 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         }
         const transport = this.transport;
         attempt.seekTarget = target;
+        let syncOutcome: boolean | undefined;
+        let seekPromise: Promise<void> | undefined;
         const settled = (moved: boolean): void => {
+            syncOutcome = moved;
+            if (seekPromise !== undefined) this.seekOutcomes.set(seekPromise, moved);
             if (transport !== this.transport || !attempt.live) {
                 attempt.pauseAfterSeek = undefined;
                 attempt.queuedSeekSeconds = undefined;
@@ -1255,6 +1295,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 () => settled(true),
                 () => settled(false),
             );
+            seekPromise = this.pending.seek;
+            if (seekPromise !== undefined && syncOutcome !== undefined) this.seekOutcomes.set(seekPromise, syncOutcome);
         } catch {
             settled(false);
         }
@@ -1289,6 +1331,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         attempt.resumeGeneration += 1;
         attempt.restoring = false;
         attempt.hidden = true;
+        this.controlSocket?.setVisible(false);
         if (this.isSyncedWatchParty(attempt)) attempt.paused = true;
         attempt.queuedSeekSeconds = undefined;
         attempt.queuedSkips = undefined;
@@ -1490,6 +1533,9 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             this.leave(attempt, "stop");
         }
         this.attempt = undefined;
+        this.settleRemoteReanchor(false);
+        this.controlSocket?.stop();
+        this.clearRemoteNotice();
         this.stopFlusherCommit();
         if (this.ownsFlusher) this.flusher.destroy();
         this.stopAuthority();
@@ -1789,6 +1835,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             void this.stopSession(attempt).catch(() => undefined);
             return;
         }
+        this.syncControlSocket(attempt);
         if (this.isSyncedWatchParty(attempt)) this.publishWatchPartySnapshot();
         this.scheduleProgress(attempt);
         reachedStage(trace, "start");
@@ -2123,10 +2170,12 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 else this.recoverConnection(attempt);
                 return;
             }
+            if (operation === "seek_reanchor") this.settleRemoteReanchor(false, attempt);
             this.sessionFailure(attempt, error);
             return;
         }
         if (!current()) {
+            if (operation === "seek_reanchor") this.settleRemoteReanchor(false, attempt);
             return;
         }
         if ((operation === "track_change" || operation === "quality_change") && decision.outcome === "adaptation_unavailable") {
@@ -2141,6 +2190,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         }
         attempt.busy = false;
         attempt.seekReanchoring = false;
+        if (!attempt.hidden) this.syncControlSocket(attempt);
         if (this.isSyncedWatchParty(attempt)) this.publishWatchPartySnapshot();
         if (decision.outcome === "playable") {
             if (decision.sessionId !== sessionId) {
@@ -2190,6 +2240,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
 
     /** A codec or route failure on this TV: the server picks the next route, a bounded number of times. */
     private routeFailed(attempt: Attempt, classification: string): void {
+        this.settleRemoteReanchor(false, attempt);
         attempt.queuedSeekSeconds = undefined;
         attempt.queuedSkips = undefined;
         attempt.pendingSkipUndo = undefined;
@@ -2346,6 +2397,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         attempt.change = { state: "idle" };
         attempt.busy = false;
         attempt.seekReanchoring = false;
+        if (!attempt.hidden) this.syncControlSocket(attempt);
         attempt.seekFailure = undefined;
         attempt.changeFailure = undefined;
         attempt.endedDuringChange = false;
@@ -2516,6 +2568,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             attempt.started = true;
             attempt.presented = true;
             attempt.resuming = false;
+            this.settleRemoteReanchor(true, attempt);
             reachedStage(attempt.trace, "avplay_play");
             enterStage(attempt.trace, "playing");
             attempt.trace.buffering = false;
@@ -2538,15 +2591,34 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             play();
             return;
         }
+        this.startResumeSeek(attempt, transport, startMs, play);
+    }
+
+    private startResumeSeek(attempt: Attempt, transport: number, startMs: number, onReady: () => void): void {
         enterStage(attempt.trace, "avplay_seek");
+        this.armStartup(attempt, transport);
+        let release: (() => void) | undefined;
+        const clearRelease = (): void => {
+            if (release !== undefined && this.releaseStartupSeek === release) {
+                this.releaseStartupSeek = undefined;
+            }
+        };
         try {
-            this.seekTo(startMs, play, () => {
+            release = this.seekTo(startMs, () => {
+                clearRelease();
+                onReady();
+            }, () => {
+                clearRelease();
                 if (transport === this.transport && attempt.live) {
                     noteAvplay(attempt, "seekTo:failed");
                     this.routeFailed(attempt, "avplay_resume_seek_failed");
                 }
             });
+            if (release !== undefined && transport === this.transport && attempt.live && !attempt.started) {
+                this.releaseStartupSeek = release;
+            }
         } catch (error) {
+            clearRelease();
             const name = error instanceof Error && error.name ? error.name : "error";
             noteAvplay(attempt, `seekTo:${name}`);
             this.routeFailed(attempt, "avplay_resume_seek_failed");
@@ -2681,11 +2753,20 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             attempt.deferredOpen = false;
             attempt.restoreOpen = undefined;
         }
+        const startupDue = this.startupDue;
         this.startupDue = undefined;
         this.cancelStartup?.();
         this.cancelStartup = undefined;
+        const releaseStartupSeek = this.releaseStartupSeek;
+        this.releaseStartupSeek = undefined;
         const pending = [this.pending.seek, this.pending.restore].filter((op): op is Promise<void> => op !== undefined);
         if (pending.length > 0) {
+            if (releaseStartupSeek !== undefined && this.pending.seek !== undefined) {
+                const seek = this.pending.seek;
+                const waitMs = startupDue === undefined ? STARTUP_TIMEOUT_MS : Math.max(0, startupDue - this.deps.clock.now());
+                const cancel = this.deps.clock.schedule(() => { releaseStartupSeek(); }, waitMs);
+                void seek.then(cancel);
+            }
             const closing = Promise.all(pending).then(() => this.closeAVPlay());
             this.pending.closing = closing;
             void closing.then(() => {
@@ -2703,26 +2784,38 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             this.deps.avplay.close();
             this.pending.deferredCloseGen = undefined;
         } catch {
-            // The pending seek has settled; a platform failure cannot be repaired here.
+            this.pending.deferredCloseGen = this.pending.streamGen;
         }
     }
 
-    private seekTo(milliseconds: number, success: () => void, error: () => void): void {
+    private seekTo(milliseconds: number, success: () => void, error: () => void): (() => void) | undefined {
+        const transport = this.transport;
+        const streamGen = this.pending.streamGen;
         let release: () => void = () => undefined;
         const seek = new Promise<void>((resolve) => { release = resolve; });
         this.pending.seek = seek;
-        const settled = (callback: () => void): void => {
+        let settled = false;
+        const finish = (callback?: () => void): void => {
+            if (settled) return;
+            settled = true;
             if (this.pending.seek === seek) {
                 this.pending.seek = undefined;
             }
             release();
-            callback();
+            callback?.();
+        };
+        const onNativeCallback = (callback: () => void): void => {
+            if (!settled) finish(callback);
+            if (this.pending.deferredCloseGen === streamGen && transport !== this.transport) {
+                this.closeAVPlay();
+            }
         };
         try {
-            this.deps.avplay.seekTo(milliseconds, () => settled(success), () => settled(error));
+            this.deps.avplay.seekTo(milliseconds, () => onNativeCallback(success), () => onNativeCallback(error));
         } catch {
-            settled(error);
+            finish(error);
         }
+        return settled ? undefined : () => finish();
     }
 
     // --- progress and stop ---
@@ -3334,6 +3427,9 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         attempt.cancelRecovery = undefined;
         attempt.recovery?.end(false, this.deps.clock.now());
         if (this.attempt === attempt) {
+            this.settleRemoteReanchor(false, attempt);
+            this.controlSocket?.detach("seek_failed");
+            this.clearRemoteNotice();
             this.closeTransport();
         }
         if (how === "stop") {
@@ -3383,6 +3479,10 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         }
         noteApiError(attempt.trace, error);
         if (error instanceof ApiError && error.status === 410) {
+            if (error.problemId === "playback_session_paused_timeout") {
+                this.handleRemoteSessionEnded("paused_timeout");
+                return;
+            }
             // Ended by an administrator: leave, and never start a fresh session at this position.
             const isWatchParty = this.isSyncedWatchParty(attempt);
             this.resetWatchPartyState(false);
@@ -3452,9 +3552,14 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     private armStartup(attempt: Attempt, transport: number, deadline = this.deps.clock.now() + STARTUP_TIMEOUT_MS): void {
         this.startupDue = deadline;
         this.cancelStartup?.();
+        this.cancelStartup = undefined;
+        if (attempt.hidden || attempt.restoring) return;
         this.cancelStartup = this.deps.clock.schedule(() => {
             this.startupDue = undefined;
             if (transport === this.transport && !attempt.started && !attempt.hidden && attempt.live) {
+                const releaseSeek = this.releaseStartupSeek;
+                this.releaseStartupSeek = undefined;
+                releaseSeek?.();
                 noteAvplay(attempt, "startup_timeout");
                 this.routeFailed(attempt, "avplay_startup_timeout");
             }
@@ -3733,6 +3838,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             }
             attempt.playbackAttemptId = body.playback_attempt_id;
             attempt.sessionId = decision.sessionId;
+            this.syncControlSocket(attempt);
             attempt.sequence = 0;
             attempt.stopped = false;
             attempt.ended = false;
@@ -3797,6 +3903,10 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 return;
             case "ended": {
                 recovery?.end(false, this.deps.clock.now());
+                if (verdict.pausedTimeout === true) {
+                    this.handleRemoteSessionEnded("paused_timeout");
+                    return;
+                }
                 const isWatchParty = this.isSyncedWatchParty(attempt);
                 this.resetWatchPartyState(false);
                 this.leave(attempt, "abandon");
@@ -3872,6 +3982,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             return;
         }
         attempt.restoring = false;
+        this.controlSocket?.setVisible(true);
         if (!attempt.started && this.startupDue !== undefined) {
             this.armStartup(attempt, this.transport, this.startupDue);
             return;
@@ -3910,6 +4021,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 attempt.started = true;
                 attempt.presented = true;
                 attempt.resuming = false;
+                this.settleRemoteReanchor(true, attempt);
                 if (attempt.recovery?.active === true) attempt.recovery.recovered(this.deps.clock.now());
                 if (attempt.plan !== undefined && attempt.subtitles.alignOpenStream(attempt.plan) !== "aligned") return;
                 attempt.appliedRect = undefined;
@@ -4073,6 +4185,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         if (!attempt.live || attempt.hidden || attempt.recovery?.active === true || !attempt.presented || !attempt.started) {
             return;
         }
+        this.syncControlSocket(attempt);
         if (attempt.cancelTimer !== undefined) {
             return;
         }
@@ -4534,12 +4647,198 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             if (this.shown !== serial) return;
             if (view.phase === "loading" || view.phase === "playing" || view.phase === "paused") {
                 const { pill, notice } = attempt.bufferingQuality;
-                if (pill !== undefined || notice !== undefined) view = { ...view, ...(pill === undefined ? {} : { bufferingPill: pill }), ...(notice === undefined ? {} : { bufferingNotice: notice }) };
+                const remote = this.remoteNotice;
+                if (pill !== undefined || notice !== undefined || remote !== undefined) {
+                    view = {
+                        ...view,
+                        ...(pill === undefined ? {} : { bufferingPill: pill }),
+                        ...(notice === undefined ? {} : { bufferingNotice: notice }),
+                        ...(remote === undefined ? {} : { remoteNotice: remote }),
+                    };
+                }
             }
         }
         this.current = view;
         for (const listener of this.listeners.slice()) {
             listener(view);
+        }
+    }
+
+    // --- Remote playback control (`silo.playback-control.v2`) ---
+
+    private syncControlSocket(attempt: Attempt): void {
+        if (this.controlSocket === undefined || !attempt.live || this.attempt !== attempt || attempt.sessionId === undefined) return;
+        this.controlSocket.setVisible(!attempt.hidden);
+        this.controlSocket.attach({ sessionId: attempt.sessionId, installationId: attempt.installationId });
+    }
+
+    private settleRemoteReanchor(moved: boolean, attempt?: Attempt): void {
+        const pending = this.remoteReanchor;
+        if (pending === undefined || (attempt !== undefined && pending.attempt !== attempt)) return;
+        this.remoteReanchor = undefined;
+        pending.resolve(moved);
+    }
+
+    private clearRemoteNotice(): void {
+        this.cancelRemoteNotice?.();
+        this.cancelRemoteNotice = undefined;
+        this.remoteNotice = undefined;
+    }
+
+    private showRemoteNotice(notice: RemoteNoticeView, durationMs: number): void {
+        this.cancelRemoteNotice?.();
+        this.remoteNotice = notice;
+        this.cancelRemoteNotice = this.deps.clock.schedule(() => {
+            this.cancelRemoteNotice = undefined;
+            if (this.remoteNotice !== notice) return;
+            this.remoteNotice = undefined;
+            if (this.attempt !== undefined && this.attempt.live) {
+                this.show(this.base);
+            }
+        }, durationMs);
+        if (this.attempt !== undefined && this.attempt.live) {
+            this.show(this.base);
+        }
+    }
+
+    private async handleRemoteControlCommand(command: PlaybackControlCommand): Promise<PlaybackControlCommandResult> {
+        const attempt = this.active();
+        if (attempt === undefined || attempt.sessionId !== command.sessionId) {
+            return { status: "rejected", error: "no_active_session" };
+        }
+        switch (command.name) {
+            case "pause":
+            case "unpause":
+            case "play_pause":
+            case "seek": {
+                if (this.isSyncedWatchParty(attempt)) {
+                    return { status: "rejected", error: "watch_party_active" };
+                }
+                if (command.name === "pause" || command.name === "unpause" || command.name === "play_pause") {
+                    if (!attempt.started || attempt.busy || attempt.hidden || attempt.restoring || attempt.restoreOpen !== undefined) {
+                        return { status: "rejected", error: "playback_not_ready" };
+                    }
+                    const targetPaused = command.name === "pause"
+                        ? true
+                        : command.name === "unpause"
+                            ? false
+                            : !attempt.paused;
+                    return this.applyPaused(attempt, targetPaused)
+                        ? { status: "completed" }
+                        : { status: "rejected", error: "transport_failed" };
+                }
+                const position = readSeekPosition(command.payload);
+                if (position === undefined) {
+                    return { status: "rejected", error: "missing_seek_position" };
+                }
+                if (
+                    !attempt.started ||
+                    attempt.plan === undefined ||
+                    attempt.busy ||
+                    attempt.hidden ||
+                    attempt.restoring ||
+                    attempt.restoreOpen !== undefined ||
+                    (!seekableAt(attempt.plan, Math.max(0, Math.min(position, attempt.plan.durationSeconds ?? Number.MAX_VALUE))) && attempt.subtitles.subtitleSwitchOut)
+                ) {
+                    return { status: "rejected", error: "seek_unavailable" };
+                }
+                const previousSeek = this.pending.seek;
+                this.seekToSeconds(position);
+                const seekPromise = this.pending.seek;
+                if (seekPromise !== undefined && seekPromise !== previousSeek) {
+                    await seekPromise;
+                    return attempt.live && this.attempt === attempt && attempt.sessionId === command.sessionId && this.seekOutcomes.get(seekPromise) === true
+                        ? { status: "completed" }
+                        : { status: "rejected", error: "seek_failed" };
+                }
+                if (attempt.seekReanchoring) {
+                    const moved = await new Promise<boolean>((resolve) => {
+                        this.settleRemoteReanchor(false);
+                        this.remoteReanchor = { attempt, resolve };
+                    });
+                    return moved && attempt.live && this.attempt === attempt && attempt.sessionId === command.sessionId
+                        ? { status: "completed" }
+                        : { status: "rejected", error: "seek_failed" };
+                }
+                return { status: "rejected", error: "seek_failed" };
+            }
+            case "display_message": {
+                const { title, message } = readNoticePayload(command.payload);
+                this.showRemoteNotice({
+                    title: title ?? translate("player.notice.serverMessageTitle"),
+                    message: message ?? translate("player.notice.serverMessage"),
+                    tone: "info",
+                }, 8_000);
+                return { status: "completed" };
+            }
+            case "server_restarting": {
+                const { title, message } = readNoticePayload(command.payload);
+                this.showRemoteNotice({
+                    title: title ?? translate("player.notice.serverRestartingTitle"),
+                    message: message ?? translate("player.notice.serverRestarting"),
+                    tone: "warning",
+                }, 10_000);
+                return { status: "completed" };
+            }
+            case "server_shutting_down": {
+                const { title, message } = readNoticePayload(command.payload);
+                this.showRemoteNotice({
+                    title: title ?? translate("player.notice.serverShuttingDownTitle"),
+                    message: message ?? translate("player.notice.serverShuttingDown"),
+                    tone: "warning",
+                }, 10_000);
+                return { status: "completed" };
+            }
+            case "stop":
+            case "terminate": {
+                const byAdmin = command.issuedByKind === "admin";
+                const { message } = readNoticePayload(command.payload);
+                const reasonText = message ?? command.reason;
+                const isTerminate = command.name === "terminate";
+                return {
+                    status: "completed",
+                    afterResult: () => this.finishRemoteStop(attempt, isTerminate, byAdmin, reasonText),
+                };
+            }
+            default:
+                return { status: "rejected", error: "unsupported_command" };
+        }
+    }
+
+    private finishRemoteStop(attempt: Attempt, isTerminate: boolean, byAdmin: boolean, reasonText: string | undefined): void {
+        if (!attempt.live || this.attempt !== attempt) return;
+        if (byAdmin || reasonText !== undefined) {
+            const message = reasonText ?? translate(isTerminate ? "player.notice.adminEnded" : "player.notice.adminStopped");
+            this.fail(attempt, {
+                kind: "terminal",
+                reason: isTerminate ? "session_terminated" : byAdmin ? "stopped_by_admin" : "stopped_by_server",
+                message,
+                retryable: false,
+            }, !isTerminate);
+            return;
+        }
+        const isWatchParty = this.isSyncedWatchParty(attempt);
+        this.resetWatchPartyState(false);
+        this.leave(attempt, isTerminate ? "abandon" : "stop");
+        this.attempt = undefined;
+        if (isWatchParty) {
+            this.watchPartyAdapter.update(EMPTY_WATCH_PARTY_SNAPSHOT);
+            this.watchPartyAdapter.playerDidExit();
+        }
+        this.show({ phase: "closed" });
+        this.deps.exits.onEnd("ended_by_server");
+    }
+
+    private handleRemoteSessionEnded(reason: "paused_timeout"): void {
+        const attempt = this.active();
+        if (attempt === undefined) return;
+        if (reason === "paused_timeout") {
+            this.fail(attempt, {
+                kind: "terminal",
+                reason: "playback_session_paused_timeout",
+                message: translate("error.playback_session_paused_timeout"),
+                retryable: false,
+            }, false);
         }
     }
 

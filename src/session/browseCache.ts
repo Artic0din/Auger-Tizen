@@ -115,6 +115,7 @@ export class BrowseCache {
     private readonly entries = new Map<string, string>();
     private closed = false;
     private generation = 0;
+    private readonly keyGenerations = new Map<string, number>();
     private readonly unreachable = new Set<string>();
     get offline(): boolean { return this.unreachable.size > 0; }
     isOffline(spec: RequestSpec<unknown>): boolean {
@@ -193,17 +194,33 @@ export class BrowseCache {
         return this.storage === storage && (account === undefined || matchesAccount(this.identity, account));
     }
 
-    close(): void { this.closed = true; this.entries.clear(); this.unreachable.clear(); live.delete(this); }
+    close(): void { this.closed = true; this.entries.clear(); this.unreachable.clear(); this.keyGenerations.clear(); live.delete(this); }
 
-    invalidate(): void { if (this.closed) return; this.generation++; this.entries.clear(); this.persist(); }
+    invalidate(): void { if (this.closed) return; this.generation++; this.keyGenerations.clear(); this.entries.clear(); this.persist(); }
 
     /** Drop one response after an explicit 403 or 404. Memory and the snapshot both lose it. */
     discard(spec: RequestSpec<unknown>): void {
         const key = cacheKey(spec);
         if (key === undefined || this.closed) return;
+        this.keyGenerations.set(key, (this.keyGenerations.get(key) ?? 0) + 1);
         this.entries.delete(key);
         this.unreachable.delete(key);
         this.persist();
+    }
+
+    /** Drops several cached responses and persists the snapshot once. */
+    discardMany(specs: readonly RequestSpec<unknown>[]): void {
+        if (this.closed) return;
+        let changed = false;
+        for (const spec of specs) {
+            const key = cacheKey(spec);
+            if (key === undefined) continue;
+            this.keyGenerations.set(key, (this.keyGenerations.get(key) ?? 0) + 1);
+            const deletedEntry = this.entries.delete(key);
+            const deletedUnreachable = this.unreachable.delete(key);
+            if (deletedEntry || deletedUnreachable) changed = true;
+        }
+        if (changed) this.persist();
     }
 
     peek<T>(spec: RequestSpec<T>): T | undefined {
@@ -220,10 +237,14 @@ export class BrowseCache {
     async read<T>(spec: RequestSpec<T>, fetch: (request: RequestSpec<T>) => Promise<T>): Promise<T> {
         const key = cacheKey(spec);
         const generation = this.generation;
+        const keyGeneration = key === undefined ? 0 : (this.keyGenerations.get(key) ?? 0);
         try {
             const result = await fetch({ ...spec, decode: raw => {
                 const result = spec.decode(raw);
-                if (key !== undefined && !this.closed && generation === this.generation && !spec.signal?.aborted) this.store(key, raw);
+                if (key !== undefined && !this.closed && generation === this.generation
+                    && keyGeneration === (this.keyGenerations.get(key) ?? 0) && !spec.signal?.aborted) {
+                    this.store(key, raw);
+                }
                 return result;
             } });
             if (key !== undefined) this.unreachable.delete(key);

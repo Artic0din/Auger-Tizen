@@ -162,7 +162,7 @@ export const BUFFERING_QUALITY_FEATURE = "buffering_quality_v1";
  * failed to start. Without the features the server sends HLS text tracks as artifacts, which the app draws.
  * The player still handles a rendition a server sends unasked, so the features can be requested again.
  */
-export const CLIENT_FEATURES: readonly string[] = ["playback_plan_v3", "embedded_subtitles_v1"];
+export const CLIENT_FEATURES: readonly string[] = ["playback_plan_v3", "embedded_subtitles_v1", "paused_timeout_v1"];
 
 export function clientFeatures(bufferingQuality = false): readonly string[] {
     return bufferingQuality ? [...CLIENT_FEATURES, BUFFERING_QUALITY_FEATURE] : CLIENT_FEATURES;
