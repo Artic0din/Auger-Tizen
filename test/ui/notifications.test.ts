@@ -355,3 +355,37 @@ journey("active inbox rejects mismatched profile rows and deduplicates repeated 
     await tv.page.locator('[data-view="notifications"]').waitFor();
     assert.equal(await tv.page.locator(".inbox-row").count(), 1, "duplicate IDs within one page collapse to one row");
 });
+
+journey("ambiguous write reconciles without rolling back, multi-page foreground refresh preserves focus, and episode notifications preserve season context", async tv => {
+    // 1. Ambiguous single-read failure reloads server state instead of prematurely rolling back optimistic read.
+    await enter(tv, page([row(1, "request.fulfilled"), row(2, "webhook.auto_disabled")], cursor));
+    tv.fake.dropNextAnswer(`/notifications/${id(1)}/read`);
+    tv.fake.script("/notifications/unread-count", count(2));
+    tv.fake.script(list, page([row(1, "request.fulfilled", { read_at: "2026-01-02T03:05:00Z" }), row(2, "webhook.auto_disabled")], cursor));
+    await key(tv, id(1)).click();
+    await tv.eventually(async () => await key(tv, id(1)).getAttribute("data-unread") === "false"
+        && tv.fake.requests.filter(r => r.path === list).length >= 2, "ambiguous read reconciled from server");
+    assert.equal(await key(tv, id(1)).getAttribute("data-unread"), "false");
+
+    // 2. Foreground refresh on a multi-page inbox reloads newer deliveries and keeps focus on the surviving row.
+    await key(tv, id(2)).focus();
+    assert.equal(await tv.focused(), id(2));
+    tv.fake.script("/notifications/unread-count", count(4));
+    tv.fake.script(list, page([
+        row(9, "episode.available", { series_id: "series:s1", episode_id: "episode:s1e22", season_number: 2, episode_number: 2, series_title: "Harbor", episode_title: "Season 2 Finale" }),
+        row(1, "request.fulfilled", { read_at: "2026-01-02T03:05:00Z" }),
+        row(2, "webhook.auto_disabled"),
+    ], cursor));
+    await tv.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await tv.page.getByText("Season 2 Finale", { exact: false }).waitFor();
+    assert.equal(await tv.focused(), id(2), "focus stays on surviving row after multi-page foreground refresh");
+
+    // 3. Selecting an episode notification passes season/episode context to series Details.
+    await key(tv, id(9)).click();
+    await tv.page.locator('[data-view="item:series:s1"]').waitFor();
+    await tv.eventually(
+        async () => tv.fake.paths().some(p => p.startsWith("GET /catalog/series/series%3As1/seasons/2/episodes")),
+        "series Details opened season 2 for the notified episode",
+    );
+    await tv.page.locator('[data-focus="episode:s1e22"]').waitFor();
+});

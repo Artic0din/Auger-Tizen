@@ -2646,8 +2646,12 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         const view = current.kind === "notifications"
             ? current.inbox.view(context.baseUrl, clock.now(), pop, item => {
                 const id = item.seriesId || item.episodeId;
-                if (id) open({ kind: "item", id, title: item.seriesTitle || item.episodeTitle || "" });
-                else if (item.libraryId) {
+                if (id) {
+                    const seriesContext = item.seriesId && (item.episodeId !== undefined || item.seasonNumber !== undefined)
+                        ? { seasonNumber: item.seasonNumber, episodeId: item.episodeId }
+                        : undefined;
+                    open({ kind: "item", id, title: item.seriesTitle || item.episodeTitle || "", ...(seriesContext === undefined ? {} : { seriesContext }) });
+                } else if (item.libraryId) {
                     const library = serverLibrary(item.libraryId) ?? { ...NO_LIBRARY, id: item.libraryId };
                     push(newRoute({ kind: "library", library, pages: newPages() }));
                 }

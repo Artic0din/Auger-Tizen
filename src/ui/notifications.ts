@@ -19,18 +19,18 @@ export class NotificationBadge {
     private pending = 0;
     private probeRevision = 0;
     private droppedDuringWrite = false;
-    private inFlight: { readonly revision: number; readonly promise: Promise<void> } | undefined;
+    private inFlight: { readonly revision: number; fromProbe: boolean; promise: Promise<void> } | undefined;
     private readonly session: NativeSession;
     private readonly signal: AbortSignal;
     private readonly changed: () => void;
-    private readonly countListeners = new Set<(count: number, fromProbe: boolean) => void>();
+    private readonly countListeners = new Set<(count: number, previousCount: number, fromProbe: boolean) => void>();
     constructor(session: NativeSession, signal: AbortSignal, changed: () => void) {
         this.session = session;
         this.signal = signal;
         this.changed = changed;
     }
 
-    onCount(listener: (count: number, fromProbe: boolean) => void): () => void {
+    onCount(listener: (count: number, previousCount: number, fromProbe: boolean) => void): () => void {
         this.countListeners.add(listener);
         return () => { this.countListeners.delete(listener); };
     }
@@ -53,29 +53,33 @@ export class NotificationBadge {
     async refresh(fromProbe = false): Promise<void> {
         if (!this.enabled || this.signal.aborted) return;
         if (this.inFlight !== undefined && this.inFlight.revision === this.revision) {
+            if (fromProbe) this.inFlight.fromProbe = true;
             return this.inFlight.promise;
         }
         const revision = ++this.revision;
-        const entry = {
+        const entry: { readonly revision: number; fromProbe: boolean; promise: Promise<void> } = {
             revision,
-            promise: (async () => {
-                try {
-                    const count = await this.session.call({ ...api.unreadCount(), profileScoped: true, signal: this.signal });
-                    if (this.signal.aborted) return;
-                    if (revision !== this.revision || this.pending) {
-                        this.droppedDuringWrite = true;
-                        return;
-                    }
-                    this.droppedDuringWrite = false;
-                    this.count = count;
-                    this.changed();
-                    for (const listener of [...this.countListeners]) listener(count, fromProbe);
-                } catch { /* Keep the last known badge until the next refresh. */ }
-                finally {
-                    if (this.inFlight?.revision === revision) this.inFlight = undefined;
-                }
-            })(),
+            fromProbe,
+            promise: Promise.resolve(),
         };
+        entry.promise = (async () => {
+            try {
+                const count = await this.session.call({ ...api.unreadCount(), profileScoped: true, signal: this.signal });
+                if (this.signal.aborted) return;
+                if (revision !== this.revision || this.pending) {
+                    this.droppedDuringWrite = true;
+                    return;
+                }
+                this.droppedDuringWrite = false;
+                const previousCount = this.count;
+                this.count = count;
+                this.changed();
+                for (const listener of [...this.countListeners]) listener(count, previousCount, entry.fromProbe);
+            } catch { /* Keep the last known badge until the next refresh. */ }
+            finally {
+                if (this.inFlight?.revision === revision) this.inFlight = undefined;
+            }
+        })();
         this.inFlight = entry;
         return entry.promise;
     }
@@ -105,7 +109,9 @@ export class NotificationsInbox {
     private markedThroughAt: number | undefined;
     private reloadNeeded = false;
     private readonly queuedReads: { readonly item: NotificationItem; readonly now: number }[] = [];
-    private readonly rowCache = new Map<string, { readonly item: FocusItem; unread: boolean; select: () => void }>();
+    private readonly deferredReads: { readonly id: string; readonly now: number }[] = [];
+    private readonly pendingItemReads = new Map<string, number>();
+    private readonly rowCache = new Map<string, { readonly item: FocusItem; readonly timeEl: HTMLElement; unread: boolean; timeText: string; select: () => void }>();
     private readonly rowsNode = el("div", "inbox-rows");
     private markAllAction: (() => void) | undefined;
     private readonly markAllButton = actionButton("mark-all", "Mark all read", () => this.markAllAction?.());
@@ -116,12 +122,13 @@ export class NotificationsInbox {
         this.session = session;
         this.badge = badge;
         this.changed = changed;
-        this.stopCount = badge.onCount((count, fromProbe) => {
+        this.stopCount = badge.onCount((count, previousCount, fromProbe) => {
             if (this.lifetime.signal.aborted || count <= 0 || this.page === undefined) return;
             const loadedUnread = this.page.items.filter(row => row.readAt === undefined).length;
-            if (this.page.readCutoff === undefined || (fromProbe && this.page.nextCursor === undefined && count > loadedUnread)) {
+            const hasNewer = fromProbe && (count > previousCount || (this.page.nextCursor === undefined && count > loadedUnread));
+            if (this.page.readCutoff === undefined || hasNewer) {
                 this.reloadNeeded = true;
-                if (!this.covered) {
+                if (!this.covered && this.writes === 0) {
                     this.read?.abort();
                     this.read = undefined;
                     void this.load(true);
@@ -147,6 +154,8 @@ export class NotificationsInbox {
         this.stopCount();
         this.rowCache.clear();
         this.queuedReads.length = 0;
+        this.deferredReads.length = 0;
+        this.pendingItemReads.clear();
         this.lifetime.abort();
     }
 
@@ -156,12 +165,15 @@ export class NotificationsInbox {
         this.read = request;
         const cursor = reset ? undefined : this.page?.nextCursor;
         let nextFocus: FocusTarget | undefined;
+        let reconciledReset = false;
         this.changed();
         try {
             const page = await this.session.call({ ...api.list(cursor), profileScoped: true, signal: request.signal });
             if (request.signal.aborted) return;
             if (page.items.some(row => row.profileId !== this.session.activeProfile?.id)) throw new Error("Unexpected notification profile");
             if (cursor && page.nextCursor === cursor) throw new Error("Notification cursor did not advance");
+            const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            const focusedKey = activeEl !== null && this.rowsNode.contains(activeEl) ? activeEl.getAttribute("data-focus") : null;
             const current = reset ? undefined : this.page;
             const existing = current?.items ?? [];
             const known = new Set(existing.map(row => row.id));
@@ -169,15 +181,24 @@ export class NotificationsInbox {
             for (const row of page.items) {
                 if (known.has(row.id)) continue;
                 known.add(row.id);
+                const pendingAt = this.pendingItemReads.get(row.id);
+                if (pendingAt !== undefined) row.readAt ??= pendingAt;
                 added.push(row);
             }
             if (!reset && this.markedThroughAt !== undefined) for (const row of added) row.readAt ??= this.markedThroughAt;
             if (reset) {
                 this.markedThroughAt = undefined;
                 this.reloadNeeded = false;
-                this.rowCache.clear();
+                reconciledReset = true;
+                const survivingIds = new Set(added.map(row => row.id));
+                for (const id of this.rowCache.keys()) {
+                    if (!survivingIds.has(id)) this.rowCache.delete(id);
+                }
+                if (focusedKey && survivingIds.has(focusedKey)) {
+                    nextFocus = { zone: "inbox", key: focusedKey };
+                }
             }
-            if (this.failure && added[0] && document.activeElement?.getAttribute("data-focus") === "retry") {
+            if (this.failure && added[0] && focusedKey === "retry") {
                 nextFocus = { zone: "inbox", key: added[0].id };
             }
             this.failure = undefined;
@@ -185,7 +206,16 @@ export class NotificationsInbox {
         } catch (error) {
             if (!request.signal.aborted) this.failure = errorState(error);
         } finally {
-            if (this.read === request) { this.read = undefined; this.changed(nextFocus); }
+            if (this.read === request) {
+                this.read = undefined;
+                this.changed(nextFocus);
+                if (reconciledReset && this.deferredReads.length > 0 && !this.lifetime.signal.aborted) {
+                    for (const queued of this.deferredReads.splice(0)) {
+                        const fresh = this.page?.items.find(row => row.id === queued.id);
+                        if (fresh && fresh.readAt === undefined) void this.mark(fresh, queued.now);
+                    }
+                }
+            }
         }
     }
 
@@ -203,8 +233,11 @@ export class NotificationsInbox {
         this.writes++;
         this.badge.beginWrite();
         this.writeFailure = undefined;
-        if (item) { item.readAt = now; this.badge.count -= decrement; }
-        else this.bulk = true;
+        if (item) {
+            item.readAt = now;
+            this.pendingItemReads.set(item.id, now);
+            this.badge.count -= decrement;
+        } else this.bulk = true;
         this.changed();
         let bulkSucceeded = false;
         let ambiguousFailure = false;
@@ -230,6 +263,7 @@ export class NotificationsInbox {
                 }
             }
         } finally {
+            if (item) this.pendingItemReads.delete(item.id);
             this.badge.endWrite();
             this.writes--;
             const wasBulk = !item;
@@ -242,18 +276,25 @@ export class NotificationsInbox {
                 const first = this.page?.items[0];
                 const relocate = wasBulk && bulkSucceeded && document.activeElement?.getAttribute("data-focus") === "mark-all";
                 this.changed(relocate && first ? { zone: "inbox", key: first.id } : undefined);
-                if (ambiguousFailure) {
+                if (wasBulk && !bulkSucceeded && pendingReads.length > 0) {
+                    if (ambiguousFailure || this.reloadNeeded) {
+                        for (const queued of pendingReads) {
+                            if (!this.deferredReads.some(entry => entry.id === queued.item.id)) {
+                                this.deferredReads.push({ id: queued.item.id, now: queued.now });
+                            }
+                        }
+                    } else {
+                        for (const queued of pendingReads) void this.mark(queued.item, queued.now);
+                    }
+                }
+                if (this.writes === 0 && (ambiguousFailure || this.reloadNeeded)) {
                     void this.badge.refresh();
                     if (!this.covered) {
                         this.read?.abort();
                         this.read = undefined;
                         void this.load(true);
                     }
-                } else if (bulkSucceeded) {
-                    void this.badge.refresh();
-                } else if (wasBulk) {
-                    for (const queued of pendingReads) void this.mark(queued.item, queued.now);
-                } else if (this.writes === 0 && this.badge.consumeDroppedDuringWrite()) {
+                } else if (bulkSucceeded || (this.writes === 0 && this.badge.consumeDroppedDuringWrite())) {
                     void this.badge.refresh();
                 }
             }
@@ -318,6 +359,7 @@ export class NotificationsInbox {
 
     private rowFor(item: NotificationItem, baseUrl: string, now: number, select: () => void): FocusItem {
         const unread = item.readAt === undefined;
+        const timeText = formatNotificationTime(item.createdAt, now);
         const cached = this.rowCache.get(item.id);
         if (cached !== undefined) {
             cached.select = select;
@@ -325,13 +367,25 @@ export class NotificationsInbox {
                 cached.unread = unread;
                 syncRowUnread(cached.item.element, unread);
             }
+            if (cached.timeText !== timeText) {
+                cached.timeText = timeText;
+                cached.timeEl.textContent = timeText;
+            }
             return cached.item;
         }
-        const entry = { item: undefined as unknown as FocusItem, unread, select };
-        entry.item = notificationRow(item, baseUrl, now, () => entry.select());
+        const entry = { item: undefined as unknown as FocusItem, timeEl: undefined as unknown as HTMLElement, unread, timeText, select };
+        const built = notificationRow(item, baseUrl, timeText, () => entry.select());
+        entry.item = built.row;
+        entry.timeEl = built.timeEl;
         this.rowCache.set(item.id, entry);
         return entry.item;
     }
+}
+
+function formatNotificationTime(createdAt: number, now: number): string {
+    const age = Math.max(0, Math.floor((now - createdAt) / 60000));
+    return age < 1 ? "Now" : age < 60 ? `${age}m` : age < 1440 ? `${Math.floor(age / 60)}h` : age < 10080 ? `${Math.floor(age / 1440)}d`
+        : new Intl.DateTimeFormat(shownLocale(), { month: "short", day: "numeric" }).format(createdAt);
 }
 
 function syncChildren(container: HTMLElement, nodes: readonly HTMLElement[]): void {
@@ -358,7 +412,7 @@ function syncRowUnread(element: HTMLElement, unread: boolean): void {
     }
 }
 
-function notificationRow(item: NotificationItem, baseUrl: string, now: number, select: () => void): FocusItem {
+function notificationRow(item: NotificationItem, baseUrl: string, timeText: string, select: () => void): { readonly row: FocusItem; readonly timeEl: HTMLElement } {
     const episode = item.type === "episode.available";
     const title = episode ? item.seriesTitle || "New episode" : item.type === "request.fulfilled" ? "Request fulfilled"
         : item.type === "webhook.auto_disabled" ? "Webhook disabled" : "Notification";
@@ -372,15 +426,13 @@ function notificationRow(item: NotificationItem, baseUrl: string, now: number, s
     if (subtitle) copy.append(el("span", "", subtitle));
     row.element.replaceChildren();
     if (episode) row.element.append(artwork("inbox-poster", item.posterUrl, baseUrl, defaultArtwork("tv"), item.posterThumbhash));
-    const age = Math.max(0, Math.floor((now - item.createdAt) / 60000));
-    const time = age < 1 ? "Now" : age < 60 ? `${age}m` : age < 1440 ? `${Math.floor(age / 60)}h` : age < 10080 ? `${Math.floor(age / 1440)}d`
-        : new Intl.DateTimeFormat(shownLocale(), { month: "short", day: "numeric" }).format(item.createdAt);
-    row.element.append(copy, el("span", "inbox-time", time));
+    const timeEl = el("span", "inbox-time", timeText);
+    row.element.append(copy, timeEl);
     if (item.readAt === undefined) {
         const dot = el("span", "inbox-unread");
         dot.setAttribute("role", "img");
         dot.setAttribute("aria-label", "Unread");
         row.element.append(dot);
     }
-    return row;
+    return { row, timeEl };
 }
