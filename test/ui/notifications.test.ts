@@ -439,4 +439,16 @@ journey("ambiguous write reconciles without rolling back, multi-page foreground 
     await afterPaint(tv);
     heldRead.release();
     await tv.page.getByText("Dropped Probe Arrival", { exact: true }).waitFor();
+
+    // 7. A count started before a single-read write that lands after the write completes retries once and updates the badge/inbox.
+    tv.fake.script("/notifications/unread-count", count(7), count(7));
+    tv.fake.script(list, page([row(23, "episode.available", { series_title: "Late Post-Write Arrival" })], cursor));
+    const heldLateCount = tv.fake.hold("/notifications/unread-count", true);
+    await tv.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await tv.eventually(async () => tv.fake.heldReplies > 0, "pre-write count held");
+    await key(tv, id(22)).click();
+    await tv.eventually(async () => tv.fake.paths().includes(`POST /notifications/${id(22)}/read`), "single-read finished before late count");
+    await afterPaint(tv);
+    heldLateCount.release();
+    await tv.page.getByText("Late Post-Write Arrival", { exact: true }).waitFor();
 });

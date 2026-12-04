@@ -16,6 +16,7 @@ export class NotificationBadge {
     count = 0;
     enabled = false;
     private revision = 0;
+    private writeEndRevision = 0;
     private pending = 0;
     private probeRevision = 0;
     private droppedDuringWrite = false;
@@ -69,10 +70,14 @@ export class NotificationBadge {
                 if (this.signal.aborted) return;
                 if (revision !== this.revision || this.pending) {
                     if (this.pending === 0) {
-                        this.droppedDuringWrite = false;
-                        this.droppedFromProbe = false;
-                        if (this.inFlight?.revision === revision) this.inFlight = undefined;
-                        void this.refresh(entry.fromProbe);
+                        if (this.inFlight !== undefined && this.inFlight.revision === this.revision) {
+                            if (entry.fromProbe) this.inFlight.fromProbe = true;
+                        } else if (this.revision === this.writeEndRevision) {
+                            this.droppedDuringWrite = false;
+                            this.droppedFromProbe = false;
+                            if (this.inFlight?.revision === revision) this.inFlight = undefined;
+                            void this.refresh(entry.fromProbe);
+                        }
                         return;
                     }
                     this.droppedDuringWrite = true;
@@ -95,7 +100,7 @@ export class NotificationBadge {
     }
 
     beginWrite(): void { this.revision++; this.pending++; }
-    endWrite(): void { this.revision++; this.pending--; }
+    endWrite(): void { this.writeEndRevision = ++this.revision; this.pending--; }
     consumeDroppedDuringWrite(): { readonly retry: boolean; readonly fromProbe: boolean } {
         const result = { retry: this.droppedDuringWrite, fromProbe: this.droppedFromProbe };
         this.droppedDuringWrite = false;
