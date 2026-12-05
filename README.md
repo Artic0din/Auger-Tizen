@@ -79,7 +79,7 @@ Packaging signs `dist/Auger.wgt` with a local Tizen Studio Certificate Manager s
 Keep certificates, profile XML, and passwords outside Git.
 CI packages PR and `main` builds with the Tizen SDK public distributor certificate (`.github/workflows/tizen-build.yml`), and the Release workflow tags `vX.Y.Z` and publishes `Auger.wgt` on GitHub Releases; see [Releasing](docs/releasing.md) for signing, Apps2Samsung, and sideloading details.
 
-For repository layout, canonical domain terms, and full documentation pointers, see [AGENTS.md](AGENTS.md) and [docs/README.md](docs/README.md).
+For repository layout, canonical domain terms, and documentation pointers, see [AGENTS.md](AGENTS.md) and [GLOSSARY.md](GLOSSARY.md).
 
 ## Contributing
 

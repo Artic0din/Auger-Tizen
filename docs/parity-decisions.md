@@ -1,0 +1,30 @@
+# Parity Decisions and Non-Obvious Contract Rules
+
+Deliberate divergences from `silo-apple`, owner layout decisions, and backend/security invariants that code alone does not explain.
+
+## Security and `/api/v2` boundaries
+
+- **Never echo server problem `detail` or `title` on TV error screens:** unlike Apple TV, server problem text can leak URLs, emails, or credentials onto a shared screen. Use local error strings and record the HTTP status in Diagnostics.
+- **Cold-start discovery gate:** offline snapshots may hydrate before discovery finishes, but never release recovered credentials or authenticated requests until public discovery confirms the saved `serverId`. Signed artwork URLs live in KeyManager (not `localStorage`) because they are bearer capabilities. Offline recovery polls `/api/v2` page reads rather than Apple's unversioned health endpoint.
+- **Non-idempotent mutations:** pass `replayAfterRefresh: false` on `NativeSession.call` for mutations whose replay after a 401 token refresh could repeat a side effect or conflict (PIN checks, ratings, personal list/watched/not-interested writes, request cancel/remove, profile sections, settings writes, AI/sync jobs, shuffle create, audiobook sync).
+- **Non-atomic settings writes:** the settings contract has no cross-device batch transaction or conditional DELETE (e.g., Title Art "Apply to All Devices" is last-write-wins).
+- **Collection and personal list endpoints:**
+  - Collections query `POST /catalog/query` (`library_collection` / `user_collection`) because the membership endpoint omits `user_state.played`.
+  - Watchlist and Favorites read `GET /watchlist` and `GET /favorites` directly to preserve tiebreaking by item ID descending; list absence never proves non-membership.
+  - `GET /history` has an incompatible shape and is unused; History uses `POST /catalog/query` with `episode` in the query-only type.
+  - Section media filtering stays client-side because the server rejects query overlays on section sources; mixed-library Movies/Series slices hide Shuffle because server library scope includes other media.
+  - Person All sends `type: "video"` (locked by tests).
+  - Profile creation omits `requests_allowed` (rejected by pinned server).
+- **AI and Sync subtitles:**
+  - Held-request blocking covers every AI job for that file until answered or discarded (stricter than Apple's identical-request hold) to prevent duplicate billable jobs; `listStoredSubtitles` can omit unrecognized provider languages, so never map list indices to playback ordinals (`sync_key=stored-{id}` only).
+  - Subtitle Sync uses 3 s polling (5 min cap) without realtime events, floating video card, tab-open re-arming, or legacy fallback; retimed non-shown tracks rely on server `Cache-Control: private, no-cache`. Secondary sidecars assume the primary artifact's `timing_origin_seconds` (unverified live).
+
+## Owner layout and product decisions
+
+- **Requests status detail hero clip (owner decision):** hero stays fixed at 810 px (`TVDetailLayout.heroHeight` + 120) so action rows clip at `y=810` matching Apple TV rather than expanding; no provisional page on first-read failure; Inter cap-scale / tracking / pill min-widths compensate for Inter setting narrower than SF Pro.
+- **Movie Details hero height:** uses `min-height: 690px` (deliberately expanding instead of Apple's fixed 690 px clip) so focused Play stays visible; empty Version/Audio/Subtitles readouts hide after load; `supportsHold = false` on tvOS.
+- **Search filter pill gap:** 80 px below the field matches Apple TV's one-row keyboard gap even though Samsung's keyboard opens elsewhere (#1018).
+- **HeroWash performance cap:** capped at two 960×540 canvas bitmaps for S95C raster speed; physical corners stay unmirrored in RTL matching Apple.
+- **Batch sizes and UX polish:** personal lists keep 24-card batches (vs Apple's 200); Sort direction keeps readable contrast; Filter traps focus in modal; catalog-card routes omit logos on Details loading frames matching Apple `Route.swift`; Person Born/Died uses numeric region-order dates matching Apple TV captures; Settings rail 50 px Server-to-Sign-Out gap is capture-derived; Settings `footerVideo` uses Android TV's key because Apple's mentions the Siri Remote.
+- **Product gates:** Audiobooks stay dark in production (`allowAudiobooks` unset); remote YouTube trailer cards stay hidden (`allowRemote = false`, #1072); Watch Party stays opt-in behind `silo.experimental.watchParty` until S95C mixed-client validation passes play/pause/seek/episode-switch and a 10 s drop recovering within 1 s (#54); Watch Party never polls and never focuses the code input on open (would pop Samsung IME).
+- **English parity rule:** only adopt an Apple catalog key when its English matches Tizen's current English unless making an intentional parity change.
