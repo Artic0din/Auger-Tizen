@@ -3,7 +3,7 @@ import { decodeAppearance, type SubtitleAppearance } from "../contracts/v2/subti
 import { decodeSubtitlePreferences, type SubtitlePreferences } from "../contracts/v2/preplaySubtitles.ts";
 import { decodeSyncEnvelope, decodeSyncList, decodeSyncStatus, IDENTITY_TIMING, type SubtitleSyncState, type SubtitleSyncStatus } from "../contracts/v2/subtitleSync.ts";
 
-const syncPath = (fileId: string, key: string): string => `/subtitles/${encodeURIComponent(fileId)}/sync/${encodeURIComponent(key)}`;
+const syncPath = (fileId: string, key: string): `/${string}` => `/subtitles/${encodeURIComponent(fileId)}/sync/${encodeURIComponent(key)}`;
 
 export const subtitleOperations = {
     preplaySubtitlePreferences: (contentId: string, fileId: string, audioId: string | undefined): RequestSpec<SubtitlePreferences> => ({ method: "GET", path: `/watch/${encodeURIComponent(contentId)}?file_id=${encodeURIComponent(fileId)}`, retry: "safe", decode: value => decodeSubtitlePreferences(value, contentId, fileId, audioId) }),

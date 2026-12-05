@@ -1,0 +1,46 @@
+# Samsung Tizen Platform Constraints
+
+Hardware, AVPlay, Chromium 108, and Samsung remote facts that cannot be inferred from TypeScript types or desktop Playwright runs. Validate capabilities against target hardware (Samsung S95C baseline), never model year (older TVs receive Tizen OS upgrades).
+
+## AVPlay and HLS quirks (S95C Tizen 9.0 empirical findings)
+
+- **`#EXT-X-DEFINE` and HLS subtitle renditions freeze JS until Tizen kills the app (#650, #314, 29 Nov 2026):**
+  - Samsung General Specifications mark `#EXT-X-DEFINE` unsupported; passing a playlist containing `#EXT-X-DEFINE` or `{$` to `prepareAsync` freezes the web view until closed. `NativeHttp.playlistHeads` pre-scans 64 KiB to fail fast.
+  - A multivariant HLS master with ~47 subtitle renditions (even without `#EXT-X-DEFINE`) froze the page after fetching only `master.m3u8`; even a single subtitle rendition errored after ~2 s of segments. Keep HLS subtitle renditions excluded from `CLIENT_FEATURES`.
+  - Long copy remuxes without subtitle renditions (`EVENT` media playlist as `master.m3u8`) played reliably past 10:55 across skips with app-drawn caption overlays.
+- **Stream auth and HTTP surface:** AVPlay cannot attach custom HTTP headers (`COOKIE` and `USER_AGENT` are the only request-shaping properties; `HttpHeader` is PlayReady-only). Same-origin stream and subtitle URLs pass `token=<access>` in the query string (still a server Gate C candidate).
+- **Subtitle limitations:** AVPlay has no general font/color/background styling API, `setExternalSubtitlePath` needs local filesystem write privileges, `setSelectTrack("TEXT", i)` selects only one track (so secondary subtitles work only when the app draws the primary), and S95C ignores `setSubtitlePosition` on AVPlay-drawn text (#538), so `original_http` sets `embedded_text: false`. Samsung TVs expose no OS caption-appearance API.
+- **Playback speed and aspect:** `setSpeed` accepts integer rates only (`1×`, `2×`) on `http_progressive` (unsupported on HLS); Watch Party therefore keeps `CORRECTS_BY_RATE = false`. `Fill` aspect is omitted because `PLAYER_DISPLAY_MODE_AUTO_ASPECT_RATIO` does not match Apple TV's crop-to-fill.
+- **Lifecycle and duration:** `restoreAsync` is invalid in `READY` (resume prepared pipelines via `play`/`pause` and pass `bPrepare=false` to avoid blocking/black frames). `setSelectTrack` requires `PLAYING` for `AUDIO` and accepts `PLAYING` or `PAUSED` for `TEXT`. AVPlay can play slightly past `plan.durationSeconds`, so Up Next keeps the end window open past reported duration.
+- **Stats and telemetry (21 Nov S95C / AVPlay 7.0 probe, #556):** `getStreamingProperty("CURRENT_BANDWIDTH")` returned positive bps on Direct Play MKV; `AVAILABLE_BITRATE` and `extra_info` `Bit_rate` stayed `"0"`. `getCodecInfo()` / `getVideoSize()` require Tizen 10.0. Tizen 9.0 exposes no buffered-end, byte-count, dropped-frame, or A/V sync getters — omit unavailable Stats rows rather than estimating them.
+- **Video plane compositing:** AVPlay renders beneath the web layer, so CSS `backdrop-filter` cannot blur underlying video.
+- **HDR and codecs:** `webapis.avinfo.isHdrTvSupport()` returns one unprivileged boolean (no HDR10+/HLG/Dolby Vision discrimination); Samsung TVs lack Dolby Vision; UHD H.264 caps at Level 5.1 (4K30); AVPlay lacks dynamic-range management (`client_managed_dynamic_range_v1` stays unset); Tizen 7.0+ lacks TrueHD and DTS.
+- **AVPlay-excluded settings rationale:** Seek Cache (`PREBUFFER_MODE` is start-only and `seekTo` flushes), Buffer Ahead (`setBufferingParam` is IDLE-only ≥4 s), Deinterlacing (`ScanType` is read-only), Lossless/Atmos/DTS:X (`tvaudiocontrol.getOutputMode()` cannot attest lossless sink, no TrueHD/DTS), Dolby Vision (unsupported hardware).
+- **Theme music handoff:** AVPlay is single-instance (video-owned), so Details theme music uses `<audio>` and must `pause()`, clear `src`, and `load()` before AVPlay opens to release the hardware audio decoder (S95C verified for mp3 only, muted; other codecs unverified).
+- **Background services / MSE rejected (#314):** Tizen kills `<tizen:service>` after 5 min and crashes playback on TVs without service support; `hls.js` rejects E-AC-3 in MPEG-TS and `default-src *` excludes `blob:` under CSP Level 3.
+
+## Remote, focus, and Chromium 108 quirks
+
+- **Remote and IME:** Samsung remotes have no `Tab` key; Chromium fires `click` on `Enter` `keydown` (so `selectRelease.ts` defers activation to `keyup`) and may omit `KeyboardEvent.repeat` on held Enter (`SELECT_HOLD_MS = 650` is untuned on TV). Samsung's IME shrinks `visualViewport.height` (`568` on S95C, with `1079` transient frames while closing) without shrinking the layout viewport, so CSS media queries miss it (`824` px threshold).
+- **Focus-move fetch policy (zero fetches on focus move except these 6 parity exceptions):**
+  1. `filter`: focusing a filter option or chip that scopes a server-filtered list.
+  2. `season-pill`: 70 ms dwell on a season chip loads that season's episodes.
+  3. `episode-detail`: 120 ms dwell on a focused episode loads missing playback detail (fired before the loading repaint because synchronous Details repaint costs 130–180 ms on S95C).
+  4. `outer-edge`: reaching the prefetch margin near the end of a paged grid/rail requests the next page.
+  5. `featured-card`: 150 ms dwell on Home/For You cards enriches marquee metadata.
+  6. `marquee-rest`: 1500 ms dwell triggers opt-in description translation.
+- **Chromium 108 gaps:**
+  - Lacks `float: inline-end` (Chromium 118+), logical gradients/masks, and `color-mix()` (use `:root[dir="rtl"]` overrides; register RTL server text in the `unicode-bidi: plaintext` list at the top of `src/ui/browse.css`).
+  - `Intl.Segmenter` lacks Unicode 15.1 Indic conjuncts (keep `unicode-segmenter` dependency for initials).
+  - `Intl.Locale.textInfo` is a property rather than `getTextInfo()`; read `tizen.time.getTimeFormat()` before falling back to region 12/24h cycle; Foundation duration/weekday tables are generated on macOS (`scripts/duration-patterns.swift`, `scripts/weekday-names.swift`).
+  - DOM `<img>` `onerror` hides HTTP status (trickplay sheets run one blind manifest renewal on error) and decodable JPEG error bodies fire `load`.
+  - Browser `fetch` cannot strip `Authorization`/`X-Profile-*` across redirects (refuse redirects and cross-origin bandwidth probes); `navigator.connection.type` is often unknown on Tizen.
+  - Packaged `.wgt` WebSockets send `Origin: file://` (accepted by Silo server).
+  - Companion LAN Cast (`_silocast._tcp` mDNS + inbound TLS-PSK) is platform-blocked under Auger's `.wgt` privilege ceiling.
+  - Tizen has no OS per-app language setting; bundling all catalogs into `main.js` added 277 ms to S95C first paint (#595).
+  - `navSampling` stays off by default: S95C p95 noise (top-bar dropdown swing ~22 ms) exceeded the 4.2 ms overhead ceiling (#876).
+
+## Hardware validation status
+
+- **Proven on S95C (Tizen 9):** HTTPS discovery, device-code sign-in, profile/catalog reads, relaunch restore, Direct Play with 60 s resume/seek/progress, one audio-track replan, mp3 theme music release before AVPlay, sign-out revocation.
+- **Still open on hardware:** Tizen 8.0 physical TV (#14), TV IME keyboard, full Remux/Transcode acceptance, audible track switches, suspend/restore, Watch Party S95C mixed-client gate (#54), live Subtitle Sync / AI subtitles, `2×` audio speed.
