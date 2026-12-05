@@ -102,7 +102,7 @@ class WorkflowAlignmentTest(unittest.TestCase):
             wf_match = re.search(r"^name:\s*(.+?)\s*$", text, re.MULTILINE)
             if wf_match:
                 workflow_names[path.name] = wf_match.group(1).strip("'\"")
-            for block in re.split(r"(?m)^  [a-zA-Z0-9_-]+:\s*$", text)[1:]:
+            for block in re.split(r"(?m)^  [a-zA-Z0-9_-]+:\s*(?:#.*)?$", text)[1:]:
                 jm = re.search(r"^\s{4}name:\s*(.+?)\s*$", block, re.MULTILINE)
                 if not jm:
                     continue

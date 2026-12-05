@@ -305,11 +305,27 @@ function hasEnclosingFetchBinding(stripped: string, offset: number): boolean {
     return false;
 }
 
+function isInsideCall(stripped: string, offset: number, callee: string): boolean {
+    const parenStarts: number[] = [];
+    for (let i = 0; i < offset; i++) {
+        const ch = stripped[i]!;
+        if (ch === "(") parenStarts.push(i);
+        else if (ch === ")") parenStarts.pop();
+    }
+    const calleeRe = new RegExp(`\\b${callee}\\s*$`);
+    for (let idx = parenStarts.length - 1; idx >= 0; idx--) {
+        const openParen = parenStarts[idx]!;
+        const prefix = stripped.slice(Math.max(0, openParen - callee.length - 16), openParen);
+        if (calleeRe.test(prefix)) return true;
+    }
+    return false;
+}
+
 const srcFiles = walkFiles(join(ROOT, "src"), ".ts");
 const testFiles = walkFiles(join(ROOT, "test"), ".ts");
 
 test("no explicit `any` types appear in src/ or test/", () => {
-    const anyPattern = /:\s*any\b|\bas\s+any\b|[<,]\s*any\b|[|&=]\s*any\b|\bany\s*[|&]|\bany\[\]/;
+    const anyPattern = /:\s*any\b|\bas\s+any\b|<[^>\n]*\bany\b|\btype\s+\w+(?:<[^>\n]*>)?\s*=\s*(?:[^;\n]*[|&]\s*)?any\b|(?<!\|)\|\s*any\b|(?<!&)\&\s*any\b|\bany\s*(?:\|(?!\|)|&(?!&))|\bany\[\]/;
     const hits = findViolations([...srcFiles, ...testFiles], anyPattern, true);
     assert.deepEqual(hits, [], "explicit `any` is forbidden by strict TypeScript policy");
 });
@@ -326,12 +342,11 @@ test("only Platform and the Cloudflare diagnostics relay call global fetch direc
         const rel = relative(ROOT, file).replaceAll("\\", "/");
         if (platformOnly.has(rel)) continue;
         const stripped = stripSource(readFileSync(file, "utf8"), true);
-        const lines = stripped.split("\n");
         let relayWindowFetchCount = 0;
 
         for (const match of stripped.matchAll(/\b(?:window|globalThis)\.fetch\s*\(/g)) {
             const line = lineNumberAt(stripped, match.index);
-            if (rel === "src/ui/settings.ts" && /\bsendDiagnosticsReportFor\b/.test(lines[line - 1] ?? "")) {
+            if (rel === "src/ui/settings.ts" && isInsideCall(stripped, match.index, "sendDiagnosticsReportFor")) {
                 relayWindowFetchCount++;
                 continue;
             }
@@ -399,11 +414,15 @@ test("SETTINGS_KEYS excludes every setting AVPlay cannot honour", () => {
     assert.deepEqual(excluded.filter(key => defined.has(key)), [], "AVPlay-excluded settings must never enter SETTINGS_KEYS");
 });
 
-test("API operations never call GET /history or embed /api/ in RequestSpec paths", () => {
+test("src/api/ never embeds /history or /api/ path literals", () => {
     const apiFiles = walkFiles(join(ROOT, "src", "api"), ".ts");
     const historyHits = findViolations(apiFiles, /["'`]\/history(?:["'`/?])/, false);
     const prefixHits = findViolations(apiFiles, /["'`]\/api\//, false);
-    assert.deepEqual([...historyHits, ...prefixHits], [], "RequestSpec.path must be a relative /api/v2 route and never use /history");
+    assert.deepEqual(
+        [...historyHits, ...prefixHits],
+        [],
+        "src/api/ string literals must not target /history or embed /api/ prefixes; use relative /api/v2 routes",
+    );
 });
 
 test("diagnostics relay worker and its shared test fixtures stay free of node: imports", () => {
@@ -429,6 +448,7 @@ test("playback capabilities and delivery contexts preserve Samsung AVPlay codec,
             "Samsung Tizen 7.0+ must never advertise DTS or DCA audio codecs",
         );
     }
+    assert.equal(defaultCap.hdr_details, undefined, "default capabilities without an HDR report must not advertise hdr_details");
     for (const cap of [hdr1080, hdr2160]) {
         assert.ok(cap.hdr_details !== undefined, "HDR10-capable panel with HDR enabled must report hdr_details");
         assert.equal(cap.hdr_details.hdr10, true, "HDR10-capable panel with HDR enabled must advertise hdr10");

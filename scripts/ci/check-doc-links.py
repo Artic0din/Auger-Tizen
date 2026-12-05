@@ -17,6 +17,7 @@ HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 SETEXT_RE = re.compile(r"^[ ]{0,3}(=+|-+)\s*$")
 FENCE_OPEN_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
 REF_DEF_RE = re.compile(r"^[ ]{0,3}\[[^\]]+\]:\s*(?:<([^>\n]+)>|([^\s]+))")
+URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 
 def _fence_transition(line: str, fence_char: str | None, fence_len: int) -> tuple[str | None, int, bool]:
@@ -40,14 +41,18 @@ def _fence_transition(line: str, fence_char: str | None, fence_len: int) -> tupl
 
 
 def slugify_heading(text: str) -> str:
-    """GitHub-compatible heading anchor slug."""
-    # Strip inline markdown links and formatting tokens.
+    """GitHub-compatible heading anchor slug (preserving literal underscores and per-space hyphens)."""
+    # Strip inline markdown links while preserving link label text.
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
-    text = re.sub(r"[`*_~]", "", text)
+    # Remove backtick delimiters without stripping literal underscores inside code spans.
+    text = re.sub(r"`([^`]*)`", lambda m: m.group(1), text)
+    # Remove emphasis markers (*, ~, and word-boundary _) while preserving identifier underscores.
+    text = re.sub(r"[*~]", "", text)
+    text = re.sub(r"(?<!\w)_+|_+(?!\w)", "", text)
     text = text.strip().lower()
-    # Keep Unicode word characters, spaces, and hyphens; normalize whitespace runs to hyphens.
+    # Keep Unicode word characters (including _), spaces, and hyphens; map each space to one hyphen.
     text = re.sub(r"[^\w\s-]", "", text)
-    return re.sub(r"\s+", "-", text)
+    return re.sub(r"\s", "-", text)
 
 
 def _record_anchor(raw_heading: str, anchors: set[str], counts: dict[str, int]) -> None:
@@ -64,28 +69,32 @@ def extract_anchors(md_text: str) -> set[str]:
     counts: dict[str, int] = {}
     fence_char: str | None = None
     fence_len = 0
-    prev_text_line: str | None = None
+    prev_paragraph: list[str] = []
 
     for line in md_text.splitlines():
         fence_char, fence_len, toggled = _fence_transition(line, fence_char, fence_len)
         if toggled or fence_char is not None:
-            prev_text_line = None
+            prev_paragraph.clear()
             continue
         match = HEADING_RE.match(line)
         if match:
             _record_anchor(match.group(2), anchors, counts)
-            prev_text_line = None
+            prev_paragraph.clear()
             continue
-        if prev_text_line and SETEXT_RE.match(line):
-            _record_anchor(prev_text_line, anchors, counts)
-            prev_text_line = None
+        if prev_paragraph and SETEXT_RE.match(line):
+            _record_anchor(" ".join(prev_paragraph), anchors, counts)
+            prev_paragraph.clear()
             continue
-        prev_text_line = line.strip() if line.strip() and not line.lstrip().startswith((">", "-", "*", "+")) else None
+        stripped = line.strip()
+        if stripped and not line.lstrip().startswith((">", "-", "*", "+")) and not REF_DEF_RE.match(line):
+            prev_paragraph.append(stripped)
+        else:
+            prev_paragraph.clear()
     return anchors
 
 
 def _strip_inline_code(line: str) -> str:
-    """Blank inline code spans (`...`, ``...``) while preserving length."""
+    """Remove CommonMark inline code spans (`...`, ``...``) matching exact backtick run lengths."""
     out: list[str] = []
     i = 0
     n = len(line)
@@ -94,12 +103,23 @@ def _strip_inline_code(line: str) -> str:
             ticks = 0
             while i + ticks < n and line[i + ticks] == "`":
                 ticks += 1
-            delim = "`" * ticks
-            end = line.find(delim, i + ticks)
-            if end != -1:
-                i = end + ticks
+            j = i + ticks
+            close_end = -1
+            while j < n:
+                if line[j] == "`":
+                    run = 0
+                    while j + run < n and line[j + run] == "`":
+                        run += 1
+                    if run == ticks:
+                        close_end = j + run
+                        break
+                    j += run
+                else:
+                    j += 1
+            if close_end != -1:
+                i = close_end
                 continue
-            out.append(delim)
+            out.append("`" * ticks)
             i += ticks
             continue
         out.append(line[i])
@@ -198,9 +218,13 @@ def check_root(root: Path) -> list[str]:
         for lineno, line in strip_fenced_and_inline_code(text):
             for raw_target in extract_line_targets(line):
                 raw_target = raw_target.strip("<>")
-                if not raw_target or raw_target.startswith("//"):
+                if not raw_target or raw_target.startswith("//") or URI_SCHEME_RE.match(raw_target):
                     continue
-                parsed = urlsplit(raw_target)
+                try:
+                    parsed = urlsplit(raw_target)
+                except ValueError:
+                    errors.append(f"{rel_src}:{lineno}: malformed link target")
+                    continue
                 if parsed.scheme:
                     continue
 

@@ -16,13 +16,14 @@ class CheckDocLinksTest(unittest.TestCase):
             root = Path(tmp)
             (root / "docs").mkdir()
             (root / "docs" / "guide(v2).md").write_text(
-                "Main   Guide\n============\n\n## Sub  Section\n",
+                "Main\nGuide\n============\n\n## Sub  Section\n\n### `workflow_run`\n",
                 encoding="utf-8",
             )
             (root / "README.md").write_text(
-                "See [guide](docs/guide(v2).md?plain=1#sub-section), [setext][ref],\n"
-                "[external](HTTPS://example.com), [proto](//cdn.example.com/x), and [tel](tel:+123).\n"
-                "Inline code `[missing](nope.md)` is ignored.\n\n"
+                "See [guide](docs/guide(v2).md?plain=1#sub--section), [setext][ref],\n"
+                "[code-heading](docs/guide(v2).md#workflow_run),\n"
+                "[external](HTTPS://example.com), [bad-ipv6](https://[bad), [proto](//cdn.example.com/x), and [tel](tel:+123).\n"
+                "Inline code `example `` [missing](nope.md) end` is ignored.\n\n"
                 "````md\n"
                 "```\n"
                 "[inside-nested-fence](missing.md)\n"
