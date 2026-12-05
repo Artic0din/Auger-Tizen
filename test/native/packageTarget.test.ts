@@ -21,10 +21,15 @@ test("the packaged app requires Tizen 8.0", () => {
 
 test("the package requests only the three allowed privileges and enables hardware keys", () => {
     for (const rel of ["../../app/config.xml", "../../dist/wgt/config.xml"]) {
-        const config = readFileSync(new URL(rel, import.meta.url), "utf8");
-        const privileges = Array.from(config.matchAll(/<tizen:privilege\b[^>]*\bname="([^"]+)"/g), match => match[1]).sort();
+        const config = readFileSync(new URL(rel, import.meta.url), "utf8").replace(/<!--[\s\S]*?-->/g, "");
+        const privilegeTags = Array.from(config.matchAll(/<tizen:privilege\b([^>]*)>/g));
+        const privileges = privilegeTags.map(match => {
+            const nameMatch = match[1]?.match(/\bname\s*=\s*(?:"([^"]+)"|'([^']+)')/);
+            assert.ok(nameMatch, `${rel} privilege tag must declare a quoted name attribute`);
+            return nameMatch[1] ?? nameMatch[2]!;
+        }).sort();
         assert.deepEqual(privileges, EXPECTED_PRIVILEGES, `${rel} privilege list`);
-        assert.match(config, /<tizen:setting\b[^>]*\bhwkey-event="enable"/, `${rel} enables hwkey-event`);
+        assert.match(config, /<tizen:setting\b[^>]*\bhwkey-event\s*=\s*(?:"enable"|'enable')/, `${rel} enables hwkey-event`);
     }
 });
 

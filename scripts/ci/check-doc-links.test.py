@@ -15,22 +15,42 @@ class CheckDocLinksTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "docs").mkdir()
-            (root / "docs" / "guide.md").write_text("# Main Guide\n\n## Sub Section\n", encoding="utf-8")
+            (root / "docs" / "guide(v2).md").write_text(
+                "Main   Guide\n============\n\n## Sub  Section\n",
+                encoding="utf-8",
+            )
             (root / "README.md").write_text(
-                "See [guide](docs/guide.md#sub-section) and [external](https://example.com).\n"
-                "Inline code `[missing](nope.md)` is ignored.\n",
+                "See [guide](docs/guide(v2).md?plain=1#sub-section), [setext][ref],\n"
+                "[external](HTTPS://example.com), [proto](//cdn.example.com/x), and [tel](tel:+123).\n"
+                "Inline code `[missing](nope.md)` is ignored.\n\n"
+                "````md\n"
+                "```\n"
+                "[inside-nested-fence](missing.md)\n"
+                "```\n"
+                "````\n\n"
+                "[ref]: docs/guide(v2).md#main-guide\n",
                 encoding="utf-8",
             )
             self.assertEqual([], checker.check_root(root))
 
-    def test_missing_file_and_missing_anchor_fail(self):
+    def test_missing_file_reference_escape_and_anchor_fail_without_leaking_queries(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "a.md").write_text("# Title\n\nSee [gone](missing.md) and [bad](#nope).\n", encoding="utf-8")
+            (root / "a.md").write_text(
+                "# Title\n\n"
+                "See [gone](missing.md?token=SECRET123), [bad](#secret-anchor), [ref][dead], and [out](../outside.md#h).\n\n"
+                "[dead]: missing-ref.md\n",
+                encoding="utf-8",
+            )
             errors = checker.check_root(root)
-            self.assertEqual(2, len(errors))
-            self.assertIn("broken link 'missing.md'", errors[0])
-            self.assertIn("broken anchor '#nope'", errors[1])
+            self.assertEqual(4, len(errors))
+            self.assertTrue(any("broken link ('missing.md')" in e for e in errors))
+            self.assertTrue(any("broken anchor in 'a.md'" in e for e in errors))
+            self.assertTrue(any("broken link ('missing-ref.md')" in e for e in errors))
+            self.assertTrue(any("escapes repository root" in e for e in errors))
+            for err in errors:
+                self.assertNotIn("SECRET123", err)
+                self.assertNotIn("secret-anchor", err)
 
 
 if __name__ == "__main__":

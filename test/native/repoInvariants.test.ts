@@ -8,6 +8,7 @@ import { SETTINGS_KEYS } from "../../src/contracts/v2/settings.ts";
 import { CLIENT_FEATURES, clientCapabilities, playbackContext } from "../../src/player/capabilities.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const REGEX_PRECEDING_KEYWORDS = new Set(["return", "throw", "case", "in", "of", "typeof", "void", "delete", "new", "yield", "await"]);
 
 function walkFiles(dir: string, extension: string): string[] {
     const found: string[] = [];
@@ -23,10 +24,24 @@ function walkFiles(dir: string, extension: string): string[] {
     return found.sort();
 }
 
+function canStartRegex(out: readonly string[]): boolean {
+    let idx = out.length - 1;
+    while (idx >= 0 && /\s/.test(out[idx]!)) idx--;
+    if (idx < 0) return true;
+    const ch = out[idx]!;
+    if ("([{,;:=!&|?+-*%^~<>".includes(ch)) return true;
+    if (/[a-zA-Z0-9_$]/.test(ch)) {
+        let start = idx;
+        while (start > 0 && /[a-zA-Z0-9_$]/.test(out[start - 1]!)) start--;
+        return REGEX_PRECEDING_KEYWORDS.has(out.slice(start, idx + 1).join(""));
+    }
+    return false;
+}
+
 /**
  * Strip comments from TypeScript/JavaScript source while preserving newlines.
- * When `blankStrings` is true, string and template literal text is replaced with spaces
- * (while keeping `${...}` expressions inside template literals intact as code).
+ * When `blankStrings` is true, string, template literal, and regex literal text is replaced
+ * with spaces (keeping `${...}` expressions inside template literals intact as code).
  */
 function stripSource(source: string, blankStrings: boolean): string {
     const out: string[] = [];
@@ -93,6 +108,38 @@ function stripSource(source: string, blankStrings: boolean): string {
             }
             continue;
         }
+        // Regex literal (must precede string/comment checks on inner characters)
+        if (ch === "/" && next !== "/" && next !== "*" && canStartRegex(out)) {
+            out.push("/");
+            i++;
+            let inCharClass = false;
+            while (i < len) {
+                const c = source[i]!;
+                if (c === "\n") break;
+                if (c === "\\") {
+                    if (blankStrings) {
+                        pushSpaceOrNewline(c);
+                        if (i + 1 < len && source[i + 1] !== "\n") pushSpaceOrNewline(source[i + 1]!);
+                    } else {
+                        out.push(c);
+                        if (i + 1 < len && source[i + 1] !== "\n") out.push(source[i + 1]!);
+                    }
+                    i += i + 1 < len && source[i + 1] !== "\n" ? 2 : 1;
+                    continue;
+                }
+                if (c === "[") inCharClass = true;
+                else if (c === "]") inCharClass = false;
+                else if (c === "/" && !inCharClass) {
+                    out.push("/");
+                    i++;
+                    break;
+                }
+                if (blankStrings) pushSpaceOrNewline(c);
+                else out.push(c);
+                i++;
+            }
+            continue;
+        }
         // Single or double quoted string
         if (ch === "'" || ch === '"') {
             const quote = ch;
@@ -151,28 +198,118 @@ function stripSource(source: string, blankStrings: boolean): string {
     return out.join("");
 }
 
+function lineNumberAt(text: string, offset: number): number {
+    let line = 1;
+    for (let i = 0; i < offset; i++) {
+        if (text[i] === "\n") line++;
+    }
+    return line;
+}
+
+/**
+ * Scan files against a regex and report `path:line` locations without echoing source lines
+ * (preventing unrelated literals or tokens on a matching line from appearing in CI logs).
+ */
 function findViolations(files: readonly string[], pattern: RegExp, blankStrings: boolean, allowFiles: ReadonlySet<string> = new Set()): string[] {
+    const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
     const hits: string[] = [];
     for (const file of files) {
         const rel = relative(ROOT, file).replaceAll("\\", "/");
         if (allowFiles.has(rel)) continue;
         const stripped = stripSource(readFileSync(file, "utf8"), blankStrings);
-        const lines = stripped.split("\n");
-        for (let index = 0; index < lines.length; index++) {
-            const line = lines[index]!;
-            if (pattern.test(line)) {
-                hits.push(`${rel}:${index + 1}: ${line.trim()}`);
+        const re = new RegExp(pattern.source, flags);
+        const seenLines = new Set<number>();
+        for (const match of stripped.matchAll(re)) {
+            const line = lineNumberAt(stripped, match.index);
+            if (!seenLines.has(line)) {
+                seenLines.add(line);
+                hits.push(`${rel}:${line}`);
             }
         }
     }
     return hits;
 }
 
+function extractPrecedingParamList(stripped: string, openBrace: number): string | undefined {
+    let i = openBrace - 1;
+    while (i >= 0 && /\s/.test(stripped[i]!)) i--;
+    if (i >= 1 && stripped[i] === ">" && stripped[i - 1] === "=") {
+        i -= 2;
+        while (i >= 0 && /\s/.test(stripped[i]!)) i--;
+    }
+    // Skip optional return-type annotation `: ReturnType` between `)` and `{` (or `=>`).
+    let parenEnd = i;
+    if (stripped[parenEnd] !== ")") {
+        let angleDepth = 0;
+        let braceDepth = 0;
+        let bracketDepth = 0;
+        let parenDepth = 0;
+        let colonIdx = -1;
+        for (let j = parenEnd; j >= Math.max(0, openBrace - 600); j--) {
+            const ch = stripped[j]!;
+            if (ch === ">") angleDepth++;
+            else if (ch === "<" && angleDepth > 0) angleDepth--;
+            else if (ch === "}") braceDepth++;
+            else if (ch === "{") {
+                if (braceDepth === 0) break;
+                braceDepth--;
+            } else if (ch === "]") bracketDepth++;
+            else if (ch === "[" && bracketDepth > 0) bracketDepth--;
+            else if (ch === ")") parenDepth++;
+            else if (ch === "(") {
+                if (parenDepth === 0) break;
+                parenDepth--;
+            } else if (ch === ";" && parenDepth === 0 && braceDepth === 0) break;
+            else if (ch === ":" && angleDepth === 0 && braceDepth === 0 && bracketDepth === 0 && parenDepth === 0) {
+                colonIdx = j;
+                break;
+            }
+        }
+        if (colonIdx === -1) return undefined;
+        parenEnd = colonIdx - 1;
+        while (parenEnd >= 0 && /\s/.test(stripped[parenEnd]!)) parenEnd--;
+        if (stripped[parenEnd] !== ")") return undefined;
+    }
+    let depth = 1;
+    let j = parenEnd - 1;
+    while (j >= 0 && depth > 0) {
+        if (stripped[j] === ")") depth++;
+        else if (stripped[j] === "(") depth--;
+        j--;
+    }
+    return depth === 0 ? stripped.slice(j + 2, parenEnd) : undefined;
+}
+
+/**
+ * Check whether an identifier `fetch` at `offset` is shadowed by an enclosing function or
+ * arrow-function parameter list (or local `const`/`let`/`var` declaration in the same block).
+ */
+function hasEnclosingFetchBinding(stripped: string, offset: number): boolean {
+    const blockStarts: number[] = [];
+    for (let i = 0; i < offset; i++) {
+        const ch = stripped[i]!;
+        if (ch === "{") blockStarts.push(i);
+        else if (ch === "}") blockStarts.pop();
+    }
+    for (let idx = blockStarts.length - 1; idx >= 0; idx--) {
+        const openBrace = blockStarts[idx]!;
+        const blockPrefix = stripped.slice(openBrace + 1, offset);
+        if (/\b(?:const|let|var)\s+(?:\{[^}]*\bfetch\b[^}]*\}|fetch\b)/.test(blockPrefix)) {
+            return true;
+        }
+        const params = extractPrecedingParamList(stripped, openBrace);
+        if (params !== undefined && /(?:^|[,{\s])fetch\s*(?:[?:=,}]|$)/.test(params)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 const srcFiles = walkFiles(join(ROOT, "src"), ".ts");
 const testFiles = walkFiles(join(ROOT, "test"), ".ts");
 
 test("no explicit `any` types appear in src/ or test/", () => {
-    const anyPattern = /:\s*any\b|\bas\s+any\b|<any(?:\s*,|\s*>)|\bany\[\]/;
+    const anyPattern = /:\s*any\b|\bas\s+any\b|[<,]\s*any\b|[|&=]\s*any\b|\bany\s*[|&]|\bany\[\]/;
     const hits = findViolations([...srcFiles, ...testFiles], anyPattern, true);
     assert.deepEqual(hits, [], "explicit `any` is forbidden by strict TypeScript policy");
 });
@@ -183,30 +320,52 @@ test("only src/platform.ts accesses localStorage or sessionStorage", () => {
 });
 
 test("only Platform and the Cloudflare diagnostics relay call global fetch directly", () => {
-    const allow = new Set(["src/platform.ts", "src/ui/settings.ts"]);
-    const hits = findViolations(srcFiles, /\b(?:window|globalThis)\.fetch\s*\(|(?<![.\w])fetch\s*\(/, true, allow);
-    // Filter out local parameter/variable calls named `fetch(` inside files that receive a fetch function parameter.
-    const realHits = hits.filter(hit => {
-        const file = hit.split(":")[0]!;
-        const content = stripSource(readFileSync(join(ROOT, file), "utf8"), true);
-        // If the file defines a parameter/variable named `fetch`, bare `fetch(` is dependency injection, not global fetch.
-        if (/\b(?:window|globalThis)\.fetch\s*\(/.test(hit)) return true;
-        return !/\bfetch\s*(?::|=|,|\))/.test(content);
-    });
-    assert.deepEqual(realHits, [], "Silo API calls must go through NativeHttp / NativeSession");
+    const platformOnly = new Set(["src/platform.ts"]);
+    const globalHits: string[] = [];
+    for (const file of srcFiles) {
+        const rel = relative(ROOT, file).replaceAll("\\", "/");
+        if (platformOnly.has(rel)) continue;
+        const stripped = stripSource(readFileSync(file, "utf8"), true);
+        const lines = stripped.split("\n");
+        let relayWindowFetchCount = 0;
+
+        for (const match of stripped.matchAll(/\b(?:window|globalThis)\.fetch\s*\(/g)) {
+            const line = lineNumberAt(stripped, match.index);
+            if (rel === "src/ui/settings.ts" && /\bsendDiagnosticsReportFor\b/.test(lines[line - 1] ?? "")) {
+                relayWindowFetchCount++;
+                continue;
+            }
+            globalHits.push(`${rel}:${line}`);
+        }
+        if (rel === "src/ui/settings.ts") {
+            assert.equal(relayWindowFetchCount, 1, "src/ui/settings.ts must have only the single diagnostics relay window.fetch call");
+        }
+
+        for (const match of stripped.matchAll(/(?<![.\w])fetch\s*\(/g)) {
+            if (!hasEnclosingFetchBinding(stripped, match.index)) {
+                globalHits.push(`${rel}:${lineNumberAt(stripped, match.index)}`);
+            }
+        }
+    }
+    assert.deepEqual(globalHits, [], "Silo API calls must go through NativeHttp / NativeSession");
 });
 
 test("i18n catalog lookups never cast or dynamically construct MessageKey values", () => {
     const castHits = findViolations(srcFiles, /\bas\s+MessageKey\b/, true);
-    const dynamicCallHits = findViolations(srcFiles, /\btranslate(?:Tv)?\s*\(\s*(?:`[^`]*\$\{|["'][^"']*["']\s*\+)/, false);
+    const dynamicCallHits = findViolations(
+        srcFiles,
+        /\btranslate(?:Tv)?\s*\(\s*(?:`[^`]*\$\{|["'][^"']*["']\s*\+)/,
+        false,
+    );
     assert.deepEqual([...castHits, ...dynamicCallHits], [], "dynamic keys break scripts/sync-translations.ts static key trimming");
 });
 
 test("TV UI never uses positive tabIndex for browser focus order", () => {
     const srcTabIndex = findViolations(srcFiles, /\btabIndex\s*=\s*[1-9]/, true);
+    const srcSetAttr = findViolations(srcFiles, /\bsetAttribute\s*\(\s*["']tabindex["']\s*,\s*["'][1-9]/i, false);
     const html = readFileSync(join(ROOT, "app", "index.html"), "utf8");
-    assert.doesNotMatch(html, /\btabindex="[1-9]/i, "app/index.html must not use positive tabindex");
-    assert.deepEqual(srcTabIndex, [], "Samsung TV remotes rely on FocusHost/ScreenHost, not positive tabIndex order");
+    assert.doesNotMatch(html, /\btabindex\s*=\s*["'][1-9]/i, "app/index.html must not use positive tabindex");
+    assert.deepEqual([...srcTabIndex, ...srcSetAttr], [], "Samsung TV remotes rely on FocusHost/ScreenHost, not positive tabIndex order");
 });
 
 test("physical-x layout geometry stays confined to audited RTL-aware owners", () => {
@@ -216,7 +375,7 @@ test("physical-x layout geometry stays confined to audited RTL-aware owners", ()
         "src/ui/browseFocus.ts",
         "src/ui/skyline.ts",
     ]);
-    const hits = findViolations(srcFiles, /\.getBoundingClientRect\(\)\.(?:left|right)\b|\.(?:offsetLeft|scrollLeft)\b/, true, allow);
+    const hits = findViolations(srcFiles, /\.getBoundingClientRect\(\)\.(?:left|right|x)\b|\.(?:offsetLeft|scrollLeft)\b/, true, allow);
     assert.deepEqual(hits, [], "use src/ui/inlineAxis.ts or src/ui/skylineScroll.ts instead of raw physical-x geometry");
 });
 
@@ -242,8 +401,8 @@ test("SETTINGS_KEYS excludes every setting AVPlay cannot honour", () => {
 
 test("API operations never call GET /history or embed /api/ in RequestSpec paths", () => {
     const apiFiles = walkFiles(join(ROOT, "src", "api"), ".ts");
-    const historyHits = findViolations(apiFiles, /\bpath\s*:\s*["'`]\/history(?:["'`/?])/, false);
-    const prefixHits = findViolations(apiFiles, /\bpath\s*:\s*["'`]\/api\//, false);
+    const historyHits = findViolations(apiFiles, /["'`]\/history(?:["'`/?])/, false);
+    const prefixHits = findViolations(apiFiles, /["'`]\/api\//, false);
     assert.deepEqual([...historyHits, ...prefixHits], [], "RequestSpec.path must be a relative /api/v2 route and never use /history");
 });
 
@@ -258,23 +417,24 @@ test("diagnostics relay worker and its shared test fixtures stay free of node: i
 
 test("playback capabilities and delivery contexts preserve Samsung AVPlay codec, HDR, and subtitle guardrails", () => {
     const hdrReport = { panel: { hdr10: true, hlg: false, dolbyVision: false }, preference: { hdrEnabled: true } };
-    const cases = [
-        clientCapabilities(),
-        clientCapabilities(hdrReport, "1080p"),
-        clientCapabilities(hdrReport, "2160p"),
-    ];
+    const defaultCap = clientCapabilities();
+    const hdr1080 = clientCapabilities(hdrReport, "1080p");
+    const hdr2160 = clientCapabilities(hdrReport, "2160p");
     const dtsPattern = /^(?:dts|dca)/i;
-    for (const cap of cases) {
+
+    for (const cap of [defaultCap, hdr1080, hdr2160]) {
         assert.deepEqual(
             cap.codecs_audio.filter(codec => dtsPattern.test(codec)),
             [],
             "Samsung Tizen 7.0+ must never advertise DTS or DCA audio codecs",
         );
-        if (cap.hdr_details !== undefined) {
-            assert.equal(cap.hdr_details.hdr10_plus, false, "HDR10+ stays unclaimed under single-boolean probe");
-            assert.equal(cap.hdr_details.hlg, false, "HLG stays unclaimed under single-boolean probe");
-            assert.deepEqual(cap.hdr_details.dolby_vision_profiles, [], "Samsung TVs do not support Dolby Vision");
-        }
+    }
+    for (const cap of [hdr1080, hdr2160]) {
+        assert.ok(cap.hdr_details !== undefined, "HDR10-capable panel with HDR enabled must report hdr_details");
+        assert.equal(cap.hdr_details.hdr10, true, "HDR10-capable panel with HDR enabled must advertise hdr10");
+        assert.equal(cap.hdr_details.hdr10_plus, false, "HDR10+ stays unclaimed under single-boolean probe");
+        assert.equal(cap.hdr_details.hlg, false, "HLG stays unclaimed under single-boolean probe");
+        assert.deepEqual(cap.hdr_details.dolby_vision_profiles, [], "Samsung TVs do not support Dolby Vision");
     }
 
     const ctx = playbackContext("QA77S95CAWXXY", "0.29.1", hdrReport);

@@ -89,32 +89,44 @@ class WorkflowAlignmentTest(unittest.TestCase):
     def test_required_checks_match_local_workflows_and_release_trigger(self):
         workflows_dir = Path(__file__).resolve().parent.parent / ".github" / "workflows"
         job_names: set[str] = set()
-        reusable_prefixes: set[str] = set()
         workflow_names: dict[str, str] = {}
+        # External reusable workflow checks whose child job names live in Artic0din/devkit.
+        reusable_workflow_checks = {
+            ("Standards", "Artic0din/devkit/.github/workflows/baseline.yml@"): {
+                "Standards / Repository baseline",
+                "Standards / Pull request hygiene",
+            },
+        }
         for path in sorted(workflows_dir.glob("*.yml")):
             text = path.read_text(encoding="utf-8")
             wf_match = re.search(r"^name:\s*(.+?)\s*$", text, re.MULTILINE)
             if wf_match:
                 workflow_names[path.name] = wf_match.group(1).strip("'\"")
-            for match in re.finditer(r"^\s{4}name:\s*(.+?)\s*$", text, re.MULTILINE):
-                name = match.group(1).strip("'\"")
+            for block in re.split(r"(?m)^  [a-zA-Z0-9_-]+:\s*$", text)[1:]:
+                jm = re.search(r"^\s{4}name:\s*(.+?)\s*$", block, re.MULTILINE)
+                if not jm:
+                    continue
+                name = jm.group(1).strip("'\"")
+                uses_match = re.search(r"^\s{4}uses:\s*(\S+)", block, re.MULTILINE)
+                if uses_match:
+                    uses_ref = uses_match.group(1)
+                    for (caller_name, workflow_prefix), child_checks in reusable_workflow_checks.items():
+                        if name == caller_name and uses_ref.startswith(workflow_prefix):
+                            job_names.update(child_checks)
+                    continue
                 if "${{ matrix.shard }}" in name:
-                    for shard in (1, 2, 3):
-                        job_names.add(name.replace("${{ matrix.shard }}", str(shard)))
+                    shard_match = re.search(r"^\s+shard:\s*\[([^\]]+)\]", block, re.MULTILINE)
+                    self.assertIsNotNone(shard_match, f"matrix.shard list not found in {path.name}")
+                    shards = [s.strip().strip("'\"") for s in shard_match.group(1).split(",") if s.strip()]
+                    self.assertTrue(shards, f"matrix.shard list is empty in {path.name}")
+                    for shard in shards:
+                        job_names.add(name.replace("${{ matrix.shard }}", shard))
                 else:
                     job_names.add(name)
-            # Reusable workflow jobs (e.g. Standards / ...) prefix their caller job name.
-            for block in re.split(r"(?m)^  [a-zA-Z0-9_-]+:\s*$", text)[1:]:
-                if re.search(r"^\s{4}uses:\s*\S+/\.github/workflows/", block, re.MULTILINE):
-                    jm = re.search(r"^\s{4}name:\s*(.+?)\s*$", block, re.MULTILINE)
-                    if jm:
-                        reusable_prefixes.add(jm.group(1).strip("'\"") + " / ")
 
         external_apps = {"Kody Code Review"}
         for required in gate.REQUIRED_CHECKS:
             if required in external_apps:
-                continue
-            if any(required.startswith(prefix) for prefix in reusable_prefixes):
                 continue
             self.assertIn(required, job_names, f"REQUIRED_CHECKS entry {required!r} has no matching workflow job name")
 
