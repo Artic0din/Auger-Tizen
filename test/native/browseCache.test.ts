@@ -51,7 +51,7 @@ test("session artwork URLs survive fallback while persisted snapshots omit them"
     const store = storage();
     const cache = new BrowseCache(store, scope, new AbortController().signal);
     const artwork = { poster_url: "https://image.invalid/poster?signature=session", backdrop_url: "https://image.invalid/backdrop", series_backdrop_url: "/series?signature=session", local_extras: [{ still_url: "/extra?signature=session" }], logo_url: "/logo?signature=session", cast: [{ photo_url: "https://image.invalid/portrait?signature=session" }] };
-    for (const path of ["/home/sections", "/catalog/items/movie", "/catalog/items/series"]) {
+    for (const path of ["/home/sections", "/catalog/items/movie", "/catalog/items/series"] as const) {
         const request = { ...spec, path };
         await cache.read(request, async read => read.decode(artwork));
         assert.deepEqual(await cache.read(request, offline), artwork);
@@ -299,7 +299,7 @@ test("snapshots omit credentials and signed URLs, and details stay in memory", a
     await cache.read(spec, async request => request.decode(value));
     assert.doesNotMatch([...store.values.values()].join(), /private|https:/);
     assert.deepEqual(cache.peek(spec), { title: "Safe", poster_url: value.poster_url, nested: {} });
-    const detail = { ...spec, path: "/catalog/items/movie?image_size=large" };
+    const detail: RequestSpec<unknown> = { ...spec, path: "/catalog/items/movie?image_size=large" };
     await cache.read(detail, async request => request.decode({ title: "Detail" }));
     assert.deepEqual(cache.peek(detail), { title: "Detail" });
     assert.equal(new BrowseCache(store, scope, new AbortController().signal).peek(detail), undefined);
@@ -349,8 +349,8 @@ test("metadata invalidation fences older reads and rejects malformed optional sn
 test("a refused title leaves memory and the persisted snapshot, and a transport failure does not", async () => {
     const store = storage();
     const cache = new BrowseCache(store, scope, new AbortController().signal);
-    const detail = { ...spec, path: "/catalog/items/movie%3Am0001" };
-    const seasons = { ...spec, path: "/catalog/series/series%3As1/seasons" };
+    const detail: RequestSpec<unknown> = { ...spec, path: "/catalog/items/movie%3Am0001" };
+    const seasons: RequestSpec<unknown> = { ...spec, path: "/catalog/series/series%3As1/seasons" };
     await cache.read(spec, async request => request.decode({ title: "Home" }));
     await cache.read(detail, async request => request.decode({ title: "Secret" }));
     await cache.read(seasons, async request => request.decode([{ number: 1 }]));
@@ -370,7 +370,7 @@ test("a refused title leaves memory and the persisted snapshot, and a transport 
 
 test("Details access refusals discard the previously cached response", async () => {
     const cache = new BrowseCache(undefined, scope, new AbortController().signal);
-    const detail = { ...spec, path: "/catalog/items/movie" };
+    const detail: RequestSpec<unknown> = { ...spec, path: "/catalog/items/movie" };
     for (const status of [403, 404]) {
         await cache.read(detail, async request => request.decode({ title: "Saved" }));
         await assert.rejects(cache.read(detail, async () => { throw new ApiError({ kind: "http", status, retryAfterSeconds: undefined }); }));

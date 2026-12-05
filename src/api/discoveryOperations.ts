@@ -12,7 +12,7 @@ function bounded(value: number | undefined, min: number, max: number): void {
         throw new RangeError("Discovery request number outside contract bounds");
     }
 }
-function read<T>(path: string, decode: (value: unknown) => T): RequestSpec<T> {
+function read<T>(path: `/${string}`, decode: (value: unknown) => T): RequestSpec<T> {
     return { method: "GET", path, retry: "safe", decode };
 }
 function params(values: { readonly [key: string]: string | number | boolean | undefined }): string {
@@ -38,7 +38,7 @@ export const discoveryOperations = {
         return read(`/library/${encodeURIComponent(libraryId)}/collections/${encodeURIComponent(collectionId)}/items${params({ limit: page.limit, cursor: page.cursor })}`, decodeCollectionItemsPage);
     },
     getCatalogFilters: (request: CatalogFiltersRequest) =>
-        read("/catalog/filters" + params(request), decodeCatalogFilters),
+        read(`/catalog/filters${params(request)}`, decodeCatalogFilters),
     // natural_idempotent: NativeHttp's existing safe-read retry applies to these POSTs too.
     queryCatalogItems: (body: CatalogQueryRequest, artwork: Readonly<Record<string, string>> = {}): RequestSpec<ReturnType<typeof decodeCatalogQueryPage>> => {
         bounded(body.limit, 1, 100);

@@ -48,7 +48,7 @@ export type JsonBody = { readonly [key: string]: JsonValue | undefined };
 export interface RequestSpec<T> {
     readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     /** Operation path below /api/v2, starting with "/". */
-    readonly path: string;
+    readonly path: `/${string}`;
     readonly retry: RetryPolicy;
     readonly decode: (body: unknown) => T;
     readonly body?: JsonBody;
@@ -240,7 +240,7 @@ export class NativeHttp {
         }
         const headers = this.headers({
             method: "GET",
-            path: `${address.pathname}${address.search}`,
+            path: `/${address.pathname.replace(/^\/+/, "")}${address.search}`,
             retry: "never",
             decode: () => undefined,
             bearer: spec.bearer,
