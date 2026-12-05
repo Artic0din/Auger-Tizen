@@ -278,6 +278,7 @@ test("General switches show source/scope, serialize edits and keep focus without
     const { tv, settings } = await setup();
     try {
         await settingsScreen(tv);
+        await tv.page.locator('[data-focus="app-language"]').waitFor();
         assert.equal(await tv.page.getByRole("switch", { name: "Show Title Art", exact: true }).getAttribute("aria-checked"), "true");
         assert.equal(settings.profile().has(TITLE), false);
         assert.equal(await tv.page.getByText("Profile defaults", { exact: true }).count(), 0);
@@ -286,6 +287,8 @@ test("General switches show source/scope, serialize edits and keep focus without
         assert.equal(await tv.focused(), "paired-profile");
         await tv.page.keyboard.press("ArrowDown");
         assert.equal(await tv.focused(), "remember-profile");
+        await tv.page.keyboard.press("ArrowDown");
+        assert.equal(await tv.focused(), "app-language");
         await tv.page.keyboard.press("ArrowDown");
         assert.equal(await tv.focused(), "title-art");
         await tv.page.keyboard.press("ArrowDown");

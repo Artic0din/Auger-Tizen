@@ -666,14 +666,19 @@ test("leaving Home and visibilitychange teardown/reconnect plus 404 visibility c
         await tv.jump(2000);
         assert.equal(homeReads(tv), readsBeforeLeave, "pending Home debounce cancelled on route push");
 
+        const cw = catalog.households.get("p-owner")?.sections.find(s => s.id === "resume/opaque");
+        assert.ok(cw !== undefined);
+        cw.items = ["movie:m0002", ...cw.items];
         await tv.remote(BACK);
         await tv.page.locator('[data-view="home"]').waitFor();
         const secondSocket = await events.acceptSubscribe(tv, 1);
-        await tv.jump(1200);
-        await tv.eventually(
-            async () => homeReads(tv) === readsBeforeLeave + 1 && tv.pendingReplies === 0,
-            "reconnect catch-up settled",
+        // Wait for Home to apply the catch-up before sending a new event. A reply
+        // reaching the browser can precede the refresh finishing in the app.
+        await jumpUntil(tv, 1200,
+            async () => (await homeCardKeys(tv))[0] === "movie:m0002" && tv.pendingReplies === 0,
+            "reconnect catch-up rendered",
         );
+        assert.equal(homeReads(tv), readsBeforeLeave + 1, "one Home read on reconnect");
 
         // 2. visibilitychange hidden closes socket & cancels timer; visible reconnects & runs catch-up.
         const readsBeforeHide = homeReads(tv);
@@ -687,9 +692,7 @@ test("leaving Home and visibilitychange teardown/reconnect plus 404 visibility c
         await tv.jump(2000);
         assert.equal(homeReads(tv), readsBeforeHide, "pending refresh cancelled while hidden");
 
-        const cw = catalog.households.get("p-owner")?.sections.find(s => s.id === "resume/opaque");
-        assert.ok(cw !== undefined);
-        cw.items = ["movie:m0002", ...cw.items];
+        cw.items = ["movie:m0003", ...cw.items];
 
         // Return visible AND make subsequent ticket return 404 to prove visibility catch-up + silent pull-only fallback.
         events.scriptTicket(problem(404, "not_found", "Events socket disabled"));
@@ -699,18 +702,17 @@ test("leaving Home and visibilitychange teardown/reconnect plus 404 visibility c
             Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
             document.dispatchEvent(new Event("visibilitychange"));
         });
-        await tv.jump(1000);
-        await tv.eventually(
-            async () => homeReads(tv) === readsBeforeHide + 1 && tv.pendingReplies === 0,
+        await jumpUntil(tv, 1000,
+            async () => (await homeCardKeys(tv))[0] === "movie:m0003" && tv.pendingReplies === 0,
             "visibility return catch-up even when events socket returns 404",
         );
+        assert.equal(homeReads(tv), readsBeforeHide + 1, "one Home read on visibility return");
         await tv.jump(10_000);
         assert.equal(events.sockets.length, socketsBeforeReturn, "404 permanently stops socket attempts without UI error");
         assert.equal(await tv.page.locator('[data-view="home:failed"]').count(), 0);
-        assert.equal((await homeCardKeys(tv, "resume/opaque"))[0], "movie:m0002");
 
         // Second visibility return still triggers catch-up on pull-only server.
-        cw.items = ["movie:m0003", ...cw.items];
+        cw.items = ["movie:m0004", ...cw.items];
         await tv.page.evaluate(() => {
             Object.defineProperty(document, "hidden", { configurable: true, value: true });
             Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
@@ -722,7 +724,7 @@ test("leaving Home and visibilitychange teardown/reconnect plus 404 visibility c
             document.dispatchEvent(new Event("visibilitychange"));
         });
         await tv.jump(1000);
-        await tv.eventually(async () => (await homeCardKeys(tv, "resume/opaque"))[0] === "movie:m0003", "pull-only visibility catch-up");
+        await tv.eventually(async () => (await homeCardKeys(tv))[0] === "movie:m0004", "pull-only visibility catch-up");
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();

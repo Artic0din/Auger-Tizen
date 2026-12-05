@@ -364,7 +364,7 @@ test("an omitted explicit row fails readback without discarding valid state or r
             if (method === "PUT" && path === `/settings/values/${TITLE}?scope=profile_device`) pinned = true;
             if (pinned && !omitted && method === "GET" && path === `/settings/values?scope=profile&keys=${TITLE}`) {
                 omitted = true;
-                return { status: 200, body: { revision: 24, items: [] } };
+                return { status: 200, body: { revision: settings.revision, items: [] } };
             }
             return reply;
         } };
@@ -397,7 +397,7 @@ for (const lost of ["PUT", "DELETE"]) test(`lost title-art ${lost} and failed re
         const hold = fake.hold(path);
         const edit = state.setTitleArtScope(false);
         await clock.advance(0);
-        if (lost === "DELETE") fake.script(path, { status: 200, body: { revision: 24, items: [{ key: TITLE, scope: "profile", profile_id: "p-owner", is_set: true, value: true, revision: 7 }] } });
+        if (lost === "DELETE") fake.script(path, { status: 200, body: { revision: settings.revision, items: [{ key: TITLE, scope: "profile", profile_id: "p-owner", is_set: true, value: true, revision: 7 }] } });
         fake.script(path, problem(429, "rate_limited", "Wait", { "Retry-After": "1" }));
         hold.release();
         await edit;
@@ -474,7 +474,7 @@ test("the remembered answer Details uses takes administrator false, keeps the la
         if (mode === "denied") settings.allowed = false;
         if (mode === "old-endpoint") fake.script("/settings/contract/capabilities", problem(404, "not_found", "Old server"));
         if (mode === "missing-definition") fake.script("/settings/contract", { status: 200, body: { ...fixture("settings_contract_ok"), definitions: [] } });
-        if (mode === "malformed") fake.script(`/settings/values/effective?keys=${TITLE}`, { status: 200, body: { revision: 24, items: [{ key: TITLE, value: "false", source: "default", definition_revision: 16 }] } });
+        if (mode === "malformed") fake.script(`/settings/values/effective?keys=${TITLE}`, { status: 200, body: { revision: settings.revision, items: [{ key: TITLE, value: "false", source: "default", definition_revision: 16 }] } });
         presentation.reload();
         await clock.advance(0);
         assert.equal(presentation.showsTitleArt, mode === "old" || mode === "old-endpoint", mode);

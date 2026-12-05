@@ -2,10 +2,11 @@
 
 Decoders live in `src/contracts/v2/*.ts`, operations in `src/api/*Operations.ts`, and fixture sync mechanics in `scripts/sync-apiv2-fixtures.sh`.
 
-## `SOURCE` vs retained fixture snapshot
+## Vendored fixtures
 
-- `SOURCE` (`feae205be9fc7bf2f78f79a023cd3805b63a94ac`) can sit ahead of the retained `fixtures/` snapshot (`cc851494`) to avoid unrelated upstream fixture churn.
-- `KEPT` fixtures in `scripts/sync-apiv2-fixtures.sh` bridge newer endpoints until the snapshot advances past them (then move them into `SELECTED`).
+- `SOURCE` pins the API v2 contract, selected response fixtures, and both Settings subsets to the same `silo-server` commit.
+- The Settings subsets use manifest revision 31 (SHA-256 `e22c8925d2104f1425b6e100bd174d98c59bd15a937a80b264bc001b24e3e0a5`).
+- Run `SILO_SERVER_REPO=/path/to/silo-server scripts/sync-apiv2-fixtures.sh <server-ref>` to regenerate the fixtures and `SOURCE`, then record the new manifest revision and hash here.
 - Some decoders follow `silo-server` Go handlers directly rather than `openapi.json` (e.g. `watchTogether.ts` from `internal/watchtogether/service.go` and `internal/api/handlers/watch_together.go`; 1–10 ratings from `silo-server` `a78b690f`).
 
 ## Required manual cross-repo audit when advancing `SOURCE`

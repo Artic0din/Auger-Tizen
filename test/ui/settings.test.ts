@@ -1780,8 +1780,8 @@ test("quality controls remain absent for unsupported manifests and empty Playbac
     try {
         const contract = fixture("settings_contract_ok");
         contract.definitions = [];
-        // Home loads the spoiler and theme-music preferences once capabilities arrive, which can be after setup returns; count from after they landed.
-        await tv.eventually(async () => ["keys=catalog.hide_unwatched_episode_images", "keys=ui.theme_music_enabled"].every(key => tv.fake.requests.some(request => request.path.startsWith("/settings/values/effective?") && request.path.includes(key))), "Home's preference reads");
+        // Home loads the capability-gated preferences once capabilities arrive, which can be after setup returns; count from after they landed.
+        await tv.eventually(async () => ["keys=catalog.hide_unwatched_episode_images", "keys=ui.theme_music_enabled", "keys=ui.app_language"].every(key => tv.fake.requests.some(request => request.path.startsWith("/settings/values/effective?") && request.path.includes(key))), "Home's preference reads");
         await tv.eventually(async () => tv.pendingReplies === 0, "the launch reads answered");
         const requests = tv.fake.requests.length;
         tv.fake.script("/settings/contract", { status: 200, body: contract });
@@ -1789,12 +1789,16 @@ test("quality controls remain absent for unsupported manifests and empty Playbac
         await tv.page.getByRole("menuitem", { name: "Settings", exact: true }).click();
         await tv.page.locator('[data-focus="remember-profile"]').waitFor();
         await tv.page.locator('[data-focus="playback"]').click();
-        // Playback is no longer empty on a revision-24 server: the spoiler switches come from capabilities, not the emptied contract. The old assertion expected "No supported settings in this category."
+        // Playback is no longer empty on a revision-31 server: the spoiler switches come from capabilities, not the emptied contract. The old assertion expected "No supported settings in this category."
         await tv.page.locator('[data-focus="spoiler-images"]').waitFor();
         assert.equal(await tv.page.getByText("No supported settings in this category.", { exact: true }).count(), 0);
         assert.equal(await tv.page.locator('[data-focus="quality"], [data-focus="bitrate"]').count(), 0);
         assert.equal(await tv.page.locator('[data-focus="settings-back"]').count(), 0);
-        assert.equal(tv.fake.requests.slice(requests).filter(r => r.path.startsWith("/settings/values")).length, 0);
+        // Opening Settings refreshes capability-gated App Language on revision 28+ servers, but sends no contract-driven value reads.
+        assert.deepEqual(
+            tv.fake.requests.slice(requests).filter(r => r.path.startsWith("/settings/values")).map(r => r.path),
+            ["/settings/values/effective?keys=ui.app_language"],
+        );
         await tv.page.locator('[data-focus="spoiler-images"]').focus();
         await tv.remote(10009);
         assert.equal(await tv.focused(), "playback");
