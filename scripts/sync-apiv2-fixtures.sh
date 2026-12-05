@@ -60,6 +60,8 @@ SELECTED=(
   list_audiobook_groups_ok
   list_audiobook_groups_profile_header_required
   list_auth_providers_ok
+  list_catalog_item_collections_ok
+  list_catalog_item_collections_single_preview
   list_catalog_item_versions_ok
   list_catalog_items_ok
   list_collections_ok
@@ -97,6 +99,7 @@ SELECTED=(
   refresh_session_provider_unavailable
   refresh_session_revoked
   replace_profile_section_overrides_null_not_clearable
+  request_status_ok
   start_device_login_ok
   token_refresh_required
   user_libraries
@@ -105,14 +108,9 @@ SELECTED=(
   watch_together_capabilities
 )
 
-# Present at silo-server 6e8c68d, newer than the retained fixture snapshot.
-# Kept until the name moves into SELECTED. See src/contracts/v2/README.md.
-KEPT=(
-  request_status_ok
-  # Present at silo-server a78b690f1.
-  list_catalog_item_collections_ok
-  list_catalog_item_collections_single_preview
-)
+# Fixtures newer than the retained snapshot that are kept until promoted into SELECTED.
+# See src/contracts/v2/README.md.
+KEPT=()
 
 # The Settings manifest subset in settings_contract_ok.json (src/contracts/v2/README.md).
 SETTINGS_KEYS=(
@@ -204,7 +202,7 @@ for file in "$DEST"/*.json; do
   [ "$name" = "$SETTINGS_FIXTURE" ] && continue
   [ "$name" = "$SETTINGS_ROWS_FIXTURE" ] && continue
   in_list "$name" "${SELECTED[@]}" && continue
-  in_list "$name" "${KEPT[@]}" && continue
+  if [ "${#KEPT[@]}" -gt 0 ] && in_list "$name" "${KEPT[@]}"; then continue; fi
   rm "$file"
   echo "removed stale $name.json (not in SELECTED)"
   removed=$((removed + 1))

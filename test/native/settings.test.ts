@@ -277,8 +277,9 @@ test("quality/cap discovery excludes incompatible schemas, platform aliases and 
             assert.ok(!supported.some(def => def.key === key), JSON.stringify(change));
         }
     }
-    const { state, fake } = await setup();
+    const { state, fake, fakeSettings } = await setup();
     const contract = fixture("settings_contract_ok");
+    contract.revision = fakeSettings.revision;
     assert.ok(Array.isArray(contract.definitions));
     contract.definitions = contract.definitions.map(def => def.key === QUALITY || def.key === BITRATE ? { ...def, introduced_in: 25 } : def);
     fake.script("/settings/contract", { status: 200, body: contract });
