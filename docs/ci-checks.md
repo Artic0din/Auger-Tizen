@@ -21,7 +21,7 @@ Configured in GitHub (`Settings > Rules > Rulesets > main`, outside Git). Requir
 
 ## Safely renaming a required check
 
-Changing a job `name:` that the `main` ruleset requires will block open PRs unless coordinated:
+Changing a job `name:` that the `main` ruleset requires will block the rename PR and open PRs unless coordinated across the workflow, the GitHub ruleset, and `REQUIRED_CHECKS` in `scripts/pr-gate.py`:
 
-- **Direct switch (no open PRs racing):** merge the workflow rename and immediately update the ruleset context name in GitHub Settings.
-- **Staged switch (open PRs active):** add the new check alongside the old one, update the ruleset to require the new name once PRs report it, then remove the old name in a follow-up PR.
+- **Staged switch (preferred):** add the new check alongside the old one, update the GitHub ruleset and `scripts/pr-gate.py` `REQUIRED_CHECKS` to require the new name once PRs report it, then remove the old check in a follow-up PR.
+- **Direct switch (administrator bypass required):** update the workflow job name and `scripts/pr-gate.py` `REQUIRED_CHECKS` in one PR, merge it with an authorized administrator ruleset bypass (since `main` still requires the old check until the merge lands), and immediately update the ruleset context name in GitHub Settings.

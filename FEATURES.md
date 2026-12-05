@@ -52,7 +52,7 @@ File pointers are repository-relative.
 | PIN-protected profiles, lockout handling | ✅ | ✅ | ✅ | PIN never stored; proof kept only if the viewer opts in |
 | Create profile (presets, PIN, child restrictions) | ✅ | ✅ | ✅ | Ported from Apple's `CreateProfileView`. Android: `TvCreateProfileScreen`. Apple: `CreateProfileView` (tvOS layout), opened from `AddProfileTile` |
 | Profile menu: Switch Profile, or Add Profile while the account has one profile | ✅ | ✅ | ✅ | `src/ui/skyline.ts`, `src/ui/profiles.ts`, `src/ui/browse.ts`. Order matches Apple: Settings, the profile row, Change Account, Sign Out. The row is Add Profile when the open account's cached list holds one profile, hidden when `max_profiles` is 1 or less, and Switch Profile otherwise. Apple: `ProfileMenuRow`. Android: shared `profileMenuRow` |
-| Remember profile at launch | ✅ | ✅ | ✅ | Four choices in Settings > General > Profile at Launch: Automatic, Every Time, After 1 Hour, After 12 Hours (`src/session/profileLaunch.ts`, `src/ui/settings.ts`). Live server, KeyManager hardware, and emulator acceptance remain open (`docs/features/profile-launch.md`). Apple: `ProfileLaunchPreferences`. Android: Automatic, Every Time, After 1 Hour, After 12 Hours |
+| Remember profile at launch | ✅ | ✅ | ✅ | Four choices in Settings > General > Profile at Launch: Automatic, Every Time, After 1 Hour, After 12 Hours (`src/session/profileLaunch.ts`, `src/ui/settings.ts`). Live server, KeyManager hardware, and emulator acceptance remain open. Apple: `ProfileLaunchPreferences`. Android: Automatic, Every Time, After 1 Hour, After 12 Hours |
 | Apple TV user mapping | ➖ | ✅ | ➖ | Apple-only concept (`AppleTVUserContext`) |
 | Per-profile settings applied (hidden libraries, audio, quality, bitrate, seek, subtitles, title art, poster size, badges) | ✅ | ✅ | ✅ | Read from the server settings contract on each use |
 
@@ -65,7 +65,7 @@ File pointers are repository-relative.
 | Home marquee (logo, meta chips, scores, aired date, cast) | ✅ | ✅ | ✅ | Apple: `TVFocusMarquee`. Android: `TvFocusMarquee` |
 | Poster badges, watched checks, poster size (Compact/Standard/Large) | ✅ | ✅ | ✅ | Size is set in Settings › General. Android: `TvMediaCard` overlays and watched badge, Poster Size setting |
 | Card actions on Select-hold (watched, favourites, watchlist) | ✅ | ✅ | ✅ | Desktop tests only; real Samsung Select repeat/release is unverified. Android: `TvMediaCardActions`. Apple: `TVMediaCard` context menu (`MediaStateMenuItems`) |
-| Live home refresh (events socket) | ✅ | ➖ | ✅ | #1068. Subscribes to `/api/v2/events/ws` (`user_state`, `catalog`) with single-use `/api/v2/events/ws-ticket` subprotocol auth (`src/contracts/v2/events.ts`, `src/api/eventsOperations.ts`, `src/ui/homeRealtime.ts`, `src/ui/browse.ts`) and quietly refreshes Home rows and library tabs in place without moving focus. Live-server and Samsung TV verification pending. Android: `HomeRealtimeCoordinator`. Apple: draft spec only (`docs/realtime-updates-spec.md`); no events subscriber |
+| Live home refresh (events socket) | ✅ | ➖ | ✅ | Subscribes to `/api/v2/events/ws` (`user_state`, `catalog`) with single-use `/api/v2/events/ws-ticket` subprotocol auth (`src/contracts/v2/events.ts`, `src/api/eventsOperations.ts`, `src/ui/homeRealtime.ts`, `src/ui/browse.ts`) and quietly refreshes Home rows and library tabs in place without moving focus. Live-server and Samsung TV verification pending. Android: `HomeRealtimeCoordinator`. Apple: draft spec only (`docs/realtime-updates-spec.md`); no events subscriber |
 | Row headings non-focusable | ✅ | ✅ | ✅ | Tizen and Apple end a row with an Explore all tile. Apple: `MediaRow` header is plain text on tvOS. Android: `TvSectionHeader` title is plain text; only its See all link takes focus |
 | Customise Home and library rows (reorder, hide, add rows and collections, Home options, reset) | ✅ | ✅ | 🟡 | Settings › General opens a rows editor for Home and each visible library: reorder, hide, show, move to top or bottom and delete a profile-built row, add rows from recipes, your collections and server collections, Home Options (Next Up Mode, New Releases First, Hide Watched Items) and Reset to Server Default, saved to `/api/v2/profile/sections` and the profile's settings. Not yet proven on a Samsung TV. Apple: `TVHomeCustomizeOverlay`, opened from `TVGeneralSettingsView`. Android: `TvHomeSectionsEditor` in Settings moves and hides rows only, stored on the device (`TvHomeSectionPreferences`) |
 
@@ -78,7 +78,7 @@ File pointers are repository-relative.
 | Browse grid: sort, filters, A–Z rail, remembered choices | ✅ | ✅ | ✅ | 100 cards per read. Apple: `TVLibraryGridView`, `TVBrowseFilterUI`. Android: `TvFilterSheet`, `TvAlphabetRail` |
 | Expanded section grid (60-card reads) | ✅ | ✅ | ✅ | Apple: `SectionCatalogView`. Android: `TvSectionBrowseScreen` |
 | Collections (fan-card grid, personal collections) | ✅ | ✅ | ✅ | Android: `TvCollectionsScreen` |
-| Rows of collections on Home and library pages | ✅ | ✅ | ? | `collection_posters` sections decoded into `SectionCollectionCard`s and drawn as rows on Home and library pages (`docs/features/library-discovery.md`). Apple: `TVCollectionsRow`. Android TV not checked |
+| Rows of collections on Home and library pages | ✅ | ✅ | ? | `collection_posters` sections decoded into `SectionCollectionCard`s and drawn as rows on Home and library pages (`src/ui/browse.ts`). Apple: `TVCollectionsRow`. Android TV not checked |
 | Library Shuffle | ✅ | ✅ | ✅ | Server-owned; hidden in mixed-library scope. Apple: `ShuffleFeatureStore`. Android: no mixed-library screen on TV |
 | Music | 🚧 | ✅ | 🟡 | Blocked on the server parity contract (#56). Android: Music tab browses the library (`TvLibraryTabType.Music`); no music player found in `androidTvApp` |
 | Audiobooks | ➖ | ✅ | ✅ | Not supported on Samsung TV (opt-in legacy code exists in `src/`, no further work or hardware validation planned). Apple: `TVAudiobookDetailView`, `AudioFullPlayerView`. Android: `TvAudiobookPlayerScreen`; top-bar tab is opt-in (Settings → Show Audiobooks) |
@@ -103,7 +103,7 @@ File pointers are repository-relative.
 | Full filmography (All, Movies, Series) | ✅ | ✅ | ✅ | Server-filtered, paged. Android: filter chips on `TvPersonDetailScreen`. Apple: `TVPersonDetailContent` with `PersonFilterBar`, paged |
 | Trailers | 🟡 | ✅ | ✅ | #1072. Local trailers/extras play in AVPlay and Find Trailers runs from More, but remote YouTube cards are hidden in `src/ui/browseDetails.ts` (`allowRemote = false`) and `src/ui/trailerFetch.ts` reports unplayable when only YouTube trailers are found until a Samsung YouTube handoff is built. Apple: `TVTrailersRail`. Android: `TvDetailTrailersSection` |
 | Local extras | ✅ | ✅ | ✅ | Tizen's Trailers & More plays local extras from zero; absent embedded file IDs resolve through catalog versions, with Retry, cancellation and Back restoration. Fake-server/AVPlay tests pass; native playback and comparison remain pending. Apple: `TVTrailersRail`. Android: `TvDetailTrailersSection`, played from `TvItemDetailScreen` |
-| Synopsis dialog | ➖ | ➖ | ✅ | Removed to match tvOS's non-focusable 3-line clamp (`docs/features/details-actions.md`). Android: `TvExpandableSynopsis`. Apple: `TVHeroSynopsis` |
+| Synopsis dialog | ➖ | ➖ | ✅ | Removed to match tvOS's non-focusable 3-line clamp ([Parity decisions](docs/parity-decisions.md#owner-layout-and-product-decisions)). Android: `TvExpandableSynopsis`. Apple: `TVHeroSynopsis` |
 
 ## Personal lists & ratings
 
@@ -111,7 +111,7 @@ File pointers are repository-relative.
 |---|:---:|:---:|:---:|---|
 | Watchlist, Favorites, History pages | ✅ | ✅ | ✅ | Tizen and Apple: Watchlist and Favorites under For You, History in the profile menu (`src/ui/skyline.ts`). Android: `TvPersonalScreens` |
 | Watched / favourite / watchlist actions on details | ✅ | ✅ | ✅ | Server-confirmed readback, never auto-replayed. Android: `TvHeroToggleIconButton`. Apple: hero Watchlist button (`TVDetailActions`), Favorite/Watched in the More menu |
-| Personal star rating (half stars, movies and series) | ✅ | ✅ | ✅ | Star button between Watchlist and More on movie and series Details; Left and Right change it by half a star, Select saves (`PUT /ratings/{id}`, stars × 2) or removes (`DELETE`), Back cancels. A refused write reverts with `Couldn't Update Item`; an unanswered one is held, never re-sent (`docs/features/details-actions.md#rating`). Apple: `TVRatingActionButton`, `TVRatingEditor` |
+| Personal star rating (half stars, movies and series) | ✅ | ✅ | ✅ | Star button between Watchlist and More on movie and series Details; Left and Right change it by half a star, Select saves (`PUT /ratings/{id}`, stars × 2) or removes (`DELETE`), Back cancels. A refused write reverts with `Couldn't Update Item`; an unanswered one is held, never re-sent (`src/ui/ratingEditor.ts`). Apple: `TVRatingActionButton`, `TVRatingEditor` |
 | External scores (IMDb, TMDB) | ✅ | ✅ | ✅ | TMDB logo and notice in Acknowledgements. Android: `TvDetailMetadata` and `TvFocusMarqueeModel` |
 | Title art switch (this TV or all devices) | ✅ | ✅ | ✅ | Android: `TitleArtStore`, Settings → General |
 
@@ -120,7 +120,7 @@ File pointers are repository-relative.
 | Feature | Tizen | Apple TV | Android TV | Notes |
 |---|:---:|:---:|:---:|---|
 | For You hub (discover rows) | ✅ | ✅ | ✅ | Reuses Home renderers. Apple: `RecommendationsView`. Android: `TvRecommendationsScreen` |
-| Watchlist and Favorites shortcuts from the For You menu | ✅ | ✅ | ✅ | Tizen: For You dropdown opens Watchlist and Favorites (`src/ui/skyline.ts`, `docs/features/personal-lists.md`). Android: dropdown under the For You tab in `TvTopMenuBar` |
+| Watchlist and Favorites shortcuts from the For You menu | ✅ | ✅ | ✅ | Tizen: For You dropdown opens Watchlist and Favorites (`src/ui/skyline.ts`). Android: dropdown under the For You tab in `TvTopMenuBar` |
 
 ## Calendar
 
@@ -158,7 +158,7 @@ File pointers are repository-relative.
 | Info / stats HUD | 🟡 | ✅ | ✅ | #1074. The player panel has Info and Stats tabs. Stats show the playback plan (engine, protocol, codecs, resolution, configured bitrate), not measured buffer, network or frame figures ([Tizen platform constraints](docs/tizen-platform.md#avplay-and-hls-quirks-s95c-tizen-90-empirical-findings)). Apple: `TVPlayerInfoHUD`. Android: `TvPlayerHud` |
 | In-player aspect mode, auto-play switch, subtitle appearance and delay | 🟡 | ✅ | ✅ | #1075. The Video tab has Aspect (Fit, Stretch) and Auto-play next, and the Subtitles tab has Appearance and Delay. Fill is missing: AVPlay has no crop mode for it. Apple: `TVPlayerInfoHUD`. Android: `TvPlayerHud` |
 | HDR, Dolby Vision, 4K, audio passthrough | 🟡 | ✅ | ✅ | #1076. HDR10 is claimed when `webapis.avinfo.isHdrTvSupport()` is true and the HDR setting is on. HDR10+ and HLG stay unclaimed: the probe is one boolean, and Samsung does not document those formats for every Tizen 8.0 TV. Dolby Vision is excluded because Samsung TV hardware does not support it. Resolution is 2160p when `webapis.productinfo.isUdPanelSupported()` returns true, and 1080p otherwise. No passthrough and no DTS (`src/player/capabilities.ts`). Android: `MediaCodecCapabilitiesProbe`, `DisplayHdrProbe`, `AudioCapabilityManager`; Dolby Vision profiles are 🟡 in silo-android |
-| Watch Party | 🟡 | 🟡 | 🟡 | #54. Off by default under Extra Features; synchronized AVPlay playback, in-player capsule, permission gating, and room panel are built (`docs/features/watch-party.md`), pending mixed-client live validation on a physical Samsung S95C. Apple: opt-in under Extra Features. Android: experimental, behind Settings → Experimental → Watch Party |
+| Watch Party | 🟡 | 🟡 | 🟡 | #54. Off by default under Extra Features; synchronized AVPlay playback, in-player capsule, permission gating, and room panel are built ([Parity decisions](docs/parity-decisions.md#owner-layout-and-product-decisions)), pending mixed-client live validation on a physical Samsung S95C. Apple: opt-in under Extra Features. Android: experimental, behind Settings → Experimental → Watch Party |
 | Phone "Play on TV" / remote control | 🟡 | ✅ | ✅ | Active video sessions connect to `/api/v2` `silo.playback-control.v2` (`src/player/playbackControlSocket.ts`) for remote `pause`, `unpause`, `play_pause`, `seek`, `stop`, `terminate`, `display_message`, `server_restarting`, and `server_shutting_down` commands (omitting `set_volume`, rejecting transport commands during Watch Party). Companion phone LAN "Play on TV" (`_silocast._tcp` mDNS + inbound TLS-PSK TCP server) is platform-blocked on Tizen `.wgt` under Auger's privilege ceiling. Apple: `TVControlReceiver`. Android: `TvSiloCastReceiver` |
 | Smart Hub / Top Shelf row | 🚧 | ✅ | ✅ | #1066. Apple: [`iosApp/TopShelf`](https://github.com/Silo-Server/silo-apple/tree/main/iosApp/TopShelf). Android: Watch Next row (`WatchNextRepository`) |
 
@@ -227,4 +227,4 @@ Watch Party is built and kept off by default under Extra Features: lobby/vote ro
 It covers audiobooks, trailers, the subtitle suite, player extras, diagnostics, the notifications inbox and a Watch Next row.
 It has no ebooks, downloads, onboarding tour, voice search, admin screens or session management, and Watch Party is experimental.
 
-**Parity work** is tracked by the umbrella issue #107 alongside open feature and gap issues (#14, #27–#29, #54, #56, #244, #592, #1064–#1070, #1072–#1077).
+**Parity work** is tracked by the umbrella issue #107 alongside open feature and gap issues (#14, #27–#29, #54, #56, #244, #592, #1064–#1067, #1070, #1072–#1077).
