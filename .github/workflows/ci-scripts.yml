@@ -42,8 +42,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${PR_BASE_REF}" = "${DEFAULT_BRANCH}" ]; then
             printf '%s' "${PR_BODY}" > "${RUNNER_TEMP}/pr-body.md"
             python3 scripts/ci/check-features-issues.py --closing-body-file "${RUNNER_TEMP}/pr-body.md"
           else
