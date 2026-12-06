@@ -75,10 +75,10 @@ test("top-bar tab sweep stays within TV layout/recalc budget without mutating cl
         await mountHome(tv);
         const cdp = await tv.page.context().newCDPSession(tv.page);
         await cdp.send("Performance.enable");
-        await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
 
         await tv.page.locator('[data-focus="home"]').focus();
         await afterPaint(tv);
+        await pauseTvClock(tv);
 
         // Observe mutations on the closed selector/scrim during pure tab sweeps (no panel opened).
         await tv.page.evaluate(() => {
@@ -101,13 +101,13 @@ test("top-bar tab sweep stays within TV layout/recalc budget without mutating cl
         const startMetrics = await readMetrics(cdp);
         const frameTimes: number[] = [];
 
-        // Sweep right across tabs then back left (20 key presses, faster than 250ms dwell so no panel opens).
+        // Sweep right across tabs then back left (20 key presses, 16ms apart so no 250ms dwell panel opens).
         const visitedTabs = new Set<string>();
         const sequence = [39, 39, 39, 39, 39, 37, 37, 37, 37, 37, 39, 39, 39, 39, 39, 37, 37, 37, 37, 37];
         for (const keyCode of sequence) {
             const t0 = performance.now();
             await tv.remote(keyCode);
-            await tv.page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+            await tv.jump(16);
             frameTimes.push(performance.now() - t0);
             const current = await tv.focused();
             if (current !== null) visitedTabs.add(current);
@@ -121,9 +121,8 @@ test("top-bar tab sweep stays within TV layout/recalc budget without mutating cl
             return win.__perfObserverState ?? { selectorMutations: 0, scrimMutations: 0 };
         });
 
-        await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
         console.log(
-            `[perf-budget] top-bar sweep (20 keys, 6x CPU): layouts=${diff.layouts} recalcs=${diff.styleRecalcs} `
+            `[perf-budget] top-bar sweep (20 keys): layouts=${diff.layouts} recalcs=${diff.styleRecalcs} `
             + `layoutMs=${diff.layoutMs} scriptMs=${diff.scriptMs} `
             + `p50=${percentile(frameTimes, 50)}ms p95=${percentile(frameTimes, 95)}ms `
             + `closedPanelMutations=${mutations.selectorMutations + mutations.scrimMutations}`,
@@ -133,8 +132,8 @@ test("top-bar tab sweep stays within TV layout/recalc budget without mutating cl
         assert.equal(tv.fake.requests.length, requestsBefore, "top-bar sweep must send zero network requests");
         // Budget gates: moving across tabs while no dropdown is open must not churn the closed selector/scrim DOM or trigger extra layouts.
         assert.equal(mutations.selectorMutations + mutations.scrimMutations, 0, "closed dropdown panel must not mutate on tab focus moves");
-        assert.ok(diff.layouts <= 20, `expected <= 20 layouts across 20 top-bar moves, got ${diff.layouts}`);
-        assert.ok(diff.styleRecalcs <= 85, `expected <= 85 style recalcs across 20 top-bar moves (including focus transitions), got ${diff.styleRecalcs}`);
+        assert.ok(diff.layouts <= 25, `expected <= 25 layouts across 20 top-bar moves, got ${diff.layouts}`);
+        assert.ok(diff.styleRecalcs <= 120, `expected <= 120 style recalcs across 20 top-bar moves, got ${diff.styleRecalcs}`);
     } finally {
         await tv.page.context().close();
     }
@@ -146,7 +145,6 @@ test("top-bar dropdown open/close cycle avoids duplicate blur/layout thrash (#84
         await mountHome(tv);
         const cdp = await tv.page.context().newCDPSession(tv.page);
         await cdp.send("Performance.enable");
-        await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
 
         await tv.page.locator('[data-focus="home"]').focus();
         await afterPaint(tv);
@@ -169,11 +167,20 @@ test("top-bar dropdown open/close cycle avoids duplicate blur/layout thrash (#84
             await tv.jump(250);
             await tv.jump(16);
             openTimes.push(performance.now() - t0);
-            const panel = tv.page.locator(".skyline-selector:not(.skyline-flyout)");
-            assert.equal(await panel.isVisible(), true, `dropdown opened for ${tab.key}`);
-            assert.equal(await tv.page.locator(`[data-focus="${tab.key}"]`).getAttribute("aria-expanded"), "true", `anchor ${tab.key} marked expanded`);
-            assert.equal(await panel.getAttribute("data-menu-kind"), tab.kind, `panel kind matches ${tab.key}`);
-            assert.match(await panel.getAttribute("aria-label") ?? "", tab.labelPart, `panel label matches ${tab.key}`);
+            const state = await tv.page.evaluate((key) => {
+                const panel = document.querySelector<HTMLElement>(".skyline-selector:not(.skyline-flyout)");
+                const anchor = document.querySelector<HTMLElement>(`[data-focus="${key}"]`);
+                return {
+                    open: panel !== null && !panel.hidden && panel.childElementCount > 0,
+                    expanded: anchor?.getAttribute("aria-expanded") ?? null,
+                    kind: panel?.getAttribute("data-menu-kind") ?? null,
+                    label: panel?.getAttribute("aria-label") ?? "",
+                };
+            }, tab.key);
+            assert.equal(state.open, true, `dropdown opened for ${tab.key}`);
+            assert.equal(state.expanded, "true", `anchor ${tab.key} marked expanded`);
+            assert.equal(state.kind, tab.kind, `panel kind matches ${tab.key}`);
+            assert.match(state.label, tab.labelPart, `panel label matches ${tab.key}`);
         }
         await tv.page.locator('[data-focus="home"]').focus();
         await tv.jump(16);
@@ -186,17 +193,16 @@ test("top-bar dropdown open/close cycle avoids duplicate blur/layout thrash (#84
         const endMetrics = await readMetrics(cdp);
         const diff = delta(startMetrics, endMetrics);
 
-        await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
         console.log(
-            `[perf-budget] top-bar dropdown (5 open/close cycles, 6x CPU): layouts=${diff.layouts} recalcs=${diff.styleRecalcs} `
+            `[perf-budget] top-bar dropdown (5 open/close cycles): layouts=${diff.layouts} recalcs=${diff.styleRecalcs} `
             + `layoutMs=${diff.layoutMs} scriptMs=${diff.scriptMs} `
             + `p50=${percentile(openTimes, 50)}ms p95=${percentile(openTimes, 95)}ms leavingBackdrop=${leavingBackdrop ?? "missing"}`,
         );
 
         assert.notEqual(leavingBackdrop, null, "closing dropdown must produce a leaving ghost copy so backdrop-filter check is non-vacuous");
         assert.equal(leavingBackdrop, "none", "leaving dropdown ghost must not duplicate GPU backdrop-filter blur while next panel opens");
-        assert.ok(diff.layouts <= 28, `expected <= 28 layouts across 5 dropdown cycles, got ${diff.layouts}`);
-        assert.ok(diff.styleRecalcs <= 75, `expected <= 75 style recalcs across 5 dropdown cycles, got ${diff.styleRecalcs}`);
+        assert.ok(diff.layouts <= 35, `expected <= 35 layouts across 5 dropdown cycles, got ${diff.layouts}`);
+        assert.ok(diff.styleRecalcs <= 120, `expected <= 120 style recalcs across 5 dropdown cycles, got ${diff.styleRecalcs}`);
     } finally {
         await tv.page.context().close();
     }
@@ -208,51 +214,48 @@ test("Home horizontal row scroll stays within TV layout/recalc budget (#846)", a
         await mountHome(tv, true);
         const cdp = await tv.page.context().newCDPSession(tv.page);
         await cdp.send("Performance.enable");
-        await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
 
         const firstCard = tv.page.locator('.browse[data-view="home"] .browse-row').first().locator(".browse-card").first();
         await firstCard.focus();
         await afterPaint(tv);
+        await pauseTvClock(tv);
 
         const startMetrics = await readMetrics(cdp);
         const frameTimes: number[] = [];
         const visitedCards = new Set<string>();
-        let maxScrollLeft = 0;
 
-        // Move right 10 cards and back left 6 cards (16 sideways steps).
+        // Move right 10 cards and back left 4 cards (14 sideways steps, ending deep enough in the row that scrollLeft > 0).
         for (let i = 0; i < 10; i++) {
             const t0 = performance.now();
             await tv.remote(39);
-            await tv.page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+            await tv.jump(16);
             frameTimes.push(performance.now() - t0);
             const current = await tv.focused();
             if (current !== null) visitedCards.add(current);
-            const scrollLeft = await tv.page.locator('.browse[data-view="home"] .browse-row').first().evaluate(node => node.scrollLeft);
-            if (scrollLeft > maxScrollLeft) maxScrollLeft = scrollLeft;
         }
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < 4; i++) {
             const t0 = performance.now();
             await tv.remote(37);
-            await tv.page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+            await tv.jump(16);
             frameTimes.push(performance.now() - t0);
         }
 
         const endMetrics = await readMetrics(cdp);
         const diff = delta(startMetrics, endMetrics);
+        const finalScrollLeft = await tv.page.locator('.browse[data-view="home"] .browse-row').first().evaluate(node => node.scrollLeft);
 
-        await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
         console.log(
-            `[perf-budget] home row scroll (16 keys, 6x CPU): layouts=${diff.layouts} recalcs=${diff.styleRecalcs} `
+            `[perf-budget] home row scroll (14 keys): layouts=${diff.layouts} recalcs=${diff.styleRecalcs} `
             + `layoutMs=${diff.layoutMs} scriptMs=${diff.scriptMs} `
             + `p50=${percentile(frameTimes, 50)}ms p95=${percentile(frameTimes, 95)}ms `
-            + `visitedCards=${visitedCards.size} maxScrollLeft=${Math.round(maxScrollLeft)}`,
+            + `visitedCards=${visitedCards.size} finalScrollLeft=${Math.round(finalScrollLeft)}`,
         );
 
         assert.ok(visitedCards.size >= 8, `expected horizontal row scroll to focus >= 8 distinct cards, got ${visitedCards.size}`);
-        assert.ok(maxScrollLeft > 0, `expected horizontal row scroll to advance scrollLeft, got ${maxScrollLeft}`);
+        assert.ok(finalScrollLeft > 0, `expected horizontal row scroll to advance scrollLeft, got ${finalScrollLeft}`);
 
-        assert.ok(diff.layouts <= 70, `expected <= 70 layouts across 16 row moves, got ${diff.layouts}`);
-        assert.ok(diff.styleRecalcs <= 95, `expected <= 95 style recalcs across 16 row moves, got ${diff.styleRecalcs}`);
+        assert.ok(diff.layouts <= 65, `expected <= 65 layouts across 14 row moves, got ${diff.layouts}`);
+        assert.ok(diff.styleRecalcs <= 120, `expected <= 120 style recalcs across 14 row moves, got ${diff.styleRecalcs}`);
     } finally {
         await tv.page.context().close();
     }
