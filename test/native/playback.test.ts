@@ -6250,13 +6250,13 @@ test("no Secondary list shows when the shown subtitle is not drawn by the app", 
     r.controller.destroy();
 });
 
-test("a replan that moves the primary's timing origin reads the secondary track again at the new origin", async () => {
+test("a replan that moves the primary's timing origin keeps the secondary sidecar on its own movie-timeline origin (#1077)", async () => {
     const r = await secondaryRig();
     const artifact = (origin: number) => ({ url: `${r.h.fake.origin}/api/v2/captions?token=synthetic`, format: "vtt", timing_origin_seconds: origin });
     r.server.next.length = 0;
     r.server.next.push({ subtitle: 0, subtitleArtifact: artifact(0) }, { subtitle: 0, subtitleArtifact: artifact(5) });
     r.h.fake.script("/captions?token=synthetic", { status: 200, text: "WEBVTT\n\n00:12.000 --> 00:14.000\nPrimary line" }, { status: 200, text: "WEBVTT\n\n00:12.000 --> 00:14.000\nPrimary line" });
-    r.h.fake.script(SECONDARY_PATH, { status: 200, text: "WEBVTT\n\n00:12.000 --> 00:14.000\nSecondary line" }, { status: 200, text: "WEBVTT\n\n00:12.000 --> 00:14.000\nSecondary line" });
+    r.h.fake.script(SECONDARY_PATH, { status: 200, text: "WEBVTT\n\n00:12.000 --> 00:14.000\nSecondary line" });
     await playMovie(r);
     await r.h.clock.advance(0);
     r.controller.selectSecondarySubtitle("file:42:subtitle:4");
@@ -6267,11 +6267,17 @@ test("a replan that moves the primary's timing origin reads the secondary track 
     await r.h.clock.advance(0);
     if (r.avplay.calls[r.avplay.calls.length - 1]?.startsWith("seekTo") === true) r.avplay.finishSeek();
     for (let step = 0; step < 4; step++) await r.h.clock.advance(0);
-    assert.equal(r.h.fake.requests.filter(request => request.path === SECONDARY_PATH).length, 2, "read again for the new origin");
+    assert.equal(r.h.fake.requests.filter(request => request.path === SECONDARY_PATH).length, 1, "secondary sidecar stays on its own origin without refetching");
+    r.avplay.tick(12500);
+    const atMovieTime = last(r.views);
+    assert.ok(atMovieTime.phase === "playing");
+    assert.equal(atMovieTime.captions?.secondaryText, "Secondary line", "secondary cue aligns to its own movie-timeline timestamp (12.5s), not shifted by primary origin");
+    assert.equal(atMovieTime.captions?.text, "", "primary cue shifted by its own +5s origin is not active at 12.5s");
     r.avplay.tick(17500);
-    const view = last(r.views);
-    assert.ok(view.phase === "playing");
-    assert.equal(view.captions?.secondaryText, "Secondary line", "placed 5 s later, with the primary");
+    const atPrimaryOrigin = last(r.views);
+    assert.ok(atPrimaryOrigin.phase === "playing");
+    assert.equal(atPrimaryOrigin.captions?.text, "Primary line", "primary cue shows at 17.5s (12s + 5s origin)");
+    assert.equal(atPrimaryOrigin.captions?.secondaryText, "", "secondary cue ended at 14.0s on its own timeline");
     r.controller.destroy();
 });
 
