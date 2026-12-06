@@ -132,8 +132,12 @@ def main(argv: list[str] | None = None) -> int:
     open_issues = load_open_issues(args.issues_json)
     closing: set[int] = set()
     if args.closing_body_file:
-        closing = closing_issue_numbers(Path(args.closing_body_file).read_text(encoding="utf-8"))
-        open_issues = [issue for issue in open_issues if int(issue["number"]) not in closing]
+        closing = closing_issue_numbers(
+            Path(args.closing_body_file).read_text(encoding="utf-8")
+        )
+        open_issues = [
+            issue for issue in open_issues if int(issue["number"]) not in closing
+        ]
     stale_refs, warnings = check_features_md(Path(args.features), open_issues)
 
     for warning in warnings:
