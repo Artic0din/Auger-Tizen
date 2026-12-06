@@ -395,6 +395,13 @@ test("TV UI never reads server problem detail or title for on-screen copy", () =
     );
 });
 
+test("src/ never uses inline import() type or value references", () => {
+    // Keep string/template contents so the path opener is visible. Require a literal
+    // specifier so a property/type method named `import` is not mistaken for `import()`.
+    const hits = findViolations(srcFiles, /(?<![\w.$])import\s*\(\s*["'`]/, false);
+    assert.deepEqual(hits, [], "put imports at the top of the module instead of inline import(\"…\") types or dynamic import()");
+});
+
 test("TV UI never uses positive tabIndex for browser focus order", () => {
     const srcTabIndex = findViolations(srcFiles, /\btabIndex\s*=\s*[1-9]/, true);
     const srcSetAttr = findViolations(srcFiles, /\bsetAttribute\s*\(\s*["']tabindex["']\s*,\s*["'][1-9]/i, false);
