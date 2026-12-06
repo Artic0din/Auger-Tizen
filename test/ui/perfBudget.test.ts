@@ -302,8 +302,9 @@ test("4x CPU-throttled Home row scroll and top-bar sweep keep the same budgets o
         const rowRequests = tv.fake.requests.length - rowRequestsBefore;
         const finalScrollLeft = await tv.page.locator('.browse[data-view="home"] .browse-row').first().evaluate(node => node.scrollLeft);
 
-        // Rest on the last card so its allowed featured-card read lands before the sweep is counted.
+        // Rest on the last card so its allowed featured-card read and reply land before the sweep is counted.
         await homeDetailsRead(tv, detailReads(tv).length);
+        await tv.eventually(async () => tv.pendingReplies === 0, "featured-card detail reply");
         await tv.page.locator('[data-focus="home"]').focus();
         await tv.jump(16);
         const sweepRequestsBefore = tv.fake.requests.length;
@@ -322,8 +323,11 @@ test("4x CPU-throttled Home row scroll and top-bar sweep keep the same budgets o
                 __throttledPerfObserver?: MutationObserver;
                 __throttledPerfState?: { closedPanelMutations: number; trackedNodes: Element[] };
             };
-            win.__throttledPerfObserver?.disconnect();
             const state = win.__throttledPerfState;
+            if (win.__throttledPerfObserver && state) {
+                state.closedPanelMutations += win.__throttledPerfObserver.takeRecords().length;
+                win.__throttledPerfObserver.disconnect();
+            }
             return {
                 closedPanelMutations: state?.closedPanelMutations ?? -1,
                 panelsStillConnected: state !== undefined && state.trackedNodes.length > 0 && state.trackedNodes.every((node) => node.isConnected),

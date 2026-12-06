@@ -21,11 +21,13 @@ const CDP_TIMEOUT_MS = 10000;
 /** Strip anything that could identify a server, network, local path or credential from text read off the TV. */
 export function sanitize(text) {
     return String(text)
+        .replace(/[\r\n\t]+/g, " ")
         .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[url]")
         .replace(/(?:[A-Za-z]:\\|\/(?:Users|home|tmp|var|etc|opt|private)\/)[^\s'",)]+/g, "[path]")
         .replace(/\[?[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7}\]?(?::\d+)?/g, "[address]")
         .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, "[address]")
         .replace(/\b(?:[a-zA-Z0-9-]+\.)+(?:local|lan|home|internal|arpa|com|net|org|io|dev|tv|app|co|au)(?::\d+)?\b/gi, "[host]")
+        .replace(/\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[redacted]")
         .replace(/\b[A-Za-z0-9_-]{24,}\b/g, "[redacted]")
         .slice(0, 80);
 }
@@ -179,11 +181,18 @@ export async function readReportOverCdp(endpoint, { fetchImpl = globalThis.fetch
             const timer = setTimeout(() => reject(new Error("DevTools did not answer in time")), timeoutMs);
             const done = (fn, arg) => { clearTimeout(timer); fn(arg); };
             socket.addEventListener("error", () => done(reject, new Error("DevTools connection failed")));
-            socket.addEventListener("open", () => socket.send(JSON.stringify({
-                id: 1,
-                method: "Runtime.evaluate",
-                params: { expression: PROBE_EXPRESSION, returnByValue: true },
-            })));
+            socket.addEventListener("close", () => done(reject, new Error("DevTools connection closed")));
+            socket.addEventListener("open", () => {
+                try {
+                    socket.send(JSON.stringify({
+                        id: 1,
+                        method: "Runtime.evaluate",
+                        params: { expression: PROBE_EXPRESSION, returnByValue: true },
+                    }));
+                } catch (sendError) {
+                    done(reject, sendError instanceof Error ? sendError : new Error("DevTools send failed"));
+                }
+            });
             socket.addEventListener("message", (event) => {
                 let message;
                 try { message = JSON.parse(String(event.data)); } catch { return; }

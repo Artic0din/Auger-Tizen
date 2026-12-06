@@ -12,6 +12,7 @@ upstream source could not be read, otherwise 0. GITHUB_TOKEN or GH_TOKEN, when s
 GitHub API to avoid its anonymous rate limit.
 """
 
+import http.client
 import json
 import os
 import re
@@ -52,18 +53,25 @@ def music_routes(openapi):
 
 
 def music_row(openapi):
+    if not isinstance(openapi, dict) or not isinstance(openapi.get("paths"), dict) or len(openapi["paths"]) == 0:
+        raise ValueError("unexpected OpenAPI payload: missing non-empty paths object")
     routes = music_routes(openapi)
     if routes:
         return {"issue": 56, "upstream": "silo-server API v2 `/music` routes", "cleared": True,
                 "status": f"{len(routes)} `/music` route(s), first `{routes[0]}`"}
     return {"issue": 56, "upstream": "silo-server API v2 `/music` routes", "cleared": False,
-            "status": f"no `/music` route in {len(openapi.get('paths', {}))} paths"}
+            "status": f"no `/music` route in {len(openapi['paths'])} paths"}
 
 
 def issue_row(issue, repository, number, what, upstream):
+    if not isinstance(upstream, dict) or not isinstance(upstream.get("state"), str):
+        raise ValueError("unexpected issue payload: missing state")
     label = f"{repository}#{number} ({what})"
-    if upstream.get("state") != "closed":
+    if upstream["state"] != "closed":
         return {"issue": issue, "upstream": label, "cleared": False, "status": "open"}
+    pull = upstream.get("pull_request")
+    if isinstance(pull, dict) and not pull.get("merged_at"):
+        return {"issue": issue, "upstream": label, "cleared": False, "status": "closed without merge"}
     reason = upstream.get("state_reason")
     if reason == "not_planned":
         # A closed-as-not-planned upstream will never deliver the fix, so the blocker stands.
@@ -77,7 +85,11 @@ def issue_row(issue, repository, number, what, upstream):
 
 
 def error_row(issue, upstream, error):
-    reason = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
+    if isinstance(error, urllib.error.HTTPError):
+        rate_limited = error.code == 429 or (error.headers and error.headers.get("X-RateLimit-Remaining") == "0")
+        reason = f"HTTP {error.code} rate limited" if rate_limited else f"HTTP {error.code}"
+    else:
+        reason = type(error).__name__
     return {"issue": issue, "upstream": upstream, "cleared": False, "error": True, "status": f"could not read ({reason})"}
 
 
@@ -85,12 +97,12 @@ def collect(fetcher=fetch):
     rows = []
     try:
         rows.append(music_row(fetcher(OPENAPI, raw=True)))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         rows.append(error_row(56, "silo-server API v2 `/music` routes", error))
     for issue, repository, number, what in ISSUE_BLOCKERS:
         try:
             rows.append(issue_row(issue, repository, number, what, fetcher(f"/repos/{repository}/issues/{number}")))
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, http.client.HTTPException) as error:
             rows.append(error_row(issue, f"{repository}#{number} ({what})", error))
     return rows
 

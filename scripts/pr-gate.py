@@ -71,7 +71,7 @@ def kody_outage(pr: dict) -> bool:
     runs = [
         started for c in pr["statusCheckRollup"]
         if (c.get("name") or c.get("context")) == KODY_CHECK
-        for started in [c.get("startedAt") or ""]
+        for started in [c.get("startedAt") or c.get("createdAt") or ""]
         if started and not started.startswith("0001-")
     ]
     latest_run = max(runs, default="")
