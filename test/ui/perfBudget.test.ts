@@ -5,7 +5,7 @@ import { FakeCatalog } from "../native/support/fakeCatalog.ts";
 import { FakeSettings } from "../native/support/fakeSettings.ts";
 import { PRIMARY_MENU_KEY } from "../../src/contracts/v2/navigation.ts";
 import { HIDDEN_KEY } from "../../src/contracts/v2/settings.ts";
-import { afterPaint, homeDetailsRead, launchBrowser, openTv, pauseTvClock, type Tv } from "./support/tv.ts";
+import { afterPaint, detailReads, homeDetailsRead, launchBrowser, openTv, pauseTvClock, type Tv } from "./support/tv.ts";
 
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
@@ -257,6 +257,91 @@ test("Home horizontal row scroll stays within TV layout/recalc budget (#846)", a
         assert.ok(diff.layouts <= 65, `expected <= 65 layouts across 14 row moves, got ${diff.layouts}`);
         assert.ok(diff.styleRecalcs <= 120, `expected <= 120 style recalcs across 14 row moves, got ${diff.styleRecalcs}`);
     } finally {
+        await tv.page.context().close();
+    }
+});
+
+test("4x CPU-throttled Home row scroll and top-bar sweep keep the same budgets on low-tier TVs (#846)", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    let throttled: CDPSession | undefined;
+    try {
+        await mountHome(tv, true);
+        const cdp = await tv.page.context().newCDPSession(tv.page);
+        throttled = cdp;
+        await cdp.send("Performance.enable");
+        // Approximates a low-tier TV CPU such as the CU7095's; the fake clock keeps key timing deterministic.
+        await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+
+        const firstCard = tv.page.locator('.browse[data-view="home"] .browse-row').first().locator(".browse-card").first();
+        await firstCard.focus();
+        await afterPaint(tv);
+        await pauseTvClock(tv);
+
+        await tv.page.evaluate(() => {
+            const state = { closedPanelMutations: 0 };
+            (window as unknown as { __throttledPerfState?: typeof state }).__throttledPerfState = state;
+            const obs = new MutationObserver((records) => { state.closedPanelMutations += records.length; });
+            for (const node of document.querySelectorAll(".skyline-selector, .skyline-dropdown-scrim")) {
+                obs.observe(node, { attributes: true, childList: true });
+            }
+            (window as unknown as { __throttledPerfObserver?: MutationObserver }).__throttledPerfObserver = obs;
+        });
+        const observedPanels = await tv.page.locator(".skyline-selector, .skyline-dropdown-scrim").count();
+
+        const rowRequestsBefore = tv.fake.requests.length;
+        const rowStart = await readMetrics(cdp);
+        const visitedCards = new Set<string>();
+        for (const keyCode of [39, 39, 39, 39, 39, 39, 39, 39, 39, 39, 37, 37, 37, 37]) {
+            await tv.remote(keyCode);
+            await tv.jump(16);
+            const current = await tv.focused();
+            if (current !== null) visitedCards.add(current);
+        }
+        const rowDiff = delta(rowStart, await readMetrics(cdp));
+        const rowRequests = tv.fake.requests.length - rowRequestsBefore;
+        const finalScrollLeft = await tv.page.locator('.browse[data-view="home"] .browse-row').first().evaluate(node => node.scrollLeft);
+
+        // Rest on the last card so its allowed featured-card read lands before the sweep is counted.
+        await homeDetailsRead(tv, detailReads(tv).length);
+        await tv.page.locator('[data-focus="home"]').focus();
+        await tv.jump(16);
+        const sweepRequestsBefore = tv.fake.requests.length;
+        const sweepStart = await readMetrics(cdp);
+        const visitedTabs = new Set<string>();
+        for (const keyCode of [39, 39, 39, 39, 39, 37, 37, 37, 37, 37, 39, 39, 39, 39, 39, 37, 37, 37, 37, 37]) {
+            await tv.remote(keyCode);
+            await tv.jump(16);
+            const current = await tv.focused();
+            if (current !== null) visitedTabs.add(current);
+        }
+        const sweepDiff = delta(sweepStart, await readMetrics(cdp));
+        const sweepRequests = tv.fake.requests.length - sweepRequestsBefore;
+        const closedPanelMutations = await tv.page.evaluate(() => {
+            const win = window as unknown as { __throttledPerfObserver?: MutationObserver; __throttledPerfState?: { closedPanelMutations: number } };
+            win.__throttledPerfObserver?.disconnect();
+            return win.__throttledPerfState?.closedPanelMutations ?? -1;
+        });
+
+        console.log(
+            `[perf-budget] 4x CPU throttle: row layouts=${rowDiff.layouts} recalcs=${rowDiff.styleRecalcs} layoutMs=${rowDiff.layoutMs} scriptMs=${rowDiff.scriptMs}; `
+            + `sweep layouts=${sweepDiff.layouts} recalcs=${sweepDiff.styleRecalcs} layoutMs=${sweepDiff.layoutMs} scriptMs=${sweepDiff.scriptMs}; `
+            + `requests=${rowRequests}/${sweepRequests} closedPanelMutations=${closedPanelMutations} observedPanels=${observedPanels}`,
+        );
+
+        assert.ok(observedPanels >= 1, "closed dropdown selector must exist so the mutation check is non-vacuous");
+        assert.ok(visitedCards.size >= 8, `expected throttled row scroll to focus >= 8 distinct cards, got ${visitedCards.size}`);
+        assert.ok(finalScrollLeft > 0, `expected throttled row scroll to advance scrollLeft, got ${finalScrollLeft}`);
+        assert.ok(visitedTabs.size >= 4, `expected throttled top-bar sweep to traverse >= 4 distinct tabs, visited ${[...visitedTabs].join(",")}`);
+        assert.equal(rowRequests, 0, "throttled row scroll must send zero network requests");
+        assert.equal(sweepRequests, 0, "throttled top-bar sweep must send zero network requests");
+        assert.equal(closedPanelMutations, 0, "closed dropdown panel must not mutate under CPU throttling");
+        // Throttling slows each frame but must not add work: the unthrottled budgets still hold.
+        assert.ok(rowDiff.layouts <= 65, `expected <= 65 layouts across 14 throttled row moves, got ${rowDiff.layouts}`);
+        assert.ok(rowDiff.styleRecalcs <= 120, `expected <= 120 style recalcs across 14 throttled row moves, got ${rowDiff.styleRecalcs}`);
+        assert.ok(sweepDiff.layouts <= 25, `expected <= 25 layouts across 20 throttled top-bar moves, got ${sweepDiff.layouts}`);
+        assert.ok(sweepDiff.styleRecalcs <= 120, `expected <= 120 style recalcs across 20 throttled top-bar moves, got ${sweepDiff.styleRecalcs}`);
+    } finally {
+        await throttled?.send("Emulation.setCPUThrottlingRate", { rate: 1 }).catch(() => undefined);
         await tv.page.context().close();
     }
 });
