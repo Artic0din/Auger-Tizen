@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.30.0] - 2026-12-06
+
+### Features
+
+- **Languages, Diagnostics**: Adopt matched catalog keys, add S95C hardware probe, and reconcile docs ([#1097](https://github.com/Artic0din/Auger-Tizen/pull/1097), [`cc42e3fe`](https://github.com/Artic0din/Auger-Tizen/commit/cc42e3fe))
+
+### Performance
+
+- **Interface**: Eliminate closed-panel DOM churn and duplicate dropdown blur ([#1095](https://github.com/Artic0din/Auger-Tizen/pull/1095), [`311f32a5`](https://github.com/Artic0din/Auger-Tizen/commit/311f32a5))
+
 ## [0.29.2] - 2026-12-06
 
 ### Fixes
