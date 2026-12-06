@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.32.0] - 2026-12-06
+
+### Features
+
+- **Details**: Show multi-episode files as one row and name sports episodes by air date ([#1102](https://github.com/Artic0din/Auger-Tizen/pull/1102), [`cdd1cec6`](https://github.com/Artic0din/Auger-Tizen/commit/cdd1cec6))
+
 ## [0.31.0] - 2026-12-06
 
 ### Features
