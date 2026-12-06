@@ -27,9 +27,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SNAPSHOT = ROOT / "docs" / "parity" / "upstream-snapshot.json"
-ANDROID_FEATURES = "https://raw.githubusercontent.com/Silo-Server/silo-android/main/FEATURES.md"
-APPLE_TREE = "https://api.github.com/repos/Silo-Server/silo-apple/git/trees/main?recursive=1"
-TVOS_PATH = re.compile(r"^iosApp/(?:.*/tvOS/.*\.swift|.*\+tvOS\.swift|TopShelf/.*\.swift)$")
+ANDROID_FEATURES = (
+    "https://raw.githubusercontent.com/Silo-Server/silo-android/main/FEATURES.md"
+)
+APPLE_TREE = (
+    "https://api.github.com/repos/Silo-Server/silo-apple/git/trees/main?recursive=1"
+)
+TVOS_PATH = re.compile(
+    r"^iosApp/(?:.*/tvOS/.*\.swift|.*\+tvOS\.swift|TopShelf/.*\.swift)$"
+)
 
 
 class DriftError(Exception):
@@ -63,23 +69,33 @@ def parse_android_tv(markdown):
                 if len(row) > tv_column:
                     rows[f"{section} / {row[0]}"] = row[tv_column]
     if not rows:
-        raise DriftError("no Feature tables with a TV column found in silo-android FEATURES.md")
+        raise DriftError(
+            "no Feature tables with a TV column found in silo-android FEATURES.md"
+        )
     return rows
 
 
 def tvos_files(tree_json):
     tree = json.loads(tree_json)
     if tree.get("truncated"):
-        raise DriftError("silo-apple's tree listing was truncated; tvOS files cannot be compared")
-    files = sorted(entry["path"] for entry in tree["tree"]
-                   if entry.get("type") == "blob" and TVOS_PATH.match(entry["path"]))
+        raise DriftError(
+            "silo-apple's tree listing was truncated; tvOS files cannot be compared"
+        )
+    files = sorted(
+        entry["path"]
+        for entry in tree["tree"]
+        if entry.get("type") == "blob" and TVOS_PATH.match(entry["path"])
+    )
     if not files:
         raise DriftError("no tvOS source files found in silo-apple")
     return files
 
 
 def current_state():
-    return {"android_tv": parse_android_tv(fetch(ANDROID_FEATURES)), "apple_tvos_files": tvos_files(fetch(APPLE_TREE))}
+    return {
+        "android_tv": parse_android_tv(fetch(ANDROID_FEATURES)),
+        "apple_tvos_files": tvos_files(fetch(APPLE_TREE)),
+    }
 
 
 def drift_report(old, new):
@@ -88,30 +104,50 @@ def drift_report(old, new):
     old_rows, new_rows = old.get("android_tv", {}), new["android_tv"]
     added = sorted(set(new_rows) - set(old_rows))
     removed = sorted(set(old_rows) - set(new_rows))
-    changed = sorted(key for key in set(old_rows) & set(new_rows) if old_rows[key] != new_rows[key])
+    changed = sorted(
+        key for key in set(old_rows) & set(new_rows) if old_rows[key] != new_rows[key]
+    )
     if added or removed or changed:
-        lines = ["## Android TV ([silo-android `FEATURES.md`](https://github.com/Silo-Server/silo-android/blob/main/FEATURES.md))", ""]
+        lines = [
+            "## Android TV ([silo-android `FEATURES.md`](https://github.com/Silo-Server/silo-android/blob/main/FEATURES.md))",
+            "",
+        ]
         lines += [f"- Added: {key} ({new_rows[key]})" for key in added]
         lines += [f"- Removed: {key}" for key in removed]
-        lines += [f"- Changed: {key} ({old_rows[key]} → {new_rows[key]})" for key in changed]
+        lines += [
+            f"- Changed: {key} ({old_rows[key]} → {new_rows[key]})" for key in changed
+        ]
         sections.append("\n".join(lines))
-    old_files, new_files = set(old.get("apple_tvos_files", [])), set(new["apple_tvos_files"])
+    old_files, new_files = (
+        set(old.get("apple_tvos_files", [])),
+        set(new["apple_tvos_files"]),
+    )
     if old_files != new_files:
-        lines = ["## Apple TV ([silo-apple](https://github.com/Silo-Server/silo-apple) tvOS source files)", ""]
+        lines = [
+            "## Apple TV ([silo-apple](https://github.com/Silo-Server/silo-apple) tvOS source files)",
+            "",
+        ]
         lines += [f"- Added: `{path}`" for path in sorted(new_files - old_files)]
         lines += [f"- Removed: `{path}`" for path in sorted(old_files - new_files)]
         sections.append("\n".join(lines))
     if not sections:
         return ""
-    return "\n\n".join([
-        "Upstream changed since FEATURES.md was last reviewed.",
-        "Update the affected FEATURES.md rows, then run `python3 scripts/parity-drift.py update` in the same pull request.",
-        *sections,
-    ]) + "\n"
+    return (
+        "\n\n".join(
+            [
+                "Upstream changed since FEATURES.md was last reviewed.",
+                "Update the affected FEATURES.md rows, then run `python3 scripts/parity-drift.py update` in the same pull request.",
+                *sections,
+            ]
+        )
+        + "\n"
+    )
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description="Report upstream feature changes that FEATURES.md has not caught up with.")
+    parser = argparse.ArgumentParser(
+        description="Report upstream feature changes that FEATURES.md has not caught up with."
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check")
     check.add_argument("--report", type=Path)
@@ -124,8 +160,13 @@ def main(argv):
         return 1
     if args.command == "update":
         SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
-        SNAPSHOT.write_text(json.dumps(state, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
-        print(f"recorded {len(state['android_tv'])} Android TV rows and {len(state['apple_tvos_files'])} tvOS files")
+        SNAPSHOT.write_text(
+            json.dumps(state, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        print(
+            f"recorded {len(state['android_tv'])} Android TV rows and {len(state['apple_tvos_files'])} tvOS files"
+        )
         return 0
     old = json.loads(SNAPSHOT.read_text(encoding="utf-8")) if SNAPSHOT.exists() else {}
     report = drift_report(old, state)

@@ -20,14 +20,16 @@ REF_DEF_RE = re.compile(r"^[ ]{0,3}\[[^\]]+\]:\s*(?:<([^>\n]+)>|([^\s]+))")
 URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 
-def _fence_transition(line: str, fence_char: str | None, fence_len: int) -> tuple[str | None, int, bool]:
+def _fence_transition(
+    line: str, fence_char: str | None, fence_len: int
+) -> tuple[str | None, int, bool]:
     """Track CommonMark fenced code blocks by marker character and length."""
     if fence_char is None:
         match = FENCE_OPEN_RE.match(line)
         if match:
             token = match.group(1)
             # Backtick info strings may not contain backticks.
-            if token[0] == "`" and "`" in line[match.end():]:
+            if token[0] == "`" and "`" in line[match.end() :]:
                 return None, 0, False
             return token[0], len(token), True
         return None, 0, False
@@ -86,7 +88,11 @@ def extract_anchors(md_text: str) -> set[str]:
             prev_paragraph.clear()
             continue
         stripped = line.strip()
-        if stripped and not line.lstrip().startswith((">", "-", "*", "+")) and not REF_DEF_RE.match(line):
+        if (
+            stripped
+            and not line.lstrip().startswith((">", "-", "*", "+"))
+            and not REF_DEF_RE.match(line)
+        ):
             prev_paragraph.append(stripped)
         else:
             prev_paragraph.clear()
@@ -150,7 +156,7 @@ def extract_line_targets(line: str) -> list[str]:
             if end == -1:
                 i = pos + 1
                 continue
-            targets.append(line[pos + 1:end])
+            targets.append(line[pos + 1 : end])
             i = end + 1
             continue
         depth = 0
@@ -196,14 +202,21 @@ def list_markdown_files(root: Path) -> list[Path]:
             text=True,
             stderr=subprocess.DEVNULL,
         )
-        paths = [root / line for line in output.splitlines() if line.strip() and (root / line).is_file()]
+        paths = [
+            root / line
+            for line in output.splitlines()
+            if line.strip() and (root / line).is_file()
+        ]
         if paths:
             return sorted(set(paths))
     except (subprocess.CalledProcessError, FileNotFoundError):
         pass
     return sorted(
-        p for p in root.rglob("*.md")
-        if "node_modules" not in p.parts and ".git" not in p.parts and "dist" not in p.parts
+        p
+        for p in root.rglob("*.md")
+        if "node_modules" not in p.parts
+        and ".git" not in p.parts
+        and "dist" not in p.parts
     )
 
 
@@ -218,7 +231,11 @@ def check_root(root: Path) -> list[str]:
         for lineno, line in strip_fenced_and_inline_code(text):
             for raw_target in extract_line_targets(line):
                 raw_target = raw_target.strip("<>")
-                if not raw_target or raw_target.startswith("//") or URI_SCHEME_RE.match(raw_target):
+                if (
+                    not raw_target
+                    or raw_target.startswith("//")
+                    or URI_SCHEME_RE.match(raw_target)
+                ):
                     continue
                 try:
                     parsed = urlsplit(raw_target)
@@ -241,7 +258,9 @@ def check_root(root: Path) -> list[str]:
                     target = (md_path.parent / path_part).resolve()
 
                 if not target.is_relative_to(root):
-                    errors.append(f"{rel_src}:{lineno}: link escapes repository root ({safe_path!r})")
+                    errors.append(
+                        f"{rel_src}:{lineno}: link escapes repository root ({safe_path!r})"
+                    )
                     continue
 
                 if not target.exists():
@@ -254,13 +273,17 @@ def check_root(root: Path) -> list[str]:
                         anchors = extract_anchors(target.read_text(encoding="utf-8"))
                         anchor_cache[target] = anchors
                     if fragment.lower() not in anchors:
-                        errors.append(f"{rel_src}:{lineno}: broken anchor in {safe_path!r}")
+                        errors.append(
+                            f"{rel_src}:{lineno}: broken anchor in {safe_path!r}"
+                        )
     return errors
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent.parent)
+    parser.add_argument(
+        "--root", type=Path, default=Path(__file__).resolve().parent.parent.parent
+    )
     args = parser.parse_args(argv)
     errors = check_root(args.root)
     if errors:
