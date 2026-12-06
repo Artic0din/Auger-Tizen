@@ -1269,12 +1269,16 @@ export class Skyline {
         labels.append(el("div", "skyline-profile-title", this.profiles.name), el("div", "skyline-profile-server", (this.profiles.serverName?.() ?? new URL(this.baseUrl).host).toUpperCase()));
         header.append(profileMenuAvatar(this.profiles.name, this.avatarReference, this.avatarText, this.baseUrl, 44), labels);
         replaceNodes(this.selector, [header, ...above.map(item => item.element), el("div", "skyline-menu-divider"), ...below.map(item => item.element)]);
+        // Read avatar bounds before showing the panel so `anchorOrigin` avoids a forced layout read.
+        const profileAnchor = this.items.find(item => item.key === "profiles")?.element;
+        const avatarRect = profileAnchor?.getBoundingClientRect();
         // The profile button ends the bar, which is the left edge in a right-to-left layout.
         const rightToLeft = documentIsRightToLeft();
+        const profileLeftPx = rightToLeft ? 88 : Math.round((window.innerWidth || 1920) - 88 - 460);
         this.selector.style.left = rightToLeft ? "88px" : "auto";
         this.selector.style.right = rightToLeft ? "auto" : "88px";
         this.selector.hidden = false;
-        this.anchorOrigin(this.items.find(item => item.key === "profiles")?.element ?? this.selector);
+        this.anchorOrigin(avatarRect ?? this.selector, avatarRect !== undefined ? profileLeftPx : undefined, 460);
         this.scrim.hidden = true;
         this.updateChrome();
         this.refresh(preserveKey === undefined ? undefined : { zone: "selector", key: preserveKey });
