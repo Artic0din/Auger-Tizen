@@ -77,12 +77,17 @@ export function writeMayHaveApplied(error: unknown): boolean {
 }
 
 /** Local RequestErrorCopy equivalents; never echo server problem detail or title. */
-export function writeFailureMessage(error: unknown): string {
+export function writeFailureMessage(error: unknown, action?: RequestWrite): string {
     if (error instanceof ApiError && error.failure.kind === "problem") {
         const { id } = error.failure.problem;
         if (id === "validation_failed") return translate("requests.reason.validation_failed");
         if (id === "capability_disabled" || id === "capability_not_configured" || id === "capability_unsupported") return translate("requests.reason.requests_disabled");
-        if (id === "conflict") return translate("requests.reason.already_requested");
+        if (id === "conflict") {
+            // Create conflicts mean the title is already requested; cancel means it can no longer be changed.
+            if (action === undefined || action === "create") return translate("requests.reason.already_requested");
+            if (action === "cancel") return translate("requests.reason.invalid_state");
+            return translate("error.conflict");
+        }
     }
     return errorMessage(errorState(error));
 }

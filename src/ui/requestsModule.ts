@@ -525,7 +525,7 @@ export function createRequests(options: RequestsOptions): RequestsModule {
                 return;
             }
             if (isRefusal(err)) void probe();
-            gate.listMessage = writeFailureMessage(err);
+            gate.listMessage = writeFailureMessage(err, "cancel");
             showVisibleList(page, origin, revision);
         } finally {
             gate.release(token);
@@ -886,7 +886,7 @@ export function createRequests(options: RequestsOptions): RequestsModule {
                     if (unconfirmed) followTitle();
                     internal.uncertain = unconfirmed;
                     internal.unconfirmed = unconfirmed;
-                    internal.actionMessage = unconfirmed ? unconfirmedWriteMessage(action) : writeFailureMessage(err);
+                    internal.actionMessage = unconfirmed ? unconfirmedWriteMessage(action) : writeFailureMessage(err, action);
                     if (!unconfirmed) internal.action = undefined;
                     for (const page of livePages) page.stale = true;
                     options.onStale?.();

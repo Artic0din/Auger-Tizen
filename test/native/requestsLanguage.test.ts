@@ -166,11 +166,11 @@ test("a held cancel or remove message follows the shown language and still clear
     assert.ok(record);
     h.catalog.requestFailure = problem(409, "conflict", "Already requested");
     await page.cancelRecord(record, { zone: "mine", key: record.id });
-    assert.equal(page.snapshot().listMessage, "Already requested");
+    assert.equal(page.snapshot().listMessage, "This request can no longer be changed");
     h.catalog.requestFailure = undefined;
     page.markStale();
     page.arrive("reshow");
     await settle();
-    assert.equal(page.snapshot().listMessage, "Already requested", "any other message stays");
+    assert.equal(page.snapshot().listMessage, "This request can no longer be changed", "any other message stays");
     h.mod.dispose();
 });

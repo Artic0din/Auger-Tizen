@@ -381,7 +381,7 @@ test("TV UI never reads server problem detail or title for on-screen copy", () =
         "src/contracts/v2/wire.ts",
         "src/api/errors.ts",
     ]);
-    const propertyHits = findViolations(srcFiles, /\.problem\.(?:detail|title)\b/, true, allow);
+    const propertyHits = findViolations(srcFiles, /\.problem\??\.(?:detail|title)\b/, true, allow);
     const destructureHits = findViolations(
         srcFiles,
         /\{[^}\n]*\b(?:detail|title)\b[^}\n]*\}\s*=\s*[^\n]*\.problem\b/,

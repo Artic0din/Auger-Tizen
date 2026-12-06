@@ -148,6 +148,8 @@ test("a failed write sorts and words like Apple's RequestMutationFailure and Req
     for (const id of ["capability_disabled", "capability_not_configured", "capability_unsupported"]) assert.equal(writeFailureMessage(answered(409, id, "Hidden")), "Requests are turned off");
     assert.equal(writeFailureMessage(answered(409, "conflict", "Already requested by you")), "Already requested");
     assert.equal(writeFailureMessage(answered(409, "conflict", "  ")), "Already requested");
+    assert.equal(writeFailureMessage(answered(409, "conflict", "Busy"), "cancel"), "This request can no longer be changed");
+    assert.equal(writeFailureMessage(answered(409, "conflict", "Busy"), "follow"), "That conflicts with something that already exists or just changed.");
     assert.equal(writeFailureMessage(http), "The server ran into a problem. Try again in a moment.");
     assert.equal(unconfirmedWriteMessage("create"), "We couldn't confirm the request. Check My Requests before trying again.");
     assert.equal(unconfirmedWriteMessage("cancel"), "We couldn't confirm the cancellation. Reopen My Requests to check it.");

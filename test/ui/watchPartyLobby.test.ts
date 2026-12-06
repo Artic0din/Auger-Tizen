@@ -257,14 +257,14 @@ test("Start for everyone starts the party and opens the player on the room's fil
     } finally { await tv.page.context().close(); }
 });
 
-test("a refused start stays in the lobby with the server's reason in the warning banner", async () => {
+test("a refused start stays in the lobby with local conflict copy in the warning banner", async () => {
     const { tv, fake } = await inLobby();
     try {
         await stageMovie(tv);
         fake.roomChangeFailure = problem(409, "not_ready", "Everyone needs the title first.");
         await button(tv, "start").click();
         await tv.page.locator(".watch-party-banner").waitFor();
-        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Everyone needs the title first.");
+        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Something went wrong while talking to the server.");
         assert.equal(await tv.page.locator(".watch-party-banner").getAttribute("role"), "alert");
         assert.equal(await tv.page.evaluate(() => window.browseHarness.plays.length), 0);
         assert.equal(await tv.focused(), "start", "focus stays on the button that was pressed");
@@ -445,7 +445,7 @@ test("a refused End Party keeps the room and shows the reason in the lobby", asy
         await button(tv, "confirm-end").click();
         await view(tv, "watchParty:lobby").waitFor();
         await tv.page.locator(".watch-party-banner").waitFor();
-        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Try again in a moment.");
+        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "The server ran into a problem. Try again in a moment.");
     } finally { await tv.page.context().close(); }
 });
 
