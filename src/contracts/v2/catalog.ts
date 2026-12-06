@@ -787,6 +787,7 @@ export interface SpannedEpisode {
     readonly episodeNumber: number;
     readonly title: string;
     readonly overview?: string;
+    readonly pendingTranslationLanguage?: string;
     readonly machineTranslatedFields?: readonly string[];
 }
 
@@ -797,13 +798,13 @@ function episodeRangeMembers(obj: WireObject, path: string): { readonly episodeN
         const partPath = `${path}.spanned_episodes[${index}]`;
         const part = object(entry, partPath);
         const overview = optionalString(part, "overview", partPath);
-        const { machineTranslatedFields } = translationMembers(part, partPath);
+        const translation = translationMembers(part, partPath);
         return {
             id: nonEmptyString(part, "content_id", partPath),
             episodeNumber: integer(part, "episode_number", partPath),
             title: string(part, "title", partPath),
             ...(overview === undefined ? {} : { overview }),
-            ...(machineTranslatedFields === undefined ? {} : { machineTranslatedFields }),
+            ...translation,
         };
     });
     return { ...(end === undefined ? {} : { episodeNumberEnd: end }), ...(spanned === undefined || spanned.length === 0 ? {} : { spannedEpisodes: spanned }) };

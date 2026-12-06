@@ -12,7 +12,7 @@ import { actionButton, artwork, cardItem, searchLoading, searchState, thumbnailP
 import { feedGrid } from "./catalogFeed.ts";
 import { defaultArtwork } from "./defaultArtwork.ts";
 import { episodeAirDate, episodeRuntime } from "./episodeCaption.ts";
-import { datedSeriesName, episodeCode, isNamedByDate, rangeCountText, rowFor } from "./episodeLabel.ts";
+import { airDateLabel, datedSeriesName, episodeCode, isNamedByDate, rangeCountText, rowFor } from "./episodeLabel.ts";
 import { blurEpisodeStill, type EpisodeSpoilerSettings, hidesEpisodeListStill, hidesEpisodeOverview } from "./episodeSpoilers.ts";
 import { el } from "./screen.ts";
 import { backdrop, banner, checkIcon, closeIcon, eyebrow, FILM_STACK_ICON, labelled, listBulletIcon, plusIcon, searchIcon } from "./watchPartyParts.ts";
@@ -366,7 +366,13 @@ function episodeCard(series: Card, episode: Episode, baseUrl: string, spoilers: 
     const range = count === undefined || isNamedByDate(source.labels, source.airDate) ? undefined : episodeCode(episode.seasonNumber, episode.episodeNumber, "dotted", episode.episodeNumberEnd);
     const meta = [range, count, episodeAirDate(episode.airDate), episodeRuntime(episode.runtimeMinutes)].filter(Boolean).join("  ·  ");
     item.element.append(art, caption, ...(meta === "" ? [] : [el("span", "watch-party-episode-meta", meta)]));
-    item.element.setAttribute("aria-label", `${series.title}, season ${episode.seasonNumber}, episode ${episode.episodeNumber}`);
+    const spokenDate = airDateLabel(source.labels, source.airDate);
+    const spokenEpisode = spokenDate !== undefined
+        ? spokenDate
+        : episode.episodeNumberEnd !== undefined && episode.episodeNumberEnd > episode.episodeNumber
+            ? `season ${episode.seasonNumber}, episodes ${episode.episodeNumber} to ${episode.episodeNumberEnd}`
+            : `season ${episode.seasonNumber}, episode ${episode.episodeNumber}`;
+    item.element.setAttribute("aria-label", `${series.title}, ${spokenEpisode}`);
     item.element.addEventListener("focus", () => { onFocus(item.element); });
     return item;
 }

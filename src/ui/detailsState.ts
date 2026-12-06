@@ -877,14 +877,16 @@ export class DetailsState {
         // TVItemDetailView.selectFoldedEpisodeAnchor (silo-apple 45978a13): a visit to an episode a multi-episode video plays
         // (E16 of E15–E16) lands on that video's row, since the season list has none of its own.
         const anchor = this.focusedEpisodeId === undefined ? undefined : rowFor(this.series?.railEpisodes ?? [], this.focusedEpisodeId);
+        let retargeted = false;
         if (anchor !== undefined && anchor.id !== this.focusedEpisodeId) {
             if (this.entryEpisodeId === this.focusedEpisodeId) this.entryEpisodeId = anchor.id;
             this.focusedEpisodeId = anchor.id;
+            retargeted = true;
         }
         if (this.series?.railEpisodes !== undefined && this.focusedEpisodeId !== undefined && this.focusedEpisodeId !== this.entryEpisodeId && !this.series.railEpisodes.some(episode => episode.id === this.focusedEpisodeId)) this.focusedEpisodeId = undefined;
         const target = this.playbackTargetId;
         if (this.queuedFocusEpisode !== undefined && this.queuedFocusEpisode !== target) this.cancelEpisodeFocus();
-        if (target !== undefined && !this.series?.selectionOwnsHero && (this.focusedEpisodeId === undefined || this.shownEpisodeId !== this.focusedEpisodeId)) this.queueEpisode(target);
+        if (target !== undefined && !this.series?.selectionOwnsHero && (retargeted || this.focusedEpisodeId === undefined || this.shownEpisodeId !== this.focusedEpisodeId)) this.queueEpisode(target);
         this.syncEpisode();
         this.changed();
         this.descriptions?.consider(translate);

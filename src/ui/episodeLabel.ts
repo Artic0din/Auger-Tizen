@@ -10,7 +10,7 @@
 import type { Episode, SpannedEpisode } from "../contracts/v2/catalog.ts";
 import { integerText } from "../i18n/numbers.ts";
 import { translate } from "../i18n/translate.ts";
-import { episodeAirDate } from "./episodeCaption.ts";
+import { episodeAirDate } from "./episodeDate.ts";
 
 /** The ways a code is written: "S01E02" (padded tag), "S1 · E2" (caption), "S1·E2" (dotted), "S1:E2" (colon), "S1 E2" (spaced), "Season 1, Episode 2" (spoken). */
 export type EpisodeCodeStyle = "paddedTag" | "caption" | "dotted" | "colon" | "spaced" | "spoken";
@@ -92,10 +92,11 @@ export interface EpisodePart {
     readonly episodeNumber: number;
     readonly title: string;
     readonly overview?: string | undefined;
+    readonly pendingTranslationLanguage?: string | undefined;
     readonly machineTranslatedFields?: readonly string[] | undefined;
 }
 
-type RangeRow = Pick<Episode, "id" | "episodeNumber" | "title" | "overview" | "machineTranslatedFields" | "episodeNumberEnd" | "spannedEpisodes">;
+type RangeRow = Pick<Episode, "id" | "episodeNumber" | "title" | "overview" | "pendingTranslationLanguage" | "machineTranslatedFields" | "episodeNumberEnd" | "spannedEpisodes">;
 
 /** EpisodeListItem.isMultiEpisode: the row's video holds several episodes. */
 export function isMultiEpisode(row: { readonly episodeNumber: number; readonly episodeNumberEnd?: number | undefined }): boolean {
@@ -104,13 +105,17 @@ export function isMultiEpisode(row: { readonly episodeNumber: number; readonly e
 
 /** EpisodeListItem.rangeCountText: "2 episodes"; undefined for a single episode. */
 export function rangeCountText(row: Pick<Episode, "episodeNumber" | "episodeNumberEnd" | "spannedEpisodes">): string | undefined {
-    return isMultiEpisode(row) ? translate("detail.episodeRangeCount", { count: 1 + (row.spannedEpisodes?.length ?? 0) }) : undefined;
+    if (!isMultiEpisode(row)) return undefined;
+    const count = row.spannedEpisodes !== undefined && row.spannedEpisodes.length > 0
+        ? 1 + row.spannedEpisodes.length
+        : (row.episodeNumberEnd ?? row.episodeNumber) - row.episodeNumber + 1;
+    return translate("detail.episodeRangeCount", { count });
 }
 
 /** EpisodeListItem.parts: the row's own episode, then the folded ones, in order. */
 export function episodeParts(row: RangeRow): EpisodePart[] {
-    const own: EpisodePart = { id: row.id, episodeNumber: row.episodeNumber, title: row.title, overview: row.overview, machineTranslatedFields: row.machineTranslatedFields };
-    return [own, ...(row.spannedEpisodes ?? []).map((part: SpannedEpisode): EpisodePart => ({ id: part.id, episodeNumber: part.episodeNumber, title: part.title, overview: part.overview, machineTranslatedFields: part.machineTranslatedFields }))];
+    const own: EpisodePart = { id: row.id, episodeNumber: row.episodeNumber, title: row.title, overview: row.overview, pendingTranslationLanguage: row.pendingTranslationLanguage, machineTranslatedFields: row.machineTranslatedFields };
+    return [own, ...(row.spannedEpisodes ?? []).map((part: SpannedEpisode): EpisodePart => ({ id: part.id, episodeNumber: part.episodeNumber, title: part.title, overview: part.overview, pendingTranslationLanguage: part.pendingTranslationLanguage, machineTranslatedFields: part.machineTranslatedFields }))];
 }
 
 /** EpisodeRange.partsDiffer: the trimmed descriptions differ, so the page offers a tab per episode. */

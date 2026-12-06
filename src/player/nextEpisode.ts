@@ -67,13 +67,14 @@ export async function nextEpisode(read: Read, contentId: string, effectiveFileId
             const resume = detail.watch?.played === false ? resumeSeconds(detail.watch.positionSeconds, version.durationSeconds || undefined) : undefined;
             const watch = presentationWatch(detail.watch);
             // The season row already has the synopsis and still (Apple's PlayerNextUpEpisode reads them there), so the card needs no second read.
+            const airDate = row.airDate ?? detail.airDate;
+            const episodeLabels = detail.episodeLabels ?? current.episodeLabels;
             return {
                 contentId: detail.id, fileId: version.fileId, title: detail.title, startSeconds: resume ?? 0, episode: true, ...(seriesTitle === undefined ? {} : { seriesTitle }), seasonNumber: detail.seasonNumber, episodeNumber: detail.episodeNumber, ...(watch === undefined ? {} : { watch }),
                 ...(row.overview === undefined ? {} : { overview: row.overview }),
-                ...(row.airDate === undefined ? {} : { airDate: row.airDate }),
+                ...(airDate === undefined ? {} : { airDate }),
                 ...(row.episodeNumberEnd === undefined ? {} : { episodeNumberEnd: row.episodeNumberEnd }),
-                // The series' labels come from the playing episode's watch detail; the next row carries its own air date.
-                ...(current.episodeLabels === undefined ? {} : { episodeLabels: current.episodeLabels }),
+                ...(episodeLabels === undefined ? {} : { episodeLabels }),
                 runtimeMinutes: row.runtimeMinutes,
                 ...(row.stillUrl === undefined ? {} : { backdropUrl: row.stillUrl }),
                 ...(row.stillIsEpisodeStill === undefined ? {} : { backdropIsEpisodeStill: row.stillIsEpisodeStill }),
@@ -127,6 +128,8 @@ export async function readOnDeck(read: Read, contentId: string, publish?: (items
                 const watch = presentationWatch(detail.watch);
                 const thumbnailPositionSeconds = detail.watch?.positionSeconds ?? (detail.watch === undefined ? card.positionSeconds : undefined);
                 const seriesTitle = card.seriesTitle?.trim();
+                const episodeLabels = card.episodeLabels ?? detail.episodeLabels;
+                const airDate = card.airDate ?? detail.airDate;
                 result.push({
                     contentId: detail.id,
                     fileId: file.fileId,
@@ -143,7 +146,7 @@ export async function readOnDeck(read: Read, contentId: string, publish?: (items
                         ...(detail.seasonNumber === undefined ? {} : { seasonNumber: detail.seasonNumber }),
                         ...(detail.episodeNumber === undefined ? {} : { episodeNumber: detail.episodeNumber }),
                         // A Home card carries its series' episode labels and, for a date-labeled series, the air date that names it.
-                        ...(labelsByAirDate(card.episodeLabels) ? { episodeLabels: card.episodeLabels, ...(card.airDate === undefined ? {} : { airDate: card.airDate }) } : {}),
+                        ...(labelsByAirDate(episodeLabels) ? { episodeLabels, ...(airDate === undefined ? {} : { airDate }) } : {}),
                     } : {}),
                     ...(watch === undefined ? {} : { watch }),
                 });

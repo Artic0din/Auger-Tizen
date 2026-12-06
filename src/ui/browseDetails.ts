@@ -402,7 +402,7 @@ function heroParts(state: DetailsState | undefined): HeroParts | undefined {
         item.element.addEventListener("focus", () => state.selectHeroPart(part.id));
         return item;
     });
-    return { row: zoneNode("browse-row details-episode-parts", items), items, selected };
+    return { row: zoneNode("details-episode-parts", items), items, selected };
 }
 
 function detailHeader(detail: ItemDetail, context: ViewContext, actions: readonly FocusItem[], state?: DetailsState, summary?: PlaybackReadout, showsSummary = true, cache?: DetailsDomCache, hint?: HTMLElement, parts?: HeroParts): { readonly content: readonly HTMLElement[]; readonly prepare: () => void } {
@@ -428,7 +428,7 @@ function detailHeader(detail: ItemDetail, context: ViewContext, actions: readonl
     const partTitle = parts?.selected.title.trim() || (laterPart === undefined ? undefined : translate("detail.episode", { number: integerText(laterPart.episodeNumber) }));
     const overview = episode === undefined ? presentation.overview : [partTitle ?? playback?.detail.title ?? episode.title, episodeOverview].filter(Boolean).join(" · ");
     // A pending translation is known only for the row's own description; a later tab carries just its AI marker.
-    const translation = laterPart === undefined ? state?.descriptions?.status(episode, playback?.detail) : episodeOverview === undefined ? undefined : descriptionTranslationStatus(false, laterPart.machineTranslatedFields);
+    const translation = laterPart === undefined ? state?.descriptions?.status(episode, playback?.detail) : episodeOverview === undefined ? undefined : descriptionTranslationStatus(laterPart.pendingTranslationLanguage !== undefined, laterPart.machineTranslatedFields);
     if (overview !== undefined && overview !== "") {
         const text = overviewText(overview, translation);
         if (parts !== undefined) text.classList.add("details-overview-with-parts");

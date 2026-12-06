@@ -120,12 +120,13 @@ export function choiceFromEpisode(series: Card, episode: Episode): MediaChoice {
 }
 
 /** Apple's WatchPartyMediaChoice(series:nextUp:), for a series the group is part-way through. */
-export function choiceFromNextUp(series: Card, nextUp: { readonly contentId: string; readonly seasonNumber: number; readonly episodeNumber: number; readonly title: string | undefined }): MediaChoice {
+export function choiceFromNextUp(series: Card, nextUp: { readonly contentId: string; readonly seasonNumber: number; readonly episodeNumber: number; readonly episodeNumberEnd?: number | undefined; readonly airDate?: string | undefined; readonly title: string | undefined }): MediaChoice {
+    const source: EpisodeLabelSource = { labels: series.episodeLabels, airDate: nextUp.airDate, end: nextUp.episodeNumberEnd };
     return {
         contentId: nextUp.contentId,
         type: "episode",
         title: series.title,
-        subtitle: () => `${episodeLine(nextUp.seasonNumber, nextUp.episodeNumber)}${nextUp.title === undefined ? "" : ` · ${isolated(nextUp.title)}`}`,
+        subtitle: () => `${episodeLine(nextUp.seasonNumber, nextUp.episodeNumber, source)}${nextUp.title === undefined ? "" : ` · ${isolated(nextUp.title)}`}`,
         posterUrl: series.posterUrl,
         backdropUrl: series.backdropUrl,
         overview: undefined,
@@ -135,7 +136,7 @@ export function choiceFromNextUp(series: Card, nextUp: { readonly contentId: str
         lobby: {
             contentId: nextUp.contentId,
             title: () => nextUp.title ?? episodeFallback(nextUp.episodeNumber),
-            subtitle: () => `${isolated(series.title)} · ${episodeCode(nextUp.seasonNumber, nextUp.episodeNumber)}`,
+            subtitle: () => `${isolated(series.title)} · ${episodeCode(nextUp.seasonNumber, nextUp.episodeNumber, source)}`,
             posterUrl: series.posterUrl, backdropUrl: series.backdropUrl, overview: undefined, facts: () => [], chips: [],
         },
     };

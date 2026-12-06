@@ -298,17 +298,21 @@ function named(value: string | undefined): string | undefined {
  * the season and episode numbers that the series page and its rail already show.
  * Apple TV takes the same line from the watch detail (`playerMetadata` at 2ef3a171).
  */
-export function seriesPlayback(request: PlayRequest, page: Pick<ItemDetail, "type" | "title" | "seriesTitle">, rail: { readonly seasonNumber?: number; readonly episodeNumber?: number } | undefined): PlayRequest {
+export function seriesPlayback(request: PlayRequest, page: Pick<ItemDetail, "type" | "title" | "seriesTitle"> & { readonly episodeLabels?: string | undefined }, rail: { readonly seasonNumber?: number | undefined; readonly episodeNumber?: number | undefined; readonly airDate?: string | undefined } | undefined): PlayRequest {
     if (request.episode !== true && page.type !== "series" && page.type !== "season") return request;
     const seriesTitle = named(request.seriesTitle) ?? (page.type === "series" ? named(page.title) : named(page.seriesTitle));
     const seasonNumber = request.seasonNumber ?? rail?.seasonNumber;
     const episodeNumber = request.episodeNumber ?? rail?.episodeNumber;
+    const episodeLabels = request.episodeLabels ?? page.episodeLabels;
+    const airDate = request.airDate ?? rail?.airDate;
     return {
         ...request,
         episode: true,
         ...(seriesTitle === undefined ? {} : { seriesTitle }),
         ...(seasonNumber === undefined ? {} : { seasonNumber }),
         ...(episodeNumber === undefined ? {} : { episodeNumber }),
+        ...(episodeLabels === undefined ? {} : { episodeLabels }),
+        ...(airDate === undefined ? {} : { airDate }),
     };
 }
 
@@ -317,16 +321,18 @@ export interface SeriesLine {
     readonly seriesTitle?: string;
     readonly seasonNumber?: number;
     readonly episodeNumber?: number;
+    readonly episodeLabels?: string;
+    readonly airDate?: string;
 }
 
 /** Fills a footer the episode item left blank. A name or number the item already has stays. */
 export function applySeriesLine(request: PlayRequest, line: SeriesLine | undefined): PlayRequest {
     if (line === undefined) return request;
     const seriesTitle = named(line.seriesTitle);
-    const page: Pick<ItemDetail, "type" | "title" | "seriesTitle"> = seriesTitle === undefined
-        ? { type: "episode", title: request.title, seriesTitle: undefined }
-        : { type: "series", title: seriesTitle, seriesTitle: undefined };
-    const rail = line.seasonNumber === undefined && line.episodeNumber === undefined ? undefined : line;
+    const page: Pick<ItemDetail, "type" | "title" | "seriesTitle"> & { readonly episodeLabels?: string | undefined } = seriesTitle === undefined
+        ? { type: "episode", title: request.title, seriesTitle: undefined, episodeLabels: line.episodeLabels }
+        : { type: "series", title: seriesTitle, seriesTitle: undefined, episodeLabels: line.episodeLabels };
+    const rail = line.seasonNumber === undefined && line.episodeNumber === undefined && line.airDate === undefined ? undefined : line;
     return seriesPlayback(request, page, rail);
 }
 
@@ -336,14 +342,16 @@ export function seriesLineFor(routes: readonly Route[], current: Route, episodeI
     const seriesId = current.kind === "season" ? current.seriesId : current.kind === "item" ? (current.data?.detail.type === "series" ? current.id : current.data?.detail.seriesId) : undefined;
     const series = seriesId === undefined ? undefined : [...routes].reverse().find((route): route is Extract<Route, { kind: "item" }> => route.kind === "item" && route.id === seriesId && route.data?.detail.type === "series");
     const seriesTitle = series?.data?.detail.title.trim();
+    const episodeLabels = series?.data?.detail.episodeLabels;
     const episode = current.kind === "item"
         ? current.data?.details?.series?.railEpisodes?.find(item => item.id === episodeId)
         : current.kind === "season" ? current.data?.episodes.find(item => item.id === episodeId) : undefined;
     const seasonNumber = episode?.seasonNumber ?? (current.kind === "season" ? current.seasonNumber : undefined);
     const episodeNumber = episode?.episodeNumber;
+    const airDate = episode?.airDate;
     const title = seriesTitle === undefined || seriesTitle === "" ? undefined : seriesTitle;
-    if (title === undefined && seasonNumber === undefined && episodeNumber === undefined) return undefined;
-    return { ...(title === undefined ? {} : { seriesTitle: title }), ...(seasonNumber === undefined ? {} : { seasonNumber }), ...(episodeNumber === undefined ? {} : { episodeNumber }) };
+    if (title === undefined && seasonNumber === undefined && episodeNumber === undefined && episodeLabels === undefined && airDate === undefined) return undefined;
+    return { ...(title === undefined ? {} : { seriesTitle: title }), ...(seasonNumber === undefined ? {} : { seasonNumber }), ...(episodeNumber === undefined ? {} : { episodeNumber }), ...(episodeLabels === undefined ? {} : { episodeLabels }), ...(airDate === undefined ? {} : { airDate }) };
 }
 
 export function episodeLabel(seasonNumber: number | undefined, episodeNumber: number | undefined): string | undefined {
