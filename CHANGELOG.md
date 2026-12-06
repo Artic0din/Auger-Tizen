@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.32.1] - 2026-12-06
+
+### Fixes
+
+- **Interface**: Never show server problem detail or title on the TV ([#1111](https://github.com/Artic0din/Auger-Tizen/pull/1111), [`e8672d03`](https://github.com/Artic0din/Auger-Tizen/commit/e8672d03))
+
+### Refactors & Maintenance
+
+- Apply ruff format to Python and enforce it in CI ([#1108](https://github.com/Artic0din/Auger-Tizen/pull/1108), [`b089f592`](https://github.com/Artic0din/Auger-Tizen/commit/b089f592))
+
+### CI
+
+- Run FEATURES.md open-issue reconciliation in CI ([#1109](https://github.com/Artic0din/Auger-Tizen/pull/1109), [`69d35bd4`](https://github.com/Artic0din/Auger-Tizen/commit/69d35bd4))
+
 ## [0.32.0] - 2026-12-06
 
 ### Features
