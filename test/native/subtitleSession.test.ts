@@ -657,6 +657,63 @@ test("secondary subtitle tracks primary origin changes and clears if primary fai
     } finally { session.destroy(); }
 });
 
+test("secondary subtitle honors per-track timing origin and supports capability-gated AVPlay-rendered primaries (#1077)", async () => {
+    const { h, clock, session } = await rig();
+    const abort = new AbortController();
+    const { SubtitleCaptions } = await import("../../src/player/subtitleCaptions.ts");
+    const captions = new SubtitleCaptions(h.core.session, clock, abort.signal, undefined, () => undefined, () => undefined, true);
+    try {
+        const frReply = { status: 200, text: "WEBVTT\n\n00:10.000 --> 00:15.000\nBonjour" };
+        h.fake.script("/captions/fr.vtt?token=synthetic", frReply, frReply);
+        const basePlan = makePlan(h.fake.origin);
+        // AVPlay draws the primary natively (artifact is undefined), while secondary sidecar carries its own 30s timing origin.
+        const nativePrimaryPlan: PlaybackPlan = {
+            ...basePlan,
+            subtitle: {
+                ...basePlan.subtitle,
+                mode: "render",
+                trackId: "file:42:subtitle:0",
+                artifact: undefined,
+                embedded: { streamIndex: 10 },
+                inventory: basePlan.subtitle.inventory.map(row =>
+                    row.trackId === "file:42:subtitle:1" ? { ...row, timingOriginSeconds: 30 } : row),
+            },
+        };
+        captions.readPrimary(nativePrimaryPlan, () => 0, () => false);
+        const offered = captions.secondaryView(nativePrimaryPlan, "file:42:subtitle:0", "en");
+        assert.ok(offered.secondary !== undefined, "lists secondary tracks while AVPlay renders primary");
+        assert.equal(offered.secondary.choices.find(c => c.id === "file:42:subtitle:0")?.unavailable, true, "native primary dimmed in secondary list");
+
+        captions.selectSecondary(nativePrimaryPlan, "file:42:subtitle:1", () => 0, "file:42:subtitle:0");
+        await flush(clock);
+
+        // Secondary cue 10..15s + track origin 30s = 40..45s; primary overlay stays empty so it never duplicates AVPlay text.
+        assert.equal(captions.captionsView(12, false)?.secondaryText, "");
+        assert.equal(captions.captionsView(42, false)?.text, "");
+        assert.equal(captions.captionsView(42, false)?.secondaryText, "Bonjour");
+
+        // Turning off primary clears secondary.
+        const offPlan: PlaybackPlan = { ...nativePrimaryPlan, subtitle: { ...nativePrimaryPlan.subtitle, mode: "off", trackId: undefined, embedded: undefined } };
+        captions.readPrimary(offPlan, () => 0, () => false);
+        assert.equal(captions.hasSecondary, false);
+        assert.equal(captions.captionsView(42, false)?.secondaryText, "");
+
+        // Re-select then switch primary to burn-in -> clears secondary.
+        captions.readPrimary(nativePrimaryPlan, () => 0, () => false);
+        captions.selectSecondary(nativePrimaryPlan, "file:42:subtitle:1", () => 0, "file:42:subtitle:0");
+        await flush(clock);
+        assert.equal(captions.hasSecondary, true);
+        const burnInPlan: PlaybackPlan = { ...nativePrimaryPlan, subtitle: { ...nativePrimaryPlan.subtitle, mode: "burn_in", embedded: undefined } };
+        captions.readPrimary(burnInPlan, () => 0, () => false);
+        assert.equal(captions.hasSecondary, false);
+        assert.equal(captions.secondaryView(burnInPlan, "file:42:subtitle:0", "en").secondary, undefined);
+    } finally {
+        captions.destroy();
+        session.destroy();
+        abort.abort();
+    }
+});
+
 // --- 6. First-frame captionFallback & nativeSubtitleUnavailable ---
 
 test("alignOpenStream applies deferred captionFallback on first frame and replans once on native miss", async () => {
