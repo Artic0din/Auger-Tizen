@@ -275,10 +275,7 @@ export function createProfileFlow(options: Options): ProfileCreateFlow {
                     const title = httpStatus !== undefined && [403, 409, 422].includes(httpStatus)
                         ? translate("newProfile.refused.title")
                         : translate("newProfile.error.title");
-                    const reason = failure instanceof ApiError && failure.failure.kind === "problem" && failure.failure.problem.detail?.trim()
-                        ? failure.failure.problem.detail
-                        : errorMessage(errorState(failure));
-                    alert = { title, message: reason, returnFocus: "create-name" };
+                    alert = { title, message: errorMessage(errorState(failure)), returnFocus: "create-name" };
                     render();
                 } else showProblem("The request may already have created this profile. Check the profile list before trying again.");
             });

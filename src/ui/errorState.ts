@@ -45,7 +45,11 @@ function statusBody(status: number): ErrorBody {
     return status >= 500 && status <= 599 ? { key: "shell.error.serverProblem" } : { key: "shell.error.generic" };
 }
 
-/** Apple ErrorState and ErrorView.headline: a problem's own detail says more than its status, except where a headline already says it. */
+/**
+ * Map a failure to local catalog or status copy only.
+ * Unlike Apple TV, never echo server problem `detail` or `title` onto the shared TV screen
+ * (those strings can leak URLs, emails, or credentials); see docs/parity-decisions.md.
+ */
 export function errorState(error: unknown): ErrorState {
     const generic = (body: ErrorBody): ErrorState => ({ kind: "generic", body, signIn: false });
     const forStatus = (status: number, body: ErrorBody = statusBody(status)): ErrorState =>
@@ -59,12 +63,11 @@ export function errorState(error: unknown): ErrorState {
     if (failure.kind === "http") return forStatus(failure.status);
     if (failure.kind === "invalid_response") return generic({ key: "shell.error.decodingFailed" });
     if (failure.kind !== "problem") return generic({ key: "requests.error.network" });
-    const { status, id, title, detail } = failure.problem;
+    const { status, id } = failure.problem;
     // UpdateRequirement.app: only this problem is an update prompt; a bare 410 also ends playback sessions and sign-in codes.
     if (status === 410 && id === "client_upgrade_required") return { kind: "updateRequired", body: { key: "update.appRequired" }, signIn: false };
-    if (status === 401 || status === 404) return forStatus(status);
-    if (status === 403) return forStatus(403, id === "permission_denied" && detail?.trim() ? { text: detail } : statusBody(403));
-    return forStatus(status, { text: detail?.trim() ? detail : title });
+    if (status === 401 || status === 403 || status === 404) return forStatus(status);
+    return forStatus(status);
 }
 
 /** Apple RequestMutationFailure.isUncertain: only an answer from the server, or a refusal before sending, rules out a write having landed. */
@@ -73,13 +76,13 @@ export function writeMayHaveApplied(error: unknown): boolean {
     return !(error instanceof ApiError) || (error.failure.kind !== "problem" && error.failure.kind !== "http");
 }
 
-/** Apple RequestErrorCopy.message(for:). */
+/** Local RequestErrorCopy equivalents; never echo server problem detail or title. */
 export function writeFailureMessage(error: unknown): string {
     if (error instanceof ApiError && error.failure.kind === "problem") {
-        const { id, detail } = error.failure.problem;
+        const { id } = error.failure.problem;
         if (id === "validation_failed") return translate("requests.reason.validation_failed");
         if (id === "capability_disabled" || id === "capability_not_configured" || id === "capability_unsupported") return translate("requests.reason.requests_disabled");
-        if (detail?.trim()) return detail;
+        if (id === "conflict") return translate("requests.reason.already_requested");
     }
     return errorMessage(errorState(error));
 }

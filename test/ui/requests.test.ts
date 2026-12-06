@@ -934,7 +934,7 @@ test("Request keeps focus on the action through submitting and settling, and mor
         assert.equal(tv.fake.paths().filter(path => path === "POST /requests").length, 1, "a press while submitting is inert");
     } finally { await tv.page.context().close(); }
 });
-test("a refused Request stays focused and interactive with the server's message beside it", async () => {
+test("a refused Request stays focused and interactive with local conflict copy beside it", async () => {
     const tv = await openTv(browser, { app: "browse" });
     try {
         const fake = new FakeRequests(); nativeDetail(fake, "Heat", 3); await start(tv, fake);
@@ -943,7 +943,7 @@ test("a refused Request stays focused and interactive with the server's message 
         tv.fake.script("/requests", problem(409, "conflict", "Already requested by you"));
         const reads = tv.fake.paths().length;
         await tv.page.keyboard.press("Enter");
-        await actionMessage(tv).getByText("Already requested by you").waitFor();
+        await actionMessage(tv).getByText("Already requested", { exact: true }).waitFor();
         assert.equal(await tv.focused(), "create");
         assert.equal(await button(tv, "create").getAttribute("aria-disabled"), null);
         assert.equal(await button(tv, "create").textContent(), "Request");
@@ -1387,11 +1387,11 @@ test("Requests failure follows Apple's status mapping with recovery the hub can 
         fake.requestFailure = problem(500, "internal", "Server's own words");
         await tv.page.getByRole("button", { name: "Try Again", exact: true }).click();
         await tv.page.getByRole("heading", { name: "Something went wrong" }).waitFor();
-        await tv.page.getByText("Server's own words", { exact: true }).waitFor();
+        await tv.page.getByText("The server ran into a problem. Try again in a moment.", { exact: true }).waitFor();
         fake.requestFailure = problem(403, "permission_denied", "Requests are not allowed.");
         await tv.page.getByRole("button", { name: "Try Again", exact: true }).click();
         await tv.page.getByRole("heading", { name: "Not allowed" }).waitFor();
-        await tv.page.getByText("Requests are not allowed.", { exact: true }).waitFor();
+        await tv.page.getByText("You don't have permission to do this. Ask your server admin if you need access.", { exact: true }).waitFor();
     } finally { await tv.page.context().close(); }
 });
 

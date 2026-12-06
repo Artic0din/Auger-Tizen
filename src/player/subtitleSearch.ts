@@ -181,7 +181,7 @@ export class SubtitleSearch {
             if (this.abort.signal.aborted || generation !== this.searchGeneration || (error instanceof ApiError && error.aborted)) return;
             this.phase = "failed";
             this.status = "";
-            this.message = detail(error) ?? "Couldn't search for subtitles. Try again.";
+            this.message = "Couldn't search for subtitles. Try again.";
             this.canRetry = true;
         }
         this.changed();
@@ -222,7 +222,7 @@ export class SubtitleSearch {
                 this.message = UNCONFIRMED;
                 this.canRetry = false;
             } else {
-                this.message = detail(error) ?? "Couldn't add that subtitle. Try another result.";
+                this.message = "Couldn't add that subtitle. Try another result.";
                 this.canRetry = true;
             }
             this.phase = "failed";
@@ -284,12 +284,6 @@ export class SubtitleSearch {
     private call<T>(spec: RequestSpec<T>, signal: AbortSignal = this.abort.signal): Promise<T> {
         return this.session.call({ ...spec, profileScoped: true, replayAfterRefresh: spec.method === "GET", signal });
     }
-}
-
-function detail(error: unknown): string | undefined {
-    if (!(error instanceof ApiError) || error.failure.kind !== "problem") return undefined;
-    const text = error.failure.problem.detail;
-    return text !== undefined && text.trim() !== "" ? text : undefined;
 }
 
 function unconfirmed(error: unknown): boolean {

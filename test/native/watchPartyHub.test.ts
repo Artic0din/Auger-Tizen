@@ -106,12 +106,15 @@ test("a server without the playback features reports unsupported with no error t
     assert.equal(hub.state.error, undefined);
 });
 
-test("a failed support check keeps the last answer and says why", async () => {
+test("a failed support check keeps the last answer and says why with local copy", async () => {
     const { api } = fakeApi({ capabilities: async () => { throw problem(503, "Down for maintenance."); } });
     const hub = new WatchPartyHub(api, () => undefined, { ...offline(), supported: true });
     await hub.check();
     assert.equal(hub.state.supported, true);
-    assert.equal(noticeText(hub.state.error ?? ""), "Could not check Watch Party support. Down for maintenance.");
+    assert.equal(
+        noticeText(hub.state.error ?? ""),
+        "Could not check Watch Party support. The server ran into a problem. Try again in a moment.",
+    );
     assert.equal(hub.state.checking, false);
 });
 
@@ -172,37 +175,40 @@ test("an empty code and an invite link get Apple's messages without a request", 
     assert.deepEqual(calls.names, []);
 });
 
-test("a refused join shows the server's reason and stays on the hub", async () => {
+test("a refused join shows local conflict copy and stays on the hub", async () => {
     const { api } = fakeApi({ joinByCode: async () => { throw problem(409, "That party code was not found."); } });
     const hub = new WatchPartyHub(api, () => undefined, { ...offline(), supported: true });
     await hub.join("NOPE00");
-    assert.equal(noticeText(hub.state.error ?? ""), "That party code was not found.");
+    assert.equal(noticeText(hub.state.error ?? ""), "Something went wrong while talking to the server.");
     assert.equal(hub.state.room, undefined);
     assert.equal(hub.state.busy, false);
 });
 
-test("a wrong code shows the server's own text, as Apple's localizedDescription does", async () => {
+test("a wrong code shows local not-found copy, never the server detail", async () => {
     const { api } = fakeApi({ joinByCode: async () => { throw problem(404, "That party code was not found."); } });
     const hub = new WatchPartyHub(api, () => undefined, { ...offline(), supported: true });
     await hub.join("NOPE00");
-    assert.equal(noticeText(hub.state.error ?? ""), "That party code was not found.");
+    assert.equal(noticeText(hub.state.error ?? ""), "We couldn't find what you were looking for. It may have been removed or moved.");
     assert.equal(hub.state.room, undefined);
 });
 
-test("a forbidden create shows the server's own text", async () => {
+test("a forbidden create shows local permission copy, never the server detail", async () => {
     const { api } = fakeApi({ createRoom: async () => { throw problem(403, "Guests cannot host a party."); } });
     const hub = new WatchPartyHub(api, () => undefined, { ...offline(), supported: true });
     await hub.create("host_pick");
-    assert.equal(noticeText(hub.state.error ?? ""), "Guests cannot host a party.");
+    assert.equal(noticeText(hub.state.error ?? ""), "You don't have permission to do this. Ask your server admin if you need access.");
 });
 
-test("a 404 or 403 with no detail shows the problem title, then the shared wording only without a problem", async () => {
+test("a 404 or 403 never falls back to problem title; plain HTTP uses the same local copy", async () => {
     const blank = (status: number): ApiError => new ApiError({ kind: "problem", problem: { id: "x", title: "Party not found", status, detail: "  ", instance: "", errors: [] }, retryAfterSeconds: undefined });
     for (const status of [403, 404]) {
         const { api } = fakeApi({ joinByCode: async () => { throw blank(status); } });
         const hub = new WatchPartyHub(api, () => undefined, { ...offline(), supported: true });
         await hub.join("NOPE00");
-        assert.equal(noticeText(hub.state.error ?? ""), "Party not found", String(status));
+        const expected = status === 403
+            ? "You don't have permission to do this. Ask your server admin if you need access."
+            : "We couldn't find what you were looking for. It may have been removed or moved.";
+        assert.equal(noticeText(hub.state.error ?? ""), expected, String(status));
     }
     const { api } = fakeApi({ joinByCode: async () => { throw new ApiError({ kind: "http", status: 404, retryAfterSeconds: undefined }); } });
     const hub = new WatchPartyHub(api, () => undefined, { ...offline(), supported: true });
@@ -291,7 +297,7 @@ test("rejoinRecent remembers the room after Leave and clears it on a terminal 40
     failNext = true;
     await hub.rejoinRecent();
     assert.equal(hub.state.recentRoom, undefined, "a terminal 404 clears the dead recent room");
-    assert.equal(noticeText(hub.state.error ?? ""), "That party has ended.");
+    assert.equal(noticeText(hub.state.error ?? ""), "We couldn't find what you were looking for. It may have been removed or moved.");
 });
 
 test("createWithChoice holds startingPreview while creating and clears it once done (#783)", async () => {

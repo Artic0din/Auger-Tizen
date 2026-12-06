@@ -1,7 +1,6 @@
 // The Watch Party server surface the hub talks to: the playback-feature gate, the API over the active
 // session, the failure wording and the new-room id. See watchPartyHub.ts for the session that uses them.
 
-import { ApiError } from "../api/errors.ts";
 import { operations } from "../api/operations.ts";
 import type { RequestSpec } from "../api/http.ts";
 import { watchTogetherOperations } from "../api/watchTogetherOperations.ts";
@@ -105,13 +104,8 @@ export function watchPartyApi(session: Pick<NativeSession, "call" | "http">): Wa
     };
 }
 
-/** Apple shows the server's own text for a refused create or join (APIv2Error.problem: detail, else title), where the shared wording hides it for 403 and 404. */
+/** Local refused create/join copy only; never echo server problem detail or title onto the TV. */
 export function watchPartyFailureText(error: unknown): string {
-    if (error instanceof ApiError && error.failure.kind === "problem" && (error.failure.problem.status === 403 || error.failure.problem.status === 404)) {
-        const { detail, title } = error.failure.problem;
-        const text = detail?.trim() || title.trim();
-        if (text !== "") return text;
-    }
     return errorMessage(errorState(error));
 }
 

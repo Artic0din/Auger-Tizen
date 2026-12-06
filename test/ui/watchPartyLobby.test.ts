@@ -350,7 +350,7 @@ test("a failed and empty picker shows Apple's empty state with the warning banne
         await tv.page.locator(".watch-party-banner").waitFor();
         assert.equal(await tv.page.locator(".watch-party-picker-empty-state .search-state-title").textContent(), "Nothing to pick from yet");
         assert.equal(await tv.page.locator(".watch-party-picker-empty-state .search-state-description").textContent(), "Search for a title, or add something to a watchlist.");
-        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Down for maintenance.");
+        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "The server ran into a problem. Try again in a moment.");
         assert.equal(await button(tv, "picker-retry").count(), 0, "tvOS empty state has no extra Try Again button");
         assert.equal(await tv.focused(), "picker-search", "empty state focuses Search on the chrome strip");
         fake.pickerFailure = undefined;
@@ -485,7 +485,7 @@ test("a failed episodes read puts the warning banner under No episodes in this s
         await button(tv, "series:s2").click();
         await tv.page.locator(".watch-party-empty-title").waitFor();
         assert.equal(await tv.page.locator(".watch-party-empty-title").textContent(), "No episodes in this season");
-        assert.equal(await tv.page.locator(".watch-party-episodes .watch-party-banner").textContent(), "Down for maintenance.");
+        assert.equal(await tv.page.locator(".watch-party-episodes .watch-party-banner").textContent(), "The server ran into a problem. Try again in a moment.");
         assert.equal(await tv.focused(), "season:1", "focus stays on the active season tab");
         await tv.remote(40);
         assert.equal(await tv.focused(), "episodes-retry");
@@ -728,7 +728,7 @@ test("a failed reload keeps the shelves and shows the warning banner without an 
         await button(tv, "choose").click();
         await tv.page.locator(".watch-party-banner").waitFor();
         assert.ok((await tv.page.locator(".watch-party-shelf").count()) > 0, "other shelves still show");
-        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Down for maintenance.");
+        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "The server ran into a problem. Try again in a moment.");
         assert.equal(await button(tv, "picker-retry").count(), 0);
         fake.pickerFailure = undefined;
         await tv.remote(10009);

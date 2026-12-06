@@ -377,7 +377,7 @@ test("a refused join shows the server's reason in the warning banner and keeps t
     } finally { await tv.page.context().close(); }
 });
 
-test("a wrong code shows the server's own text, not the generic not-found wording", async () => {
+test("a wrong code shows local not-found copy, never the server detail", async () => {
     const tv = await openTv(browser, { app: "browse" });
     try {
         const fake = await start(tv);
@@ -387,7 +387,7 @@ test("a wrong code shows the server's own text, not the generic not-found wordin
         await tv.page.locator('[data-focus="code"]').fill("NOPE00");
         await button(tv, "join").click();
         await tv.page.locator(".watch-party-banner").waitFor();
-        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "That party code was not found.");
+        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "We couldn't find what you were looking for. It may have been removed or moved.");
     } finally { await tv.page.context().close(); }
 });
 
@@ -474,7 +474,10 @@ test("a failed support check says so and keeps the entry usable", async () => {
         fake.capabilitiesFailure = problem(409, "unavailable", "Down for maintenance.");
         await openHub(tv);
         await tv.page.locator(".watch-party-banner").waitFor();
-        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Could not check Watch Party support. Down for maintenance.");
+        assert.equal(
+            await tv.page.locator(".watch-party-banner").textContent(),
+            "Could not check Watch Party support. Something went wrong while talking to the server.",
+        );
         assert.equal(await button(tv, "create").getAttribute("aria-disabled"), "false");
     } finally { await tv.page.context().close(); }
 });
