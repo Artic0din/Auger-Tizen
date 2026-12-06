@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.30.1] - 2026-12-06
+
+### Fixes
+
+- **Home**: Open single-library row titles in their library and lock fast Up ([#1099](https://github.com/Artic0din/Auger-Tizen/pull/1099), [`d0a8f194`](https://github.com/Artic0din/Auger-Tizen/commit/d0a8f194))
+
+### Refactors & Maintenance
+
+- **Contracts**: Sync silo-server contracts to 0bd9362926 ([#1094](https://github.com/Artic0din/Auger-Tizen/pull/1094), [`71258554`](https://github.com/Artic0din/Auger-Tizen/commit/71258554))
+
+### CI
+
+- Add verification harnesses and a Kody outage path to the merge gate ([#1098](https://github.com/Artic0din/Auger-Tizen/pull/1098), [`f54806e2`](https://github.com/Artic0din/Auger-Tizen/commit/f54806e2))
+
 ## [0.30.0] - 2026-12-06
 
 ### Features
