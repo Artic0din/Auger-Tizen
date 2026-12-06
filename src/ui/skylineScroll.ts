@@ -182,8 +182,8 @@ export class SkylineScroll {
         // scrollTop clamps to whole device pixels, so a sub-pixel target is already in place.
         const still = Math.abs(node.scrollLeft - left) < 1 && Math.abs(node.scrollTop - top) < 1;
         if (reduced || still) {
-            node.scrollLeft = left;
-            node.scrollTop = top;
+            if (fromLeft !== left) node.scrollLeft = left;
+            if (fromTop !== top) node.scrollTop = top;
             return;
         }
         if (previous === undefined) node.dispatchEvent(new Event(SCROLL_START_EVENT));
@@ -283,9 +283,11 @@ export class SkylineScroll {
             if (element === viewport.lastElementChild) { this.move(viewport, 0, viewport.scrollHeight - viewport.clientHeight); return; }
         }
         const row = element.closest<HTMLElement>(".browse-row");
+        let rowTarget: number | undefined;
+        let cardRect: DOMRect | undefined;
         if (row !== null) {
             const bounds = row.getBoundingClientRect();
-            const card = element.getBoundingClientRect();
+            cardRect = element.getBoundingClientRect();
             // Rows padded for a focus lift keep the lifted card inside that padding.
             const style = getComputedStyle(row);
             // --reveal-end is the row's end inset: the right edge, or the left one when the row reads right to left.
@@ -294,15 +296,18 @@ export class SkylineScroll {
             const left = Math.max(12, rightToLeft ? reveal || parseFloat(style.paddingLeft) : parseFloat(style.paddingLeft));
             const right = Math.max(12, rightToLeft ? parseFloat(style.paddingRight) : reveal || parseFloat(style.paddingRight));
             // Apple keeps a final group of cards; the terminal episode need not occupy the leading slot.
-            const delta = card.left < bounds.left + left ? card.left - bounds.left - left : card.right > bounds.right - right ? card.right - bounds.right + right : 0;
-            this.move(row, row.classList.contains("details-episodes") ? SkylineScroll.episodeOffset(row, element) : row.classList.contains("details-season-chips") && element.getAttribute("aria-pressed") === "true" ? SkylineScroll.seasonOffset(row, element) : rightToLeft ? Math.min(0, row.scrollLeft + delta) : Math.max(0, row.scrollLeft + delta), 0);
+            const delta = cardRect.left < bounds.left + left ? cardRect.left - bounds.left - left : cardRect.right > bounds.right - right ? cardRect.right - bounds.right + right : 0;
+            rowTarget = row.classList.contains("details-episodes") ? SkylineScroll.episodeOffset(row, element) : row.classList.contains("details-season-chips") && element.getAttribute("aria-pressed") === "true" ? SkylineScroll.seasonOffset(row, element) : rightToLeft ? Math.min(0, row.scrollLeft + delta) : Math.max(0, row.scrollLeft + delta);
         }
         if (container.dataset.view === "search" && element.closest(".search-people-rail") !== null) {
+            if (row !== null && rowTarget !== undefined) this.move(row, rowTarget, 0);
             this.move(viewport, 0, 0);
             return;
         }
-        const rect = element.getBoundingClientRect();
+        // Batch vertical geometry reads before mutating `row.scrollLeft` so sideways card moves never force a second layout.
+        const rect = cardRect ?? element.getBoundingClientRect();
         const bounds = viewport.getBoundingClientRect();
+        if (row !== null && rowTarget !== undefined) this.move(row, rowTarget, 0);
         // tvOS pins the primary Series viewport; Large lifts the hero so its rail still fits.
         if (this.restoreDetailsAnchor(element, viewport)) return;
         // [data-detail-section] is Related, the box set and the collections rows, the poster rails Movie centres alike.
