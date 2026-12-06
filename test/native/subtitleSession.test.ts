@@ -707,6 +707,19 @@ test("secondary subtitle honors per-track timing origin and supports capability-
         captions.readPrimary(burnInPlan, () => 0, () => false);
         assert.equal(captions.hasSecondary, false);
         assert.equal(captions.secondaryView(burnInPlan, "file:42:subtitle:0", "en").secondary, undefined);
+
+        // Native override on a plan that still carries an artifact: clearOverlay clears app key, native override pairs with secondary,
+        // and reconciling with the override matching the secondary clears it so it never renders twice.
+        captions.clearOverlay();
+        const overrideOffered = captions.secondaryView(basePlan, "file:42:subtitle:0", "en");
+        assert.ok(overrideOffered.secondary !== undefined, "native override pairs even when unchanged plan keeps primary artifact");
+        const frOverrideReply = { status: 200, text: "WEBVTT\n\n00:10.000 --> 00:15.000\nBonjour" };
+        h.fake.script("/captions/fr.vtt?token=synthetic", frOverrideReply);
+        captions.selectSecondary(basePlan, "file:42:subtitle:1", () => 0, "file:42:subtitle:0");
+        await flush(clock);
+        assert.equal(captions.hasSecondary, true);
+        captions.readPrimary(basePlan, () => 0, () => false, false, "file:42:subtitle:1");
+        assert.equal(captions.hasSecondary, false, "reconcileSecondary excludes active shownId when native override matches secondary");
     } finally {
         captions.destroy();
         session.destroy();

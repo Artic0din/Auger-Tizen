@@ -243,10 +243,11 @@ export class SubtitleCaptions {
         timingVersionOf: (key: string | undefined) => number,
         onPrimaryFailed: (loaded: PlaybackPlan, error: unknown) => boolean,
         refresh = false,
+        shownId: string | undefined = plan.subtitle.trackId,
     ): void {
         const artifact = plan.subtitle.mode === "render" || plan.subtitle.mode === "convert" ? plan.subtitle.artifact : undefined;
         const key = captionKeyOf(plan);
-        this.reconcileSecondary(plan, timingVersionOf);
+        this.reconcileSecondary(plan, timingVersionOf, shownId);
         if (!refresh && key !== undefined && key === this.key) return;
         const shownTiming = this.timing;
         this.key = key;
@@ -312,7 +313,8 @@ export class SubtitleCaptions {
     private nativePrimaryActive(plan: PlaybackPlan, shownId: string | undefined): boolean {
         return this.allowNativePrimarySecondary
             && shownId !== undefined
-            && plan.subtitle.artifact === undefined
+            && this.key === undefined
+            && this.notice !== CAPTION_FAILED
             && (plan.subtitle.mode === "render" || plan.subtitle.mode === "convert");
     }
 
@@ -387,11 +389,11 @@ export class SubtitleCaptions {
     }
 
     /** SECONDARY follows its primary: it ends when primary turns off, burns in, or becomes the same track; cues align to the secondary track's own timing origin. */
-    private reconcileSecondary(plan: PlaybackPlan, timingVersionOf: (key: string | undefined) => number): void {
+    private reconcileSecondary(plan: PlaybackPlan, timingVersionOf: (key: string | undefined) => number, shownId: string | undefined = plan.subtitle.trackId): void {
         if (this.secondaryId === undefined) return;
         const artifact = plan.subtitle.mode === "render" || plan.subtitle.mode === "convert" ? plan.subtitle.artifact : undefined;
-        const nativePrimaryAllowed = this.nativePrimaryActive(plan, plan.subtitle.trackId);
-        const row = secondaryRows(plan).find(candidate => candidate.trackId === this.secondaryId && candidate.trackId !== plan.subtitle.trackId);
+        const nativePrimaryAllowed = this.nativePrimaryActive(plan, shownId);
+        const row = secondaryRows(plan).find(candidate => candidate.trackId === this.secondaryId && candidate.trackId !== shownId);
         if ((artifact === undefined && !nativePrimaryAllowed) || row === undefined) this.clearSecondary();
         else {
             const origin = secondaryTimingOrigin(row);

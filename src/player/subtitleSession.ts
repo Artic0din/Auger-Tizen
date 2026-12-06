@@ -1025,7 +1025,7 @@ export class SubtitleSession {
     }
 
     private readCaptionsFor(plan: PlaybackPlan): void {
-        this.captions.readPrimary(plan, key => this.tools.timingVersion(key), (loaded, error) => this.captionReadFailed(loaded, error));
+        this.captions.readPrimary(plan, key => this.tools.timingVersion(key), (loaded, error) => this.captionReadFailed(loaded, error), false, this.shownSubtitleId(plan));
     }
 
     private attachDownloaded(id: string): boolean {
