@@ -3,6 +3,7 @@ import { ApiError } from "../api/errors.ts";
 import type { Episode, Season } from "../contracts/v2/catalog.ts";
 import type { NativeSession } from "../session/session.ts";
 import { contiguousNeighborSeasons, episodeWindow, episodeWindowReachesSeriesStart, orderedEpisodeSeasons, retainEpisodePages } from "./episodeRail.ts";
+import { rowFor } from "./episodeLabel.ts";
 
 const BOUNDARY_DWELL_MS = 70;
 // TVSeriesDetailView.swift:780-793 at 7baff3ef.
@@ -296,7 +297,10 @@ export class SeriesEpisodes {
             this.cancelledSeasons.delete(season);
             this.pages.set(season, episodes);
             this.updateWindow();
-            if (!episodes.some(episode => episode.id === this.entryEpisode)) this.entryEpisode = (this.focusSelectedEpisode ? episodes[0] : episodes.find(episode => episode.inProgress) ?? episodes.find(episode => !episode.played) ?? episodes[0])?.id;
+            // A visit to an episode a multi-episode video plays (E16 of E15–E16) enters on that video's row (silo-apple 45978a13).
+            const entryRow = this.entryEpisode === undefined ? undefined : rowFor(episodes, this.entryEpisode);
+            if (entryRow !== undefined) this.entryEpisode = entryRow.id;
+            else this.entryEpisode = (this.focusSelectedEpisode ? episodes[0] : episodes.find(episode => episode.inProgress) ?? episodes.find(episode => !episode.played) ?? episodes[0])?.id;
             this.loaded = true;
             this.changed("load");
             if (warm) this.warmNeighbors();

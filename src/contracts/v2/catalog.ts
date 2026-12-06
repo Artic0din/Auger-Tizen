@@ -189,6 +189,10 @@ export interface Card {
     readonly pendingTranslationLanguage?: string;
     /** Localized fields an AI translation wrote. `overview` is what the marquee labels. */
     readonly machineTranslatedFields?: readonly string[];
+    /** `episode_labels`: "air_date" when the series' numbers are synthetic (a sports league's S2026E296); see `episodeLabel.ts`. */
+    readonly episodeLabels?: string;
+    /** An episode's air date ("2026-11-20"), which an episode card carries when `episodeLabels` is "air_date". */
+    readonly airDate?: string;
 }
 
 export interface CardOverlay {
@@ -283,7 +287,15 @@ export function decodeCard(value: unknown, path: string): Card {
         seasonNumber: optionalInteger(obj, "season_number", path),
         episodeNumber: optionalInteger(obj, "episode_number", path),
         ...translationMembers(obj, path),
+        ...episodeLabelMembers(obj, path),
     };
+}
+
+/** `episode_labels` and an episode's `air_date`, present only when the server sends them (silo-apple 5495cdfc). */
+function episodeLabelMembers(obj: WireObject, path: string): { readonly episodeLabels?: string; readonly airDate?: string } {
+    const labels = optionalString(obj, "episode_labels", path);
+    const airDate = optionalString(obj, "air_date", path);
+    return { ...(labels === undefined ? {} : { episodeLabels: labels }), ...(airDate === undefined ? {} : { airDate }) };
 }
 
 /** getHomeCapabilities: whether Home section reads accept `item_limit`. */
@@ -537,6 +549,8 @@ export interface ItemDetail {
     readonly advisoryAge?: number | undefined;
     readonly advisorySource?: string | undefined;
     readonly airDate?: string | undefined;
+    /** `episode_labels` on a series, season or episode: "air_date" names its episodes by air date (silo-apple 5495cdfc). */
+    readonly episodeLabels?: string;
     readonly extras?: readonly LocalExtra[];
     /** Remote provider videos. Absent on the wire decodes as an empty list. */
     readonly videos: readonly ItemVideo[];
@@ -675,6 +689,7 @@ export function decodeItemDetail(value: unknown): ItemDetail {
         extras: decodeExtras(obj),
         videos: decodeVideos(obj),
         airDate: optionalString(obj, "air_date", path),
+        ...(obj.episode_labels === undefined ? {} : { episodeLabels: string(obj, "episode_labels", path) }),
         id: string(obj, "content_id", path),
         type: cardType(string(obj, "type", path)),
         title: string(obj, "title", path),
@@ -797,6 +812,39 @@ export interface Episode {
     readonly isInProgress?: boolean;
     readonly pendingTranslationLanguage?: string;
     readonly machineTranslatedFields?: readonly string[];
+    /** The last episode this row's video plays when it holds several (a multi-episode file, S01E04-E05); absent for one episode. */
+    readonly episodeNumberEnd?: number;
+    /** The later episodes the row's video also plays, in order; the season list leaves them out as rows of their own. */
+    readonly spannedEpisodes?: readonly SpannedEpisode[];
+}
+
+/** silo-apple 45978a13 `SpannedEpisode`: a later episode a multi-episode row's video plays. */
+export interface SpannedEpisode {
+    readonly id: string;
+    readonly episodeNumber: number;
+    readonly title: string;
+    readonly overview?: string;
+    readonly pendingTranslationLanguage?: string;
+    readonly machineTranslatedFields?: readonly string[];
+}
+
+/** `episode_number_end` and `spanned_episodes` (silo-server ff0effd07a), present only for a multi-episode row. */
+function episodeRangeMembers(obj: WireObject, path: string): { readonly episodeNumberEnd?: number; readonly spannedEpisodes?: readonly SpannedEpisode[] } {
+    const end = optionalInteger(obj, "episode_number_end", path);
+    const spanned = obj.spanned_episodes === undefined ? undefined : array(obj, "spanned_episodes", path).map((entry, index): SpannedEpisode => {
+        const partPath = `${path}.spanned_episodes[${index}]`;
+        const part = object(entry, partPath);
+        const overview = optionalString(part, "overview", partPath);
+        const translation = translationMembers(part, partPath);
+        return {
+            id: nonEmptyString(part, "content_id", partPath),
+            episodeNumber: integer(part, "episode_number", partPath),
+            title: string(part, "title", partPath),
+            ...(overview === undefined ? {} : { overview }),
+            ...translation,
+        };
+    });
+    return { ...(end === undefined ? {} : { episodeNumberEnd: end }), ...(spanned === undefined || spanned.length === 0 ? {} : { spannedEpisodes: spanned }) };
 }
 
 export function decodeEpisodes(value: unknown): Episode[] {
@@ -829,6 +877,7 @@ export function decodeEpisodes(value: unknown): Episode[] {
             played: watch?.played ?? false,
             ...(watch?.isInProgress === undefined ? {} : { isInProgress: watch.isInProgress }),
             ...translationMembers(obj, path),
+            ...episodeRangeMembers(obj, path),
         };
     });
 }
@@ -841,6 +890,9 @@ export interface WatchDetail {
     readonly seriesId: string | undefined;
     readonly seasonNumber: number | undefined;
     readonly episodeNumber: number | undefined;
+    /** The series' `episode_labels` and the episode's `air_date` (sent when the labels are "air_date"). */
+    readonly episodeLabels?: string;
+    readonly airDate?: string;
     readonly watch: WatchState | undefined;
     readonly versions: readonly {
         readonly fileId: string;
@@ -863,6 +915,7 @@ export function decodeWatchDetail(value: unknown): WatchDetail {
         seriesId: optionalString(obj, "series_id", path),
         seasonNumber: optionalInteger(obj, "season_number", path),
         episodeNumber: optionalInteger(obj, "episode_number", path),
+        ...episodeLabelMembers(obj, path),
         watch: decodeWatch(obj.user_data, `${path}.user_data`),
         versions: array(obj, "versions", path).map((entry, index) => {
             const versionPath = `${path}.versions[${index}]`;

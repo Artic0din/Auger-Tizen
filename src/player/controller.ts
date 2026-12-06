@@ -128,6 +128,10 @@ export interface PlayRequest {
     readonly seriesTitle?: string | undefined;
     readonly seasonNumber?: number | undefined;
     readonly episodeNumber?: number | undefined;
+    /** The last episode a multi-episode video plays (S01E04-E05 gives 5), for Up Next's code (silo-apple 45978a13). */
+    readonly episodeNumberEnd?: number | undefined;
+    /** The series' `episode_labels`: "air_date" names the episode by `airDate` instead of its numbers (silo-apple 5495cdfc). */
+    readonly episodeLabels?: string | undefined;
     readonly shuffleId?: string;
     readonly shuffleScopeLabel?: string | undefined;
     readonly episode?: true;
@@ -239,6 +243,9 @@ export type PlaybackView =
           readonly seriesTitle?: string | undefined;
           readonly seasonNumber?: number | undefined;
           readonly episodeNumber?: number | undefined;
+          /** The series' episode labels and the episode's air date: a date-labeled episode is named by its date. */
+          readonly episodeLabels?: string | undefined;
+          readonly airDate?: string | undefined;
           readonly title: string;
           /** Source time. */
           readonly positionSeconds: number;
@@ -4469,6 +4476,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             seriesTitle: attempt.request.seriesTitle,
             seasonNumber: attempt.request.seasonNumber,
             episodeNumber: attempt.request.episodeNumber,
+            ...(attempt.request.episodeLabels === undefined ? {} : { episodeLabels: attempt.request.episodeLabels }),
+            ...(attempt.request.airDate === undefined ? {} : { airDate: attempt.request.airDate }),
             durationSeconds: plan.durationSeconds,
             buffering: attempt.buffering,
             ...(this.episodesVisible(attempt) ? { episodes: true as const } : {}),

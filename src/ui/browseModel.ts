@@ -6,6 +6,7 @@ import { isPermittedUrl } from "../api/serverUrl.ts";
 import type { Card, ItemDetail, PlayableFile, UserLibrary } from "../contracts/v2/catalog.ts";
 import type { CatalogSubtitleTrack, SubtitleIntent, SubtitlePreferences } from "../contracts/v2/preplaySubtitles.ts";
 import { displayVersion, savedPositionIsInEdition } from "../contracts/v2/versions.ts";
+import { labelsByAirDate } from "./episodeLabel.ts";
 import type { WatchPartyPlaybackContext } from "../player/watchPartySync.ts";
 
 /** What the player needs to call startPlayback: the item, one file and where to start. */
@@ -21,6 +22,9 @@ export interface PlayRequest {
     readonly seriesTitle?: string | undefined;
     readonly seasonNumber?: number | undefined;
     readonly episodeNumber?: number | undefined;
+    /** Set only for a date-labeled series, whose player names the episode by its air date. */
+    readonly episodeLabels?: string | undefined;
+    readonly airDate?: string | undefined;
     readonly audioTrackId?: string;
     readonly subtitle?: SubtitleIntent;
     /** Catalog rows used to name a subtitle before start. Absent when the version published none. */
@@ -231,6 +235,8 @@ export function playChoices(detail: ItemDetail, selectedFileId?: string, preferr
         fileId: file.fileId,
         title: detail.title,
         ...(detail.type === "episode" ? { episode: true as const, seriesTitle: detail.seriesTitle, seasonNumber: detail.seasonNumber, episodeNumber: detail.episodeNumber } : {}),
+        // The player names an episode of a date-labeled series by its air date (silo-apple 5495cdfc PreparedPlayback.episodeTag).
+        ...(detail.type === "episode" && labelsByAirDate(detail.episodeLabels) ? { episodeLabels: detail.episodeLabels, ...(detail.airDate === undefined ? {} : { airDate: detail.airDate }) } : {}),
         ...(selectedFileId === undefined ? {} : { allowAlternateVersions: false as const }),
         ...startTrackHints(file),
     };
@@ -294,17 +300,20 @@ function named(value: string | undefined): string | undefined {
  * the season and episode numbers that the series page and its rail already show.
  * Apple TV takes the same line from the watch detail (`playerMetadata` at 2ef3a171).
  */
-export function seriesPlayback(request: PlayRequest, page: Pick<ItemDetail, "type" | "title" | "seriesTitle">, rail: { readonly seasonNumber?: number; readonly episodeNumber?: number } | undefined): PlayRequest {
+export function seriesPlayback(request: PlayRequest, page: Pick<ItemDetail, "type" | "title" | "seriesTitle"> & { readonly episodeLabels?: string | undefined }, rail: { readonly seasonNumber?: number | undefined; readonly episodeNumber?: number | undefined; readonly airDate?: string | undefined } | undefined): PlayRequest {
     if (request.episode !== true && page.type !== "series" && page.type !== "season") return request;
     const seriesTitle = named(request.seriesTitle) ?? (page.type === "series" ? named(page.title) : named(page.seriesTitle));
     const seasonNumber = request.seasonNumber ?? rail?.seasonNumber;
     const episodeNumber = request.episodeNumber ?? rail?.episodeNumber;
+    const episodeLabels = request.episodeLabels ?? page.episodeLabels;
+    const airDate = request.airDate ?? rail?.airDate;
     return {
         ...request,
         episode: true,
         ...(seriesTitle === undefined ? {} : { seriesTitle }),
         ...(seasonNumber === undefined ? {} : { seasonNumber }),
         ...(episodeNumber === undefined ? {} : { episodeNumber }),
+        ...(episodeLabels !== undefined && labelsByAirDate(episodeLabels) ? { episodeLabels, ...(airDate === undefined ? {} : { airDate }) } : {}),
     };
 }
 
@@ -313,16 +322,18 @@ export interface SeriesLine {
     readonly seriesTitle?: string;
     readonly seasonNumber?: number;
     readonly episodeNumber?: number;
+    readonly episodeLabels?: string;
+    readonly airDate?: string;
 }
 
 /** Fills a footer the episode item left blank. A name or number the item already has stays. */
 export function applySeriesLine(request: PlayRequest, line: SeriesLine | undefined): PlayRequest {
     if (line === undefined) return request;
     const seriesTitle = named(line.seriesTitle);
-    const page: Pick<ItemDetail, "type" | "title" | "seriesTitle"> = seriesTitle === undefined
-        ? { type: "episode", title: request.title, seriesTitle: undefined }
-        : { type: "series", title: seriesTitle, seriesTitle: undefined };
-    const rail = line.seasonNumber === undefined && line.episodeNumber === undefined ? undefined : line;
+    const page: Pick<ItemDetail, "type" | "title" | "seriesTitle"> & { readonly episodeLabels?: string | undefined } = seriesTitle === undefined
+        ? { type: "episode", title: request.title, seriesTitle: undefined, episodeLabels: line.episodeLabels }
+        : { type: "series", title: seriesTitle, seriesTitle: undefined, episodeLabels: line.episodeLabels };
+    const rail = line.seasonNumber === undefined && line.episodeNumber === undefined && line.airDate === undefined ? undefined : line;
     return seriesPlayback(request, page, rail);
 }
 
@@ -332,14 +343,17 @@ export function seriesLineFor(routes: readonly Route[], current: Route, episodeI
     const seriesId = current.kind === "season" ? current.seriesId : current.kind === "item" ? (current.data?.detail.type === "series" ? current.id : current.data?.detail.seriesId) : undefined;
     const series = seriesId === undefined ? undefined : [...routes].reverse().find((route): route is Extract<Route, { kind: "item" }> => route.kind === "item" && route.id === seriesId && route.data?.detail.type === "series");
     const seriesTitle = series?.data?.detail.title.trim();
+    const episodeLabels = series?.data?.detail.episodeLabels;
     const episode = current.kind === "item"
         ? current.data?.details?.series?.railEpisodes?.find(item => item.id === episodeId)
         : current.kind === "season" ? current.data?.episodes.find(item => item.id === episodeId) : undefined;
     const seasonNumber = episode?.seasonNumber ?? (current.kind === "season" ? current.seasonNumber : undefined);
     const episodeNumber = episode?.episodeNumber;
+    const airDate = episode?.airDate;
     const title = seriesTitle === undefined || seriesTitle === "" ? undefined : seriesTitle;
-    if (title === undefined && seasonNumber === undefined && episodeNumber === undefined) return undefined;
-    return { ...(title === undefined ? {} : { seriesTitle: title }), ...(seasonNumber === undefined ? {} : { seasonNumber }), ...(episodeNumber === undefined ? {} : { episodeNumber }) };
+    const dated = episodeLabels !== undefined && labelsByAirDate(episodeLabels) ? episodeLabels : undefined;
+    if (title === undefined && seasonNumber === undefined && episodeNumber === undefined && dated === undefined) return undefined;
+    return { ...(title === undefined ? {} : { seriesTitle: title }), ...(seasonNumber === undefined ? {} : { seasonNumber }), ...(episodeNumber === undefined ? {} : { episodeNumber }), ...(dated === undefined ? {} : { episodeLabels: dated, ...(airDate === undefined ? {} : { airDate }) }) };
 }
 
 export function episodeLabel(seasonNumber: number | undefined, episodeNumber: number | undefined): string | undefined {

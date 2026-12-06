@@ -27,6 +27,7 @@ import { artworkUrl } from "../ui/browseModel.ts";
 import { artwork, thumbnailProgress } from "../ui/browseViews.ts";
 import { artworkSymbol, defaultArtwork } from "../ui/defaultArtwork.ts";
 import { episodeAirDate, episodeRuntime } from "../ui/episodeCaption.ts";
+import { airDateLabel, episodeText, labelsByAirDate } from "../ui/episodeLabel.ts";
 import type { WatchPartyHub } from "../ui/watchPartyHub.ts";
 import { browserSocket, type RoomSocketFactory } from "../ui/watchPartySocket.ts";
 import type { WatchPartySyncStatus } from "../ui/watchPartyPlayback.ts";
@@ -236,10 +237,11 @@ const HOLD_SEEK_RAMP_RATES = [2, 4, 8] as const;
  * `PreparedPlayback.episodeTag` (PlaybackSessionBridge.swift:47-60): `catalog.episodeCaption`
  * when both numbers are present, falling back to `calendar.seasonShort` / `calendar.episodeShort`.
  * Season and episode codes keep ASCII digits in every language (`LocaleFormat.codeNumber`).
+ * An episode of a date-labeled series reads its air date instead (silo-apple 5495cdfc).
  */
-export function episodeTag(seasonNumber: number | undefined, episodeNumber: number | undefined): string | undefined {
+export function episodeTag(seasonNumber: number | undefined, episodeNumber: number | undefined, labels?: string, airDate?: string): string | undefined {
     if (seasonNumber !== undefined && episodeNumber !== undefined) {
-        return translate("catalog.episodeCaption", { season: String(seasonNumber), episode: String(episodeNumber) });
+        return airDateLabel(labels, airDate) ?? translate("catalog.episodeCaption", { season: String(seasonNumber), episode: String(episodeNumber) });
     }
     if (seasonNumber !== undefined) return translate("calendar.seasonShort", { season: String(seasonNumber) });
     if (episodeNumber !== undefined) return translate("calendar.episodeShort", { episode: String(episodeNumber) });
@@ -616,8 +618,9 @@ export function mountPlayerScreen(
     const nextTitle = (candidate: PlayRequest | undefined, fallback: string): void => {
         // Apple's episodes always carry their numbers (PlayerNextUpEpisode's Ints); one the TV knows without them keeps its series line and drops the code.
         const episode = candidate?.episode === true;
+        // PlayerNextUpEpisode.episodeLabel: "S1:E2", "S1·E4–E5" for a multi-episode video, or a date-labeled episode's air date.
         const code = episode && candidate.seasonNumber !== undefined && candidate.episodeNumber !== undefined
-            ? translate("player.eyebrow.episode", { season: String(candidate.seasonNumber), episode: String(candidate.episodeNumber) })
+            ? episodeText(candidate.seasonNumber, candidate.episodeNumber, "colon", { end: candidate.episodeNumberEnd, labels: candidate.episodeLabels, airDate: candidate.airDate })
             : undefined;
         nextSeries.textContent = episode ? candidate.seriesTitle ?? "" : "";
         nextSeries.hidden = nextSeries.textContent === "";
@@ -628,8 +631,8 @@ export function mountPlayerScreen(
         else if (code === undefined) failureTitle.textContent = candidate.title;
         // A real space keeps the spoken name "S1:E13 Title"; the margin tops it up to Apple's 10 pt gap.
         else failureTitle.replaceChildren(el("span", "player-next-code", code), document.createTextNode(" "), document.createTextNode(candidate.title));
-        // PlayerView.episodeMetadataLine: the air date and runtime, whichever are known.
-        nextMeta.textContent = [episodeAirDate(candidate?.airDate), (candidate?.runtimeMinutes === undefined ? undefined : episodeRuntime(candidate.runtimeMinutes))].filter(part => part !== undefined).join(" · ");
+        // PlayerView.episodeMetadataLine: the air date and runtime, whichever are known; a date-labeled episode's code is already its date.
+        nextMeta.textContent = [labelsByAirDate(candidate?.episodeLabels) ? undefined : episodeAirDate(candidate?.airDate), (candidate?.runtimeMinutes === undefined ? undefined : episodeRuntime(candidate.runtimeMinutes))].filter(part => part !== undefined).join(" · ");
         nextMeta.hidden = nextMeta.textContent === "";
     };
     const deck = el("section", "player-next-deck browse-section home-section");
@@ -881,7 +884,7 @@ export function mountPlayerScreen(
         const series = episode ? metadata?.seriesTitle ?? view.seriesTitle : undefined;
         if (series) titleColumn.appendChild(el("p", "player-info-series", series.toUpperCase()));
         titleColumn.appendChild(el("p", "player-info-title", view.title));
-        const tag = episodeTag(view.seasonNumber, view.episodeNumber);
+        const tag = episodeTag(view.seasonNumber, view.episodeNumber, view.episodeLabels, view.airDate);
         if (episode && tag !== undefined) titleColumn.appendChild(el("p", "player-info-episode", tag));
         const metaBits = [episode || metadata?.year === undefined ? undefined : String(metadata.year), runtimeText(view.durationSeconds)].filter(part => part !== undefined);
         if (metaBits.length > 0) titleColumn.appendChild(el("p", "player-info-meta", metaBits.join("  ·  ")));
@@ -1500,7 +1503,7 @@ export function mountPlayerScreen(
         const activeView = view.phase === "playing" || view.phase === "paused" ? view : undefined;
         series.textContent = activeView?.seriesTitle ?? "";
         series.hidden = !series.textContent;
-        episode.textContent = episodeTag(activeView?.seasonNumber, activeView?.episodeNumber) ?? "";
+        episode.textContent = episodeTag(activeView?.seasonNumber, activeView?.episodeNumber, activeView?.episodeLabels, activeView?.airDate) ?? "";
         episode.hidden = !episode.textContent;
         status.textContent = "";
         status.hidden = true;

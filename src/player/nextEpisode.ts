@@ -5,6 +5,7 @@ import type { WatchDetail } from "../contracts/v2/catalog.ts";
 import { startVersion } from "../contracts/v2/versions.ts";
 import { resumeSeconds } from "../ui/browseModel.ts";
 import type { PlayRequest } from "./controller.ts";
+import { foldsEpisode, labelsByAirDate } from "../ui/episodeLabel.ts";
 
 /** Home rows Apple treats as On Deck (`PlayerViewModel.resolveOnDeckItems`). */
 const ON_DECK_SECTIONS = new Set(["continue_watching", "in_progress", "next_up"]);
@@ -38,7 +39,7 @@ export async function nextEpisode(read: Read, contentId: string, effectiveFileId
     const file = current.versions.find(version => version.fileId === effectiveFileId);
     if (file === undefined) invalid();
     if (file.multiEpisodeStart !== undefined && (file.multiEpisodeStart > context.number || (file.multiEpisodeEnd ?? 0) < context.number)) invalid();
-    const lastCovered = file.multiEpisodeEnd ?? context.number;
+    let lastCovered = file.multiEpisodeEnd ?? context.number;
     const seasons = await read(operations.listSeriesSeasons(context.series));
     const origin = seasons.find(season => season.seasonNumber === context.season);
     if (origin === undefined || new Set(seasons.map(season => season.seasonNumber)).size !== seasons.length || seasons.some(season => season.seasonNumber < 0)) invalid();
@@ -47,7 +48,12 @@ export async function nextEpisode(read: Read, contentId: string, effectiveFileId
     for (const season of ordered) {
         const rows = await read(operations.listSeasonEpisodes(context.series, season.seasonNumber));
         if (rows.some(row => row.seasonNumber !== season.seasonNumber || row.episodeNumber < 1) || new Set(rows.map(row => row.episodeNumber)).size !== rows.length) invalid();
-        if (season.seasonNumber === context.season && !rows.some(row => row.id === current.id && row.episodeNumber === context.number)) invalid();
+        if (season.seasonNumber === context.season) {
+            // A multi-episode video's later episode (E5 of E4–E5) has no row of its own: the row that plays it is current (silo-apple 45978a13).
+            const own = rows.find(row => row.id === current.id && row.episodeNumber === context.number) ?? rows.find(row => foldsEpisode(row, current.id));
+            if (own === undefined) invalid();
+            lastCovered = Math.max(lastCovered, own.episodeNumberEnd ?? own.episodeNumber);
+        }
         for (const row of [...rows].sort((a, b) => a.episodeNumber - b.episodeNumber)) {
             if (season.seasonNumber === context.season && row.episodeNumber <= lastCovered) continue;
             const readable = (row.files ?? []).filter(file => !file.unreadable);
@@ -61,10 +67,14 @@ export async function nextEpisode(read: Read, contentId: string, effectiveFileId
             const resume = detail.watch?.played === false ? resumeSeconds(detail.watch.positionSeconds, version.durationSeconds || undefined) : undefined;
             const watch = presentationWatch(detail.watch);
             // The season row already has the synopsis and still (Apple's PlayerNextUpEpisode reads them there), so the card needs no second read.
+            const airDate = row.airDate ?? detail.airDate;
+            const episodeLabels = detail.episodeLabels ?? current.episodeLabels;
             return {
                 contentId: detail.id, fileId: version.fileId, title: detail.title, startSeconds: resume ?? 0, episode: true, ...(seriesTitle === undefined ? {} : { seriesTitle }), seasonNumber: detail.seasonNumber, episodeNumber: detail.episodeNumber, ...(watch === undefined ? {} : { watch }),
                 ...(row.overview === undefined ? {} : { overview: row.overview }),
-                ...(row.airDate === undefined ? {} : { airDate: row.airDate }),
+                ...(airDate === undefined ? {} : { airDate }),
+                ...(row.episodeNumberEnd === undefined ? {} : { episodeNumberEnd: row.episodeNumberEnd }),
+                ...(episodeLabels === undefined ? {} : { episodeLabels }),
                 runtimeMinutes: row.runtimeMinutes,
                 ...(row.stillUrl === undefined ? {} : { backdropUrl: row.stillUrl }),
                 ...(row.stillIsEpisodeStill === undefined ? {} : { backdropIsEpisodeStill: row.stillIsEpisodeStill }),
@@ -118,6 +128,8 @@ export async function readOnDeck(read: Read, contentId: string, publish?: (items
                 const watch = presentationWatch(detail.watch);
                 const thumbnailPositionSeconds = detail.watch?.positionSeconds ?? (detail.watch === undefined ? card.positionSeconds : undefined);
                 const seriesTitle = card.seriesTitle?.trim();
+                const episodeLabels = card.episodeLabels ?? detail.episodeLabels;
+                const airDate = card.airDate ?? detail.airDate;
                 result.push({
                     contentId: detail.id,
                     fileId: file.fileId,
@@ -133,6 +145,8 @@ export async function readOnDeck(read: Read, contentId: string, publish?: (items
                         ...(seriesTitle === undefined || seriesTitle === "" ? {} : { seriesTitle }),
                         ...(detail.seasonNumber === undefined ? {} : { seasonNumber: detail.seasonNumber }),
                         ...(detail.episodeNumber === undefined ? {} : { episodeNumber: detail.episodeNumber }),
+                        // A Home card carries its series' episode labels and, for a date-labeled series, the air date that names it.
+                        ...(labelsByAirDate(episodeLabels) ? { episodeLabels, ...(airDate === undefined ? {} : { airDate }) } : {}),
                     } : {}),
                     ...(watch === undefined ? {} : { watch }),
                 });

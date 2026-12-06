@@ -5,7 +5,7 @@ import type { Credit, Person } from "../contracts/v2/details.ts";
 import type { Card } from "../contracts/v2/catalog.ts";
 import type { Destination } from "./browseModel.ts";
 import type { DetailsState } from "./detailsState.ts";
-import { type DescriptionTranslationStatus } from "./descriptionTranslation.ts";
+import { descriptionTranslationStatus, type DescriptionTranslationStatus } from "./descriptionTranslation.ts";
 import type { FocusItem, View, Zone } from "./browseFocus.ts";
 import { artworkUrl, clockTime, episodeLabel, playChoices, seriesPlayback, withStartAudioLanguage, type PlayRequest } from "./browseModel.ts";
 import { trailerCards, type TrailerCard } from "./trailerRail.ts";
@@ -27,6 +27,7 @@ import { integerText } from "../i18n/numbers.ts";
 import { textLanguage, translate } from "../i18n/translate.ts";
 import { heroBackdrop, type Tints } from "./heroBackdrop.ts";
 import { detailDate, episodeAirDate, episodeRuntime } from "./episodeCaption.ts";
+import { airDateLabel, episodeCode, episodeText, isMultiEpisode, isNamedByDate, rangeCountText, tabbedPart, tabbedParts, type EpisodePart } from "./episodeLabel.ts";
 import { TMDB_LOGO_PATH } from "./acknowledgements.ts";
 import { spinner } from "./marquee.ts";
 import { defaultArtwork } from "./defaultArtwork.ts";
@@ -136,9 +137,19 @@ function factTokens(detail: ItemDetail, state: DetailsState | undefined, episode
     return tokens;
 }
 
-/** Genres are one source token. A focused series episode splits season and episode. */
+/**
+ * Genres are one source token. A focused series episode splits season and episode; a multi-episode video reads
+ * "S1·E4–E5 · 2 episodes" (silo-apple 45978a13). A date-labeled series names the episode by the air date the facts
+ * already show, so it drops the synthetic numbers (silo-apple 5495cdfc TVHeroMetadata.episodeNumberLabel).
+ */
 function sourceTokens(detail: ItemDetail, episode: Episode | undefined): string[] {
-    if (episode !== undefined) return [seasonName(episode.seasonNumber), translate("detail.episode", { number: integerText(episode.episodeNumber) })];
+    if (episode !== undefined) {
+        if (isNamedByDate(detail.episodeLabels, episode.airDate)) return [];
+        const count = rangeCountText(episode);
+        if (count !== undefined) return [episodeCode(episode.seasonNumber, episode.episodeNumber, "dotted", episode.episodeNumberEnd), count];
+        return [seasonName(episode.seasonNumber), translate("detail.episode", { number: integerText(episode.episodeNumber) })];
+    }
+    if (detail.type === "episode" && isNamedByDate(detail.episodeLabels, detail.airDate)) return [];
     if (detail.type === "episode") {
         const season = detail.seasonNumber === undefined ? undefined : seasonName(detail.seasonNumber);
         const number = detail.episodeNumber !== undefined && detail.episodeNumber > 0 ? integerText(detail.episodeNumber) : undefined;
@@ -148,9 +159,16 @@ function sourceTokens(detail: ItemDetail, episode: Episode | undefined): string[
     return detail.genres.length === 0 ? [] : [detail.genres.slice(0, 2).join(", ")];
 }
 
-/** TVSeriesDetailView's Play and Resume titles: "Play S1:E2", or the episode's own title when it has no season and episode number. */
-function episodePlayLabel(resume: boolean, target: { readonly seasonNumber?: number | undefined; readonly episodeNumber?: number | undefined; readonly title: string }): string {
+/**
+ * TVSeriesDetailView's Play and Resume titles: "Play S1:E2", or the episode's own title when it has no season and episode number.
+ * A multi-episode video reads "Play S1·E4–E5" and an episode of a date-labeled series "Play Nov 20, 2026" (silo-apple 45978a13, 5495cdfc).
+ */
+function episodePlayLabel(resume: boolean, target: { readonly seasonNumber?: number | undefined; readonly episodeNumber?: number | undefined; readonly episodeNumberEnd?: number | undefined; readonly airDate?: string | undefined; readonly title: string }, labels: string | undefined): string {
     const { seasonNumber, episodeNumber } = target;
+    if (seasonNumber !== undefined && episodeNumber !== undefined && (isMultiEpisode({ episodeNumber, episodeNumberEnd: target.episodeNumberEnd }) || isNamedByDate(labels, target.airDate))) {
+        const code = episodeText(seasonNumber, episodeNumber, "dotted", { end: target.episodeNumberEnd, labels, airDate: target.airDate });
+        return translate(resume ? "detail.resumeEpisodeCode" : "detail.playEpisodeCode", { code });
+    }
     if (seasonNumber !== undefined && seasonNumber !== 0 && episodeNumber !== undefined) return translate(resume ? "detail.resumeEpisode" : "detail.playEpisode", { season: String(seasonNumber), episode: String(episodeNumber) });
     return `${translate(resume ? "detail.resume" : "common.play")} ${episodeLabel(seasonNumber, episodeNumber) ?? target.title}`;
 }
@@ -363,9 +381,34 @@ function retainedHero(detail: ItemDetail, context: ViewContext, hideBackdrop: bo
     return { wash, layout, prepare: () => undefined };
 }
 
-function detailHeader(detail: ItemDetail, context: ViewContext, actions: readonly FocusItem[], state?: DetailsState, summary?: PlaybackReadout, showsSummary = true, cache?: DetailsDomCache, hint?: HTMLElement): { readonly content: readonly HTMLElement[]; readonly prepare: () => void } {
+/** A multi-episode video's episode tabs under the Series hero synopsis (silo-apple 45978a13 TVHeroEpisodePartTabs). */
+interface HeroParts {
+    readonly row: HTMLElement;
+    readonly items: readonly FocusItem[];
+    readonly selected: EpisodePart;
+}
+
+/** "E4", "E5": focus selects a tab, so the synopsis follows focus as the episode row does. Shown only when the parts' descriptions differ. */
+function heroParts(state: DetailsState | undefined): HeroParts | undefined {
+    const episode = state?.series?.episodes?.find(item => item.id === state.heroEpisodeId);
+    const parts = episode === undefined ? undefined : tabbedParts(episode);
+    const selected = episode === undefined ? undefined : tabbedPart(episode, state?.heroPartId);
+    if (state === undefined || parts === undefined || selected === undefined) return undefined;
+    const items = parts.map(part => {
+        const item = actionButton(`part:${part.id}`, translate("detail.episodePartCode", { episode: String(part.episodeNumber) }), () => state.selectHeroPart(part.id));
+        const title = part.title.trim();
+        item.element.setAttribute("aria-label", title === "" ? translate("detail.episode", { number: integerText(part.episodeNumber) }) : translate("detail.episodePartSpoken", { episode: integerText(part.episodeNumber), title }));
+        item.element.setAttribute("aria-pressed", String(part.id === selected.id));
+        item.element.addEventListener("focus", () => state.selectHeroPart(part.id));
+        return item;
+    });
+    return { row: zoneNode("details-episode-parts", items), items, selected };
+}
+
+function detailHeader(detail: ItemDetail, context: ViewContext, actions: readonly FocusItem[], state?: DetailsState, summary?: PlaybackReadout, showsSummary = true, cache?: DetailsDomCache, hint?: HTMLElement, parts?: HeroParts): { readonly content: readonly HTMLElement[]; readonly prepare: () => void } {
     const nodes: HTMLElement[] = [];
-    const label = episodeLabel(detail.seasonNumber, detail.episodeNumber);
+    // A date-labeled series names the episode by its air date, never its synthetic numbers.
+    const label = airDateLabel(detail.episodeLabels, detail.airDate) ?? episodeLabel(detail.seasonNumber, detail.episodeNumber);
     if (detail.type === "episode" && (detail.seriesTitle !== undefined || label !== undefined)) {
         nodes.push(el("p", "browse-kicker", [detail.seriesTitle, label].filter((part) => part !== undefined).join(" · ")));
     }
@@ -377,13 +420,23 @@ function detailHeader(detail: ItemDetail, context: ViewContext, actions: readonl
     const row = metadataRow(detail, state, episode);
     if (row !== undefined) nodes.push(row);
     const presentation = episodeDetailPresentation(detail, context.spoilers?.() ?? { hidesImages: false, hidesOverviews: false }, state?.values.get("watched"));
-    const episodeOverview = episode === undefined ? undefined : episodeDetailPresentation({ type: "episode", overview: episode.overview || playback?.detail.overview, watch: { played: episode.played, isInProgress: episode.isInProgress, positionSeconds: episode.positionSeconds } }, context.spoilers?.() ?? { hidesImages: false, hidesOverviews: false }).overview;
-    const overview = episode === undefined ? presentation.overview : [playback?.detail.title ?? episode.title, episodeOverview].filter(Boolean).join(" · ");
-    const translation = state?.descriptions?.status(episode, playback?.detail);
+    const watch = episode === undefined ? undefined : { played: episode.played, isInProgress: episode.isInProgress, positionSeconds: episode.positionSeconds };
+    // TVSeriesDetailView.heroEpisodeOverview (silo-apple 45978a13): a later episode's tab shows that episode's description, under the same spoiler rule.
+    const laterPart = parts !== undefined && parts.selected.id !== episode?.id ? parts.selected : undefined;
+    const episodeOverview = episode === undefined ? undefined : episodeDetailPresentation({ type: "episode", overview: laterPart === undefined ? episode.overview || playback?.detail.overview : laterPart.overview, watch }, context.spoilers?.() ?? { hidesImages: false, hidesOverviews: false }).overview;
+    // TVSeriesDetailView.heroOverview: with tabs, the chosen tab's title; an untitled later episode reads "Episode 5".
+    const partTitle = parts?.selected.title.trim() || (laterPart === undefined ? undefined : translate("detail.episode", { number: integerText(laterPart.episodeNumber) }));
+    const overview = episode === undefined ? presentation.overview : [partTitle ?? playback?.detail.title ?? episode.title, episodeOverview].filter(Boolean).join(" · ");
+    // A pending translation is known only for the row's own description; a later tab carries just its AI marker.
+    const translation = laterPart === undefined ? state?.descriptions?.status(episode, playback?.detail) : episodeOverview === undefined ? undefined : descriptionTranslationStatus(laterPart.pendingTranslationLanguage !== undefined, laterPart.machineTranslatedFields);
     if (overview !== undefined && overview !== "") {
-        nodes.push(overviewText(overview, translation));
+        const text = overviewText(overview, translation);
+        if (parts !== undefined) text.classList.add("details-overview-with-parts");
+        nodes.push(text);
         if (translation !== undefined) nodes.push(translationStatus(translation));
     }
+    // TVDetailHero.synopsisAccessory: the episode tabs are the synopsis block's last line.
+    if (parts !== undefined) nodes.push(parts.row);
     const directors = detail.extra?.crew.filter(credit => credit.role.toLowerCase() === "director").map(credit => credit.name);
     const credit = detail.type === "movie" ? directors?.length ? translate("detail.directedBy", { names: directors.slice(0, 2).join(", ") }) : undefined : detail.extra?.cast.length ? translate("detail.starring", { names: detail.extra.cast.slice(0, 3).map(person => person.name).join(", ") }) : undefined;
     if (credit !== undefined) nodes.push(el("p", "details-director", credit));
@@ -514,7 +567,7 @@ export function itemView(detail: ItemDetail, seasons: readonly Season[], context
         const failed = state?.nextEpisodeFailed === true;
         waitingForPlaybackTarget = labelTarget === undefined && !failed;
         // TVDetailActionRow: "Loading episodes…" while the list loads, else "Play" with no episode to name.
-        const label = labelTarget === undefined ? failed ? translate("common.play") : translate("detail.episodes.loading") : episodePlayLabel(canResume, labelTarget);
+        const label = labelTarget === undefined ? failed ? translate("common.play") : translate("detail.episodes.loading") : episodePlayLabel(canResume, labelTarget, detail.episodeLabels);
         // A failed episode read still plays through the episode route, which loads its own detail.
         const primary = actionButton("next-episode", label, () => { if (primary.element.getAttribute("aria-disabled") !== "true") playNext(); });
         // After a failed read, Play still knows the episode id, so it plays through the episode route.
@@ -530,7 +583,7 @@ export function itemView(detail: ItemDetail, seasons: readonly Season[], context
         const audioTrackId = cached?.audioTrackId(true);
         context.playEpisode?.(id, title, startOver, cached === undefined ? undefined : { ...(cached.selectedFileId === undefined ? {} : { fileId: cached.selectedFileId }), ...(audioTrackId === undefined ? {} : { audioTrackId }), subtitle: cached.subtitleIntent() });
     } };
-    const series = state?.series === undefined ? undefined : seriesEpisodesView(state.series, seriesContext, id => state.focusEpisode(id), next, id => state.blurEpisode(id));
+    const series = state?.series === undefined ? undefined : seriesEpisodesView(state.series, seriesContext, id => state.focusEpisode(id), next, id => state.blurEpisode(id), detail.episodeLabels);
     const seasonItems = series?.zones[0]?.items ?? (detail.type === "series" ? seasons.map((season) => seasonItem(detail.id, detail.title, season, context)) : []);
     const overview = episodeDetailPresentation(detail, context.spoilers?.() ?? { hidesImages: false, hidesOverviews: false }, state?.values.get("watched")).overview;
     const file = playbackDetail.versions.find(file => file.fileId === playbackChoices?.fromStart.fileId);
@@ -606,7 +659,8 @@ export function itemView(detail: ItemDetail, seasons: readonly Season[], context
     // playback detail only for the next-up episode, so the readout also hides once nothing is loading and no values came.
     const showsSummary = (detail.type !== "series" && detail.type !== "season") || state?.series === undefined || state.series.loading || state.nextEpisodeLoading || summary !== undefined;
     const hint = state !== undefined && (detail.type === "movie" || detail.type === "series") ? ratingHint(state, detail.type === "series") : undefined;
-    const header = detailHeader(detail, context, actions.map(detailAction), state, summary, showsSummary, cache, hint);
+    const parts = detail.type === "series" ? heroParts(state) : undefined;
+    const header = detailHeader(detail, context, actions.map(detailAction), state, summary, showsSummary, cache, hint, parts);
     const content = [...header.content, ...lines(notes), ...personal?.notes ?? []];
     const prepareSteps: (() => void)[] = [header.prepare];
     // A save in flight holds Play; a failed one leaves Play live so pressing it re-sends the save.
@@ -802,6 +856,8 @@ export function itemView(detail: ItemDetail, seasons: readonly Season[], context
         ? { zone: "actions", key: loadingWatchlist.key }
         : loading !== undefined ? { zone: "actions", key: "loading" }
         : first === undefined ? undefined : { zone: focusable[0] === undefined ? "seasons" : "actions", key: first.key };
+    // Up from the action row reaches the tabs; entering them lands on the chosen tab, since focus selects (TVHeroEpisodePartTabs.defaultFocus).
+    if (parts !== undefined) zones.unshift({ id: "episode-parts", layout: "row", items: parts.items, entry: `part:${parts.selected.id}` });
     const view: View = { name: `item:${detail.id}`, content, zones, focus, back, prepare: () => { for (const step of prepareSteps) step(); } };
     if (state?.panel === "audio") {
         const options = [undefined, ...audio.map((_track, index) => index)].map(ordinal => {

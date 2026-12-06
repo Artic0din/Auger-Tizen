@@ -1663,6 +1663,16 @@ svg.library-empty-icon { width: auto; }
 /* EpisodeCardCaption.railMetadata: 17pt medium, two spaces each side of the dot. Tracking is tuned so
    "16 Oct 2018  ·  43m" inks 151px wide, as in the Apple TV capture (150-152). */
 .browse .details-series-rail .browse-card .details-episode-meta { font-size: calc(17px * var(--silo-sf-cap-scale)); font-weight: 500; letter-spacing: .17px; white-space: pre; }
+/* TVHeroEpisodePartTabs (silo-apple 45978a13): the synopsis gives its third line to 38pt episode tabs, 8pt below it. */
+.details-hero[data-media-type="series"] .details-editorial .browse-overview.details-overview-with-parts { -webkit-line-clamp: 2; height: auto; max-height: 71px; margin-bottom: 0; }
+.details-hero[data-media-type="series"] .details-editorial .browse-overview.details-overview-with-parts.has-translation-status { -webkit-line-clamp: 1; max-height: 35.5px; }
+.details-episode-parts { display: flex; gap: 12px; margin-top: 8px; padding: 4px 0; overflow: hidden; }
+.browse .details-episode-parts .browse-button { box-sizing: border-box; flex: none; height: 38px; padding: 0 20px; border: 0; border-radius: 19px; color: #fff; background: rgba(255,255,255,.05); font-size: calc(20px * var(--silo-sf-cap-scale)); font-weight: 500; transition: background-color var(--silo-fast) ease-out, color var(--silo-fast) ease-out; }
+.browse .details-episode-parts .browse-button[aria-pressed="true"] { font-weight: 600; background: rgba(255,255,255,.20); }
+.browse .details-episode-parts .browse-button:focus { background: #fff; color: #000; }
+/* EpisodeRangeTag (silo-apple 45978a13): a stack mark 4pt before "2 episodes", 10pt before the rest of the line. */
+.details-episode-range { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 10px; vertical-align: top; }
+.details-episode-range-icon, .details-episode-range-icon svg { display: block; width: 1em; height: 1em; }
 /* Calendar events keep their own metadata and are never paged or capped.
    The shared content box is full width, like Home: Apple's shelves use scrollClipDisabled
    and run to the screen edge. The 80pt safe padding stays inside, so headings and the

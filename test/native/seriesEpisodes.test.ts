@@ -905,3 +905,20 @@ test("series episodes retain accepted data and reject abandoned or replaced seas
     assert.equal(changed, before);
     assert.equal(state.episodes?.[0]?.id, "episode:s1e11");
 });
+
+test("a route to an episode folded into a multi-episode video lands on the row that plays it (silo-apple 45978a13)", async t => {
+    const h = await episodeRailHarness(); t.after(() => h.state.stop());
+    const path = operations.listSeasonEpisodes("series:s1", 3).path;
+    h.fake.scripted.delete(path);
+    const base = (new FakeDetails().route("GET", "/catalog/series/series%3As1/seasons/1/episodes", "p-owner")?.body as { items: Record<string, unknown>[] }).items[0];
+    const folded = { status: 200, body: { items: [
+        { ...base, content_id: "e1", season_number: 3, episode_number: 1, title: "One" },
+        { ...base, content_id: "e2", season_number: 3, episode_number: 2, episode_number_end: 3, title: "Two", spanned_episodes: [{ content_id: "e3", episode_number: 3, title: "Three" }] },
+        { ...base, content_id: "e4", season_number: 3, episode_number: 4, title: "Four" },
+    ] } };
+    h.fake.script(path, folded, folded);
+    const routed = new SeriesEpisodes(h.core.session, "series:s1", h.state.seasons, () => undefined, 3, "e3");
+    t.after(() => routed.stop());
+    routed.start(); await h.settle();
+    assert.equal(routed.entryEpisode, "e2");
+});

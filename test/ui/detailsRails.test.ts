@@ -448,3 +448,69 @@ for (const reduced of [false, true]) {
         await assertPressedLook(tv, tv.page.locator('[data-focus="episode:rail:1:1"]'), { focusScale: lift, heldScale: lift, heldOpacity: 0.96, face: ".browse-art", animates: "opacity" }, reduced);
     });
 }
+
+/** Season 1 of series:s1 as the given rows, and the series detail changed by `change`. */
+async function routeEpisodes(tv: Tv, details: FakeDetails, rows: readonly Record<string, unknown>[], change: (body: Record<string, unknown>) => Record<string, unknown> = body => body): Promise<void> {
+    await routeSeasons(tv, details, [{ number: 1, title: "Season 1" }]);
+    const episodes = details.route("GET", "/catalog/series/series%3As1/seasons/1/episodes", "p-owner")?.body as { items: Record<string, unknown>[] };
+    await tv.page.route("**/api/v2/catalog/series/series%3As1/seasons/*/episodes?**", route => route.fulfill({ json: { items: rows.map(row => ({ ...episodes.items[0], season_number: 1, ...row })) } }));
+    const series = details.route("GET", "/catalog/items/series%3As1", "p-owner")?.body as Record<string, unknown>;
+    await tv.page.route("**/api/v2/catalog/items/series%3As1?**", route => route.fulfill({ json: change({ ...series }) }));
+}
+
+const FOLDED = { content_id: "episode:e1", episode_number: 1, episode_number_end: 2, title: "Aliens of London", overview: "First part.", air_date: "2018-10-16", runtime: 90, user_data: { played: false }, spanned_episodes: [{ content_id: "episode:e2", episode_number: 2, title: "World War Three", overview: "Second part." }] };
+const AFTER = { content_id: "episode:e3", episode_number: 3, title: "The Long Game", overview: "Third.", air_date: "2018-10-23", runtime: 45, user_data: { played: false } };
+
+railTest("a multi-episode video is one rail card with its range code and episode count (silo-apple 45978a13)", async (tv, details) => {
+    await routeEpisodes(tv, details, [FOLDED, AFTER]);
+    await tv.page.locator(SERIES).first().click();
+    await tv.page.locator('[data-focus="episode:e3"]').waitFor();
+    assert.deepEqual(await tv.page.locator(".details-series-rail .browse-card-title").allInnerTexts(), ["S01E01–E02 · Aliens of London", "S01E03 · The Long Game"], "the folded episode has no card of its own");
+    const range = tv.page.locator('[data-focus="episode:e1"] .details-episode-range');
+    assert.equal(await range.innerText(), "2 episodes");
+    assert.equal(await range.locator(".details-episode-range-icon").count(), 1);
+    assert.equal(await tv.page.locator('[data-focus="episode:e3"] .details-episode-range').count(), 0);
+    assert.equal(await tv.page.locator('[data-focus="next-episode"]').innerText(), "Play S1·E1–E2");
+});
+
+railTest("the hero's episode tabs sit above the action row, and focus on a tab shows that episode's synopsis", async (tv, details) => {
+    await routeEpisodes(tv, details, [FOLDED, AFTER]);
+    await tv.page.locator(SERIES).first().click();
+    // The hero names the rail's focused episode (TVSeriesDetailView.displayedEpisode), so the tabs follow focus on the E1–E2 card.
+    await tv.page.locator('[data-focus="episode:e1"]').focus();
+    const tabs = tv.page.locator(".details-episode-parts .browse-button");
+    await tabs.first().waitFor();
+    assert.deepEqual(await tabs.allInnerTexts(), ["E1", "E2"]);
+    assert.deepEqual(await tabs.evaluateAll(nodes => nodes.map(node => [node.getAttribute("aria-label"), node.getAttribute("aria-pressed")])), [["Episode 1, Aliens of London", "true"], ["Episode 2, World War Three", "false"]]);
+    const overview = tv.page.locator(".details-overview-with-parts");
+    assert.equal(await overview.innerText(), "Aliens of London · First part.");
+    await tv.page.locator('[data-focus="next-episode"]').focus();
+    await tv.remote(38); await tv.jump(100);
+    await tv.eventually(() => tv.page.evaluate(() => document.activeElement?.getAttribute("data-focus") === "part:episode:e1"), "Up from Play lands on the selected tab");
+    await tv.remote(39); await tv.jump(100);
+    await tv.eventually(async () => await overview.innerText() === "World War Three · Second part.", "focus selects the second episode's synopsis");
+    assert.equal(await tv.page.locator('[data-focus="part:episode:e2"]').getAttribute("aria-pressed"), "true");
+    await tv.remote(40); await tv.jump(100);
+    await tv.eventually(() => tv.page.evaluate(() => document.activeElement?.getAttribute("data-focus") === "next-episode"), "Down returns to the action row");
+});
+
+railTest("a multi-episode video whose parts share one synopsis shows no tabs", async (tv, details) => {
+    await routeEpisodes(tv, details, [{ ...FOLDED, spanned_episodes: [{ content_id: "episode:e2", episode_number: 2, title: "World War Three", overview: "First part." }] }, AFTER]);
+    await tv.page.locator(SERIES).first().click();
+    await tv.page.locator('[data-focus="episode:e3"]').waitFor();
+    assert.equal(await tv.page.locator(".details-episode-parts").count(), 0);
+    assert.equal(await tv.page.locator(".details-overview-with-parts").count(), 0);
+});
+
+railTest("a date-labeled series names its episodes by title and air date, never by synthetic numbers (silo-apple 5495cdfc)", async (tv, details) => {
+    const games = [
+        { content_id: "episode:g1", season_number: 2026, episode_number: 296, title: "Lakers vs Celtics", air_date: "2026-11-20", runtime: 150, user_data: { played: false } },
+        { content_id: "episode:g2", season_number: 2026, episode_number: 297, title: "", air_date: "2026-11-21", runtime: 150, user_data: { played: false } },
+    ];
+    await routeEpisodes(tv, details, games, body => ({ ...body, episode_labels: "air_date" }));
+    await tv.page.locator(SERIES).first().click();
+    await tv.page.locator('[data-focus="episode:g2"]').waitFor();
+    assert.deepEqual(await tv.page.locator(".details-series-rail .browse-card-title").allInnerTexts(), ["Lakers vs Celtics", "21 Nov 2026"]);
+    assert.equal(await tv.page.locator('[data-focus="next-episode"]').innerText(), "Play 20 Nov 2026");
+    assert.equal(await tv.page.getByText(/S2026|E296/).count(), 0, "no synthetic number on the page");
+});

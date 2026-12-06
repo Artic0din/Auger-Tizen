@@ -12,10 +12,11 @@ import { actionButton, artwork, cardItem, searchLoading, searchState, thumbnailP
 import { feedGrid } from "./catalogFeed.ts";
 import { defaultArtwork } from "./defaultArtwork.ts";
 import { episodeAirDate, episodeRuntime } from "./episodeCaption.ts";
+import { airDateLabel, datedSeriesName, episodeCode, isNamedByDate, rangeCountText, rowFor } from "./episodeLabel.ts";
 import { blurEpisodeStill, type EpisodeSpoilerSettings, hidesEpisodeListStill, hidesEpisodeOverview } from "./episodeSpoilers.ts";
 import { el } from "./screen.ts";
 import { backdrop, banner, checkIcon, closeIcon, eyebrow, FILM_STACK_ICON, labelled, listBulletIcon, plusIcon, searchIcon } from "./watchPartyParts.ts";
-import { choiceFromCard, choiceFromEpisode, choiceFromNextUp, type MediaChoice } from "./watchPartyChoice.ts";
+import { choiceFromCard, choiceFromEpisode, choiceFromNextUp, episodeLine as episodeCodeLine, type MediaChoice } from "./watchPartyChoice.ts";
 import { type LobbyPage, noticeText, type WatchPartyHub } from "./watchPartyHub.ts";
 import { runtimeText } from "./cardPresentation.ts";
 
@@ -307,8 +308,9 @@ export function choiceView({ hub, baseUrl }: PickerContext, choice: MediaChoice,
     };
 }
 
-function episodeLine(episode: Episode): string {
-    const parts = [translate("watchParty.episodes.line", { season: String(episode.seasonNumber), episode: String(episode.episodeNumber) })];
+/** "S1 · E2 · Title · 45m"; "S1·E4–E5" for a multi-episode video and the air date for a date-labeled series (silo-apple 45978a13, 5495cdfc). */
+function episodeLine(series: Card, episode: Episode): string {
+    const parts = [episodeCodeLine(episode.seasonNumber, episode.episodeNumber, { end: episode.episodeNumberEnd, labels: series.episodeLabels, airDate: episode.airDate }) ?? ""];
     if (episode.title.trim() !== "") parts.push(episode.title);
     const runtime = runtimeText(episode.runtimeMinutes);
     if (runtime !== undefined) parts.push(runtime);
@@ -328,7 +330,8 @@ function episodeOverview(series: Card, episode: Episode | undefined, spoilers: E
 
 function preferredResumeEpisode(episodes: readonly Episode[], initialEpisodeId: string | undefined): Episode | undefined {
     if (initialEpisodeId !== undefined) {
-        const initial = episodes.find(episode => episode.id === initialEpisodeId);
+        // The row whose video plays the episode, when it is folded into a multi-episode one (silo-apple 45978a13).
+        const initial = rowFor(episodes, initialEpisodeId);
         if (initial !== undefined) return initial;
     }
     return episodes.find(episode => episode.isInProgress === true || (episode.positionSeconds !== undefined && episode.positionSeconds > 0 && !episode.played))
@@ -354,10 +357,22 @@ function episodeCard(series: Card, episode: Episode, baseUrl: string, spoilers: 
         art.appendChild(badge);
     }
     const title = episode.title.trim() === "" ? translate("detail.episode", { number: integerText(episode.episodeNumber) }) : episode.title;
-    const caption = el("span", "watch-party-episode-title", translate("watchParty.episodes.numbered", { number: integerText(episode.episodeNumber), title }));
-    const meta = [episodeAirDate(episode.airDate), episodeRuntime(episode.runtimeMinutes)].filter(Boolean).join("  ·  ");
+    // WatchPartyEpisodePicker.phoneRowTitle: a date-labeled series leads with the title alone, or the air date when untitled.
+    const source = { end: episode.episodeNumberEnd, labels: series.episodeLabels, airDate: episode.airDate };
+    const name = datedSeriesName(episode.title, episode.seasonNumber, episode.episodeNumber, "dotted", source) ?? translate("watchParty.episodes.numbered", { number: integerText(episode.episodeNumber), title });
+    const caption = el("span", "watch-party-episode-title", name);
+    // phoneRowMetadata: a multi-episode video leads with its range code (never a dated series' synthetic numbers) and episode count.
+    const count = rangeCountText(episode);
+    const range = count === undefined || isNamedByDate(source.labels, source.airDate) ? undefined : episodeCode(episode.seasonNumber, episode.episodeNumber, "dotted", episode.episodeNumberEnd);
+    const meta = [range, count, episodeAirDate(episode.airDate), episodeRuntime(episode.runtimeMinutes)].filter(Boolean).join("  ·  ");
     item.element.append(art, caption, ...(meta === "" ? [] : [el("span", "watch-party-episode-meta", meta)]));
-    item.element.setAttribute("aria-label", `${series.title}, season ${episode.seasonNumber}, episode ${episode.episodeNumber}`);
+    const spokenDate = airDateLabel(source.labels, source.airDate);
+    const spokenEpisode = spokenDate !== undefined
+        ? spokenDate
+        : episode.episodeNumberEnd !== undefined && episode.episodeNumberEnd > episode.episodeNumber
+            ? `season ${episode.seasonNumber}, episodes ${episode.episodeNumber} to ${episode.episodeNumberEnd}`
+            : `season ${episode.seasonNumber}, episode ${episode.episodeNumber}`;
+    item.element.setAttribute("aria-label", `${series.title}, ${spokenEpisode}`);
     item.element.addEventListener("focus", () => { onFocus(item.element); });
     return item;
 }
@@ -375,7 +390,7 @@ export function episodesView({ hub, baseUrl, spoilers = NO_SPOILERS }: PickerCon
         tab.element.setAttribute("aria-pressed", String(candidate.seasonNumber === season?.seasonNumber));
         return tab;
     });
-    const lineNode = el("p", "watch-party-episodes-line", initial !== undefined ? episodeLine(initial) : (series.year !== undefined && series.year > 0 ? integerText(series.year) : ""));
+    const lineNode = el("p", "watch-party-episodes-line", initial !== undefined ? episodeLine(series, initial) : (series.year !== undefined && series.year > 0 ? integerText(series.year) : ""));
     const overviewNode = el("p", "watch-party-episodes-overview", episodeOverview(series, initial, spoilers));
     const cards = list.map(episode => episodeCard(
         series, episode, baseUrl, spoilers,
@@ -385,7 +400,7 @@ export function episodesView({ hub, baseUrl, spoilers = NO_SPOILERS }: PickerCon
             const page = card.closest(".watch-party-episodes");
             const line = page?.querySelector(".watch-party-episodes-line");
             const overview = page?.querySelector(".watch-party-episodes-overview");
-            if (line != null) line.textContent = episodeLine(episode);
+            if (line != null) line.textContent = episodeLine(series, episode);
             if (overview != null) overview.textContent = episodeOverview(series, episode, spoilers);
         },
     ));
