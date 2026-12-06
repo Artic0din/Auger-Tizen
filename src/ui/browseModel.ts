@@ -311,8 +311,7 @@ export function seriesPlayback(request: PlayRequest, page: Pick<ItemDetail, "typ
         ...(seriesTitle === undefined ? {} : { seriesTitle }),
         ...(seasonNumber === undefined ? {} : { seasonNumber }),
         ...(episodeNumber === undefined ? {} : { episodeNumber }),
-        ...(episodeLabels === undefined ? {} : { episodeLabels }),
-        ...(airDate === undefined ? {} : { airDate }),
+        ...(episodeLabels !== undefined && labelsByAirDate(episodeLabels) ? { episodeLabels, ...(airDate === undefined ? {} : { airDate }) } : {}),
     };
 }
 
@@ -350,8 +349,9 @@ export function seriesLineFor(routes: readonly Route[], current: Route, episodeI
     const episodeNumber = episode?.episodeNumber;
     const airDate = episode?.airDate;
     const title = seriesTitle === undefined || seriesTitle === "" ? undefined : seriesTitle;
-    if (title === undefined && seasonNumber === undefined && episodeNumber === undefined && episodeLabels === undefined && airDate === undefined) return undefined;
-    return { ...(title === undefined ? {} : { seriesTitle: title }), ...(seasonNumber === undefined ? {} : { seasonNumber }), ...(episodeNumber === undefined ? {} : { episodeNumber }), ...(episodeLabels === undefined ? {} : { episodeLabels }), ...(airDate === undefined ? {} : { airDate }) };
+    const dated = episodeLabels !== undefined && labelsByAirDate(episodeLabels) ? episodeLabels : undefined;
+    if (title === undefined && seasonNumber === undefined && episodeNumber === undefined && dated === undefined) return undefined;
+    return { ...(title === undefined ? {} : { seriesTitle: title }), ...(seasonNumber === undefined ? {} : { seasonNumber }), ...(episodeNumber === undefined ? {} : { episodeNumber }), ...(dated === undefined ? {} : { episodeLabels: dated, ...(airDate === undefined ? {} : { airDate }) }) };
 }
 
 export function episodeLabel(seasonNumber: number | undefined, episodeNumber: number | undefined): string | undefined {
