@@ -2655,3 +2655,28 @@ test("hub merges legacy Trending now and Crowd favorites carousels when row_orde
         assert.deepEqual(await tv.page.locator(".requests-heading").allInnerTexts(), ["Trending now", "Crowd favorites"]);
     } finally { await tv.page.context().close(); }
 });
+
+// silo-apple 198a3e90f6ba567e7aa85178f5900950ae3a0295 (#1276) TVRequestsPage: Up that reaches the bar from a row below the first is handed
+// back to the first row. Every Requests row zone exists before a key lands here, so a held Up walks one row per press instead.
+test("a fast run of Up from the last Requests row walks row by row and reaches the top bar only from the first row", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    try {
+        const fake = new FakeRequests(); fake.created = true; manyRows(tv, fake);
+        await start(tv, fake); await openRequests(tv); await button(tv, "a").waitFor();
+        await tv.eventually(async () => await tv.focused() === "a", "first card");
+        const rows = await tv.page.locator(".requests-row").count();
+        assert.equal(rows, 4, "My Requests and three discover rows");
+        for (let row = 1; row < rows; row++) { await tv.remote(40); await settledScroll(tv); }
+        const rowOf = (): Promise<number> => tv.page.evaluate(() => [...document.querySelectorAll(".requests-row")].findIndex(row => row.contains(document.activeElement)));
+        assert.equal(await rowOf(), rows - 1);
+        const run = await tv.page.evaluate(count => Array.from({ length: count }, (_, index) => {
+            (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { keyCode: 38, repeat: index > 0, bubbles: true, cancelable: true }));
+            const focused = document.activeElement;
+            return { row: [...document.querySelectorAll(".requests-row")].findIndex(row => row.contains(focused)), bar: focused?.closest(".browse-nav") !== null };
+        }), rows);
+        assert.deepEqual(run.map(step => step.row), [2, 1, 0, -1]);
+        assert.deepEqual(run.map(step => step.bar), [false, false, false, true], "only Up from the first row takes the bar");
+        await tv.remote(40);
+        assert.equal(await rowOf(), 0, "Down from the bar returns to the first row");
+    } finally { await tv.page.context().close(); }
+});

@@ -26,7 +26,7 @@ export interface FakeTitle {
     readonly lastAirDate?: string;
 }
 
-interface LibraryRow { id: string; sectionType?: string; title: string; /** The catalog key and arguments the server sends beside a title it wrote. */ titleKey?: string; titleArgs?: Record<string, string>; items: string[]; /** The `total_count` the server reports, when it differs from the cards sent. */ totalCount?: number; /** The cards of a row of collections, as the server sends them. */ collections?: Record<string, unknown>[] }
+interface LibraryRow { id: string; sectionType?: string; title: string; /** The catalog key and arguments the server sends beside a title it wrote. */ titleKey?: string; titleArgs?: Record<string, string>; items: string[]; /** The `total_count` the server reports, when it differs from the cards sent. */ totalCount?: number; /** The cards of a row of collections, as the server sends them. */ collections?: Record<string, unknown>[]; /** The one library the row's filter names (`library_id`). */ libraryId?: string }
 interface Household {
     readonly libraries: { id: string; name: string; type: string; sort_order: number }[];
     hidden: number[] | null;
@@ -172,7 +172,7 @@ export class FakeCatalog implements CatalogRoutes {
             const sections = household.sections.map((section) => {
                 const dismissible = ["continue_watching", "in_progress", "next_up"].includes(section.sectionType ?? section.id);
                 const items = section.items.filter((id) => this.visible(household, id) && !(dismissible && this.homeDismissed.has(id))).map((id) => this.card(id));
-                return { ...template, id: section.id, section_type: section.sectionType ?? section.id, title: section.title, ...(section.titleKey === undefined ? {} : { title_key: section.titleKey }), ...(section.titleArgs === undefined ? {} : { title_args: section.titleArgs }), total_count: section.totalCount ?? section.collections?.length ?? items.length, items, ...(section.collections === undefined ? {} : { collections: section.collections }) };
+                return { ...template, id: section.id, section_type: section.sectionType ?? section.id, title: section.title, ...(section.titleKey === undefined ? {} : { title_key: section.titleKey }), ...(section.titleArgs === undefined ? {} : { title_args: section.titleArgs }), total_count: section.totalCount ?? section.collections?.length ?? items.length, items, ...(section.collections === undefined ? {} : { collections: section.collections }), ...(section.libraryId === undefined ? {} : { library_id: section.libraryId }) };
             });
             return { status: 200, body: { sections } };
         }
