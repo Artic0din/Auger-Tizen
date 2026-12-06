@@ -36,9 +36,19 @@ jobs:
       - name: Test the FEATURES.md open-issue guard
         run: python3 scripts/ci/check-features-issues.test.py
       - name: Check FEATURES.md issue references against open issues
+        # Live issue enumeration needs a token; skip untrusted fork PRs so a modified
+        # checker cannot exfiltrate private issue text via GH_TOKEN.
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/check-features-issues.py
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            printf '%s' "${PR_BODY}" > "${RUNNER_TEMP}/pr-body.md"
+            python3 scripts/ci/check-features-issues.py --closing-body-file "${RUNNER_TEMP}/pr-body.md"
+          else
+            python3 scripts/ci/check-features-issues.py
+          fi
       - name: Test API v2 fixture sync
         run: bash scripts/sync-apiv2-fixtures.test.sh
       - name: Test parity drift report

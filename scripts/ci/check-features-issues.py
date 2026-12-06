@@ -18,6 +18,15 @@ from pathlib import Path
 ISSUE_RANGE = re.compile(r"(?<![A-Za-z0-9/])#(\d+)\s*[–-]\s*#?(\d+)\b")
 ISSUE_REF = re.compile(r"(?<![A-Za-z0-9/])#(\d+)\b")
 ROW_STATUS = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([✅🟡🚧🧪➖])\s*\|")
+# Same closing keywords GitHub recognizes in a pull request body for same-repo issues.
+CLOSING_ISSUE = re.compile(
+    r"(?im)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b"
+)
+
+
+def closing_issue_numbers(text: str) -> set[int]:
+    """Issue numbers a pull request body will close on merge into the default branch."""
+    return {int(match.group(1)) for match in CLOSING_ISSUE.finditer(text)}
 
 
 def load_open_issues(issues_json: str | None) -> list[dict]:
@@ -113,9 +122,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--issues-json", default=None, help="Optional JSON file of open issues"
     )
+    parser.add_argument(
+        "--closing-body-file",
+        default=None,
+        help="Pull request body whose Closes/Fixes/Resolves #N lines are treated as already closed",
+    )
     args = parser.parse_args(argv)
 
     open_issues = load_open_issues(args.issues_json)
+    closing: set[int] = set()
+    if args.closing_body_file:
+        closing = closing_issue_numbers(Path(args.closing_body_file).read_text(encoding="utf-8"))
+        open_issues = [issue for issue in open_issues if int(issue["number"]) not in closing]
     stale_refs, warnings = check_features_md(Path(args.features), open_issues)
 
     for warning in warnings:

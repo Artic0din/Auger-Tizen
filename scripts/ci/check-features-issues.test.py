@@ -91,6 +91,38 @@ class CheckFeaturesIssuesTest(unittest.TestCase):
                 ),
             )
 
+    def test_closing_keywords_from_pr_body(self):
+        self.assertEqual({1072, 42}, checker.closing_issue_numbers("Closes #1072\nFixes #42\n"))
+        self.assertEqual(set(), checker.closing_issue_numbers("Related issue: #99\n"))
+
+    def test_issue_closed_by_pr_body_is_treated_as_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            features = root / "FEATURES.md"
+            features.write_text(
+                "| Feature | Tizen | Apple | Android | Notes |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| Trailers | 🟡 | ✅ | ✅ | #1072 |\n",
+                encoding="utf-8",
+            )
+            issues_json = root / "issues.json"
+            issues_json.write_text(json.dumps([issue(1072, "parity")]), encoding="utf-8")
+            body = root / "pr-body.md"
+            body.write_text("Closes #1072\n", encoding="utf-8")
+            self.assertEqual(
+                1,
+                checker.main(
+                    [
+                        "--features",
+                        str(features),
+                        "--issues-json",
+                        str(issues_json),
+                        "--closing-body-file",
+                        str(body),
+                    ]
+                ),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
