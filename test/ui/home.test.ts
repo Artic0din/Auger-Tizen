@@ -2738,3 +2738,31 @@ journey("a single-library Home row opens its titles in that library; other rows 
     const home = catalog.households.get("p-owner");
     home?.sections.splice(1, 1, { ...home.sections[1]!, libraryId: "12" });
 });
+
+/** One synchronous run of Up presses from the focused element, each sent where focus then is, as a held remote key repeats; the data-focus key after each press and whether it sits in the top bar. */
+const upBurst = (tv: Tv, presses: number) => tv.page.evaluate(count => Array.from({ length: count }, (_, index) => {
+    const target = document.activeElement ?? document.body;
+    target.dispatchEvent(new KeyboardEvent("keydown", { keyCode: 38, repeat: index > 0, bubbles: true, cancelable: true }));
+    const focused = document.activeElement;
+    return { key: focused?.getAttribute("data-focus") ?? null, row: focused?.closest("[data-section]")?.getAttribute("data-section") ?? null, bar: focused?.closest(".browse-nav") !== null };
+}), presses);
+
+// silo-apple 198a3e90f6ba567e7aa85178f5900950ae3a0295 (#1276): on Apple TV a quick run of Up presses can outrun the rows a lazy stack
+// loads above, so Up from a row below the first reaches the top bar and the shell hands it back to the first row. Every Home row
+// zone exists before any key lands here, so each Up walks one row and only Up from the first row reaches the bar.
+journey("a fast run of Up from the last Home row walks row by row and reaches the top bar only from the first row", async tv => {
+    await tv.page.emulateMedia({ reducedMotion: "no-preference" });
+    const rows = await tv.page.locator('[data-view="home"] [data-section]').evaluateAll(nodes => nodes.map(node => node.getAttribute("data-section")));
+    assert.deepEqual(rows, ["hero/opaque", "recent/12", "because/opaque", "resume/opaque", "future/opaque", "for/you"]);
+    await tv.page.locator('[data-section="for/you"] [data-focus="movie:m0007"]').focus();
+    const homeReads = (): number => tv.fake.requests.filter(request => request.path.startsWith("/home/sections")).length;
+    const reads = homeReads();
+    const run = await upBurst(tv, rows.length);
+    assert.deepEqual(run.slice(0, -1).map(step => step.row), ["future/opaque", "resume/opaque", "because/opaque", "recent/12", "hero/opaque"]);
+    assert.ok(run.slice(0, -1).every(step => !step.bar), "no press below the first row reaches the bar");
+    assert.equal(run.at(-1)?.bar, true, "Up from the first row takes the bar");
+    // The bar is a native claim: Down returns to the first row without repainting Home or reading anything.
+    await tv.remote(40);
+    assert.equal(await tv.page.evaluate(() => document.activeElement?.closest("[data-section]")?.getAttribute("data-section")), "hero/opaque");
+    assert.equal(homeReads(), reads);
+});
