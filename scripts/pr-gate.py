@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Print whether a pull request meets the merge gate, as READY or the first gate it fails.
 
-Usage: python3 scripts/pr-gate.py <number>
+Usage: python3 scripts/pr-gate.py [--allow-kody-outage] <number>
 
 The gate: open and mergeable, every check's latest run passed (including build, UI shards, packaging, CI scripts, secret scan, baseline checks, and Kody),
 and no review thread is unresolved. Exit status is 0 only for READY.
+
+--allow-kody-outage accepts a failed Kody Code Review only when Kody's latest comment, posted after that run
+started, reports a provider or quota outage and every other gate passes; it prints READY <head> (kody-outage-bypass).
 """
 
+import argparse
 import json
 import subprocess
 import sys
@@ -26,6 +30,13 @@ REQUIRED_CHECKS = (
     "Kody Code Review",
 )
 PASSING = {"SUCCESS", "SKIPPED", "NEUTRAL"}
+KODY_CHECK = "Kody Code Review"
+KODY_AUTHOR = "plaintext-review"
+KODY_OUTAGE_MARKERS = (
+    "usage limit is reached",
+    "Transient error reaching the provider",
+    "Code Review Could Not Complete",
+)
 THREADS = """query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
 pullRequest(number:$number){headRefOid reviewThreads(first:100){totalCount nodes{isResolved path line}}}}}"""
 
@@ -49,7 +60,19 @@ def latest_checks(rollup: list[dict]) -> dict[str, str]:
     return {name: outcome for name, (_, outcome) in latest.items()}
 
 
-def verdict(pr: dict, threads: list[dict]) -> str:
+def kody_outage(pr: dict) -> bool:
+    """True when Kody's latest comment reports a provider outage and is no older than Kody's latest run."""
+    comments = [c for c in pr.get("comments") or [] if (c.get("author") or {}).get("login") == KODY_AUTHOR]
+    if not comments:
+        return False
+    latest = max(comments, key=lambda c: c.get("createdAt") or "")
+    runs = [c.get("startedAt") or "" for c in pr["statusCheckRollup"] if (c.get("name") or c.get("context")) == KODY_CHECK]
+    if (latest.get("createdAt") or "") < max(runs, default=""):
+        return False  # An outage note from an earlier run cannot excuse a newer failure.
+    return any(marker in (latest.get("body") or "") for marker in KODY_OUTAGE_MARKERS)
+
+
+def verdict(pr: dict, threads: list[dict], allow_kody_outage: bool = False) -> str:
     if pr["state"] != "OPEN":
         return f"not open ({pr['state']})"
     if pr["mergeable"] == "CONFLICTING":
@@ -62,13 +85,14 @@ def verdict(pr: dict, threads: list[dict]) -> str:
     if missing:
         return f"check not reported: {', '.join(missing)}"
     failing = [f"{name}={outcome}" for name, outcome in sorted(checks.items()) if outcome not in PASSING]
-    if failing:
+    bypass = allow_kody_outage and failing == [f"{KODY_CHECK}=FAILURE"] and kody_outage(pr)
+    if failing and not bypass:
         return f"check not passing: {', '.join(failing)}"
     head = pr["headRefOid"]
     open_threads = [f"{t['path']}:{t['line']}" for t in threads if not t["isResolved"]]
     if open_threads:
         return f"{len(open_threads)} unresolved thread(s): {', '.join(open_threads)}"
-    return f"READY {head}"
+    return f"READY {head} (kody-outage-bypass)" if bypass else f"READY {head}"
 
 
 def gh(*arguments: str) -> dict:
@@ -76,10 +100,14 @@ def gh(*arguments: str) -> dict:
 
 
 def main() -> int:
-    if len(sys.argv) != 2 or not sys.argv[1].isdigit():
+    parser = argparse.ArgumentParser(usage=__doc__.strip().splitlines()[2].removeprefix("Usage: "))
+    parser.add_argument("--allow-kody-outage", action="store_true")
+    parser.add_argument("number")
+    arguments = parser.parse_args(sys.argv[1:])  # Exits with status 2 on bad arguments.
+    if not arguments.number.isdigit():
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
-    number = sys.argv[1]
+    number = arguments.number
     pr = gh("pr", "view", number, "-R", REPOSITORY,
             "--json", "state,mergeable,headRefOid,statusCheckRollup,comments")
     owner, name = REPOSITORY.split("/")
@@ -92,7 +120,7 @@ def main() -> int:
     if page["totalCount"] > len(page["nodes"]):
         print(f"#{number} has {page['totalCount']} review threads; check the ones past 100 by hand")
         return 1
-    result = verdict(pr, page["nodes"])
+    result = verdict(pr, page["nodes"], arguments.allow_kody_outage)
     print(f"#{number} {result}")
     return 0 if result.startswith("READY") else 1
 
