@@ -927,6 +927,22 @@ test("scrub thumbnail follows the playhead and sits 101.0234375px above the hand
     } finally { await page.close(); }
 });
 
+test("a date-labeled series' footer and Info pane name the episode by its air date, not its synthetic numbers (silo-apple 5495cdfc)", async () => {
+    const { page } = await open();
+    const item = (overrides: Partial<ItemDetail>): ItemDetail => ({ ...decodeItemDetail(JSON.parse(readFileSync(new URL("../../src/contracts/v2/fixtures/get_catalog_item_ok.json", import.meta.url), "utf8"))), ...overrides });
+    const metadata = item({ type: "episode", title: "Lakers vs Celtics", year: 2026, contentRating: "PG", genres: ["Sport"], seriesTitle: "NBA" });
+    const hud = { chapters: [], chapterState: "ready" as const, metadata, overview: "Tip-off.", stats: STATS, speeds: [1], aspects: ["Fit"] as const, speed: 1, aspect: "Fit" as const, autoNext: false, busy: false };
+    try {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await show(page, { ...playing(TRACKS), title: "Lakers vs Celtics", seriesTitle: "NBA", seasonNumber: 2026, episodeNumber: 296, episodeLabels: "air_date", airDate: "2026-11-20", hud });
+        assert.equal(await page.locator(".player-episode").textContent(), "Nov 20, 2026");
+        await openPanel(page);
+        assert.deepEqual(await page.locator(".player-info-column:first-child > *:not(.player-menu-heading)").allInnerTexts(), ["NBA", "Lakers vs Celtics", "Nov 20, 2026", "2h", "Tip-off."]);
+        await show(page, { ...playing(TRACKS), title: "Lakers vs Celtics", seriesTitle: "NBA", seasonNumber: 2026, episodeNumber: 296, airDate: "2026-11-20" });
+        assert.equal(await page.locator(".player-episode").textContent(), "S2026 · E296", "a numbered series keeps its code");
+    } finally { await page.close(); }
+});
+
 test("episode footer shows series, title and episode tag without an empty status row", async () => {
     const { page } = await open();
     try {

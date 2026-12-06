@@ -1260,6 +1260,15 @@ for (const failure of ["read", "write"] as const) {
     }, catalog => imageCapabilities(catalog, true));
 }
 
+journey("a date-labeled series' Home card and marquee name the episode by its air date (silo-apple 5495cdfc)", async tv => {
+    const caption = tv.page.locator('[data-section="resume/opaque"] [data-focus="episode:s1e12"] :is(.browse-card-title, .browse-card-subtitle)');
+    assert.deepEqual(await caption.allInnerTexts(), ["Harbor Lights", "Nov 20, 2026 · Harbor Lights chapter 1.2"]);
+    await tv.page.locator('[data-section="resume/opaque"] [data-focus="episode:s1e12"]').focus();
+    await tv.jump(300);
+    const layer = tv.page.locator(".skyline-marquee-layer:not(.skyline-outgoing)");
+    assert.deepEqual(await layer.locator(".skyline-meta-line > *").allTextContents(), ["TV-14", "Nov 20, 2026 · Harbor Lights chapter 1.2 · 22m · 14m left"]);
+}, catalog => enrichHome(catalog, { ...heroFields, "episode:s1e12": { ...heroFields["episode:s1e12"], episode_labels: "air_date", air_date: "2026-11-20" } }));
+
 journey("Home cards caption episodes by series, mark watched titles and label Continue Watching", async tv => {
     const caption = (id: string) => tv.page.locator(`[data-section="resume/opaque"] [data-focus="${id}"] :is(.browse-card-title, .browse-card-subtitle)`).allInnerTexts();
     assert.deepEqual(await caption("episode:s1e12"), ["Harbor Lights", "S01E02 · Harbor Lights chapter 1.2"]);

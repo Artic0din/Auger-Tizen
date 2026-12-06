@@ -7,6 +7,7 @@ import type { Card, CardOverlay } from "../contracts/v2/catalog.ts";
 import { durationText } from "../i18n/duration.ts";
 import { localizeNumerals } from "../i18n/format.ts";
 import { translate } from "../i18n/translate.ts";
+import { airDateLabel } from "./episodeLabel.ts";
 
 /** "45m", "1h 0m" or "2h 15m" ("2h 15min" in German); nothing for a missing or non-positive runtime. */
 export function runtimeText(minutes: number | undefined): string | undefined {
@@ -55,9 +56,12 @@ export function marqueeBadges(overlay: CardOverlay | undefined): string[] {
     return badges;
 }
 
-/** TVFocusMarquee.episodeToken: a code's numbers are ASCII, a lone number takes the language's digits. */
-function episodeToken(season: number | undefined, episode: number | undefined): string | undefined {
-    if (season !== undefined && episode !== undefined) return translate("home.seasonEpisode", { season: String(season), episode: String(episode) });
+/**
+ * TVFocusMarquee.episodeToken: a code's numbers are ASCII, a lone number takes the language's digits. An episode of a
+ * date-labeled series reads its air date (silo-apple 5495cdfc).
+ */
+function episodeToken(season: number | undefined, episode: number | undefined, card: Pick<Card, "episodeLabels" | "airDate">): string | undefined {
+    if (season !== undefined && episode !== undefined) return airDateLabel(card.episodeLabels, card.airDate) ?? translate("home.seasonEpisode", { season: String(season), episode: String(episode) });
     if (season !== undefined) return translate("home.seasonOnly", { season: localizeNumerals(String(season)) });
     return episode === undefined ? undefined : translate("home.episodeOnly", { episode: localizeNumerals(String(episode)) });
 }
@@ -72,7 +76,7 @@ export function marqueeMeta(card: Card, continuing: boolean): { lead: string[]; 
     if (card.metaParts !== undefined) return { lead: [...card.metaParts], trailing: [] };
     const lead: string[] = [];
     if (card.type === "episode") {
-        const token = episodeToken(card.seasonNumber, card.episodeNumber);
+        const token = episodeToken(card.seasonNumber, card.episodeNumber, card);
         if (token !== undefined) lead.push(token);
         lead.push(card.title);
     } else {
@@ -102,11 +106,11 @@ function episodeTitle(card: Card): string | undefined {
     return series !== undefined && series.toLowerCase() === title.toLowerCase() ? undefined : title;
 }
 
-/** EpisodeCardCaption.line: "S01E02 · Pilot", or whichever part exists; nothing for non-episodes. */
+/** EpisodeCardCaption.line: "S01E02 · Pilot" ("Nov 20, 2026 · Lakers vs Celtics" for a date-labeled series), or whichever part exists; nothing for non-episodes. */
 function episodeLine(card: Card): string | undefined {
     const pad = (value: number): string => String(value).padStart(2, "0");
     const code = card.type === "episode" && card.seasonNumber !== undefined && card.episodeNumber !== undefined
-        ? translate("catalog.episodeTag", { season: pad(card.seasonNumber), episode: pad(card.episodeNumber) })
+        ? airDateLabel(card.episodeLabels, card.airDate) ?? translate("catalog.episodeTag", { season: pad(card.seasonNumber), episode: pad(card.episodeNumber) })
         : undefined;
     const title = episodeTitle(card);
     return code !== undefined && title !== undefined ? translate("detail.episodeCard.title", { code, title }) : code ?? title;

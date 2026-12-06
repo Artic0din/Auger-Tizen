@@ -6,6 +6,7 @@ import { isPermittedUrl } from "../api/serverUrl.ts";
 import type { Card, ItemDetail, PlayableFile, UserLibrary } from "../contracts/v2/catalog.ts";
 import type { CatalogSubtitleTrack, SubtitleIntent, SubtitlePreferences } from "../contracts/v2/preplaySubtitles.ts";
 import { displayVersion } from "../contracts/v2/versions.ts";
+import { labelsByAirDate } from "./episodeLabel.ts";
 import type { WatchPartyPlaybackContext } from "../player/watchPartySync.ts";
 
 /** What the player needs to call startPlayback: the item, one file and where to start. */
@@ -21,6 +22,9 @@ export interface PlayRequest {
     readonly seriesTitle?: string | undefined;
     readonly seasonNumber?: number | undefined;
     readonly episodeNumber?: number | undefined;
+    /** Set only for a date-labeled series, whose player names the episode by its air date. */
+    readonly episodeLabels?: string | undefined;
+    readonly airDate?: string | undefined;
     readonly audioTrackId?: string;
     readonly subtitle?: SubtitleIntent;
     /** Catalog rows used to name a subtitle before start. Absent when the version published none. */
@@ -230,6 +234,8 @@ export function playChoices(detail: ItemDetail, selectedFileId?: string, preferr
         fileId: file.fileId,
         title: detail.title,
         ...(detail.type === "episode" ? { episode: true as const, seriesTitle: detail.seriesTitle, seasonNumber: detail.seasonNumber, episodeNumber: detail.episodeNumber } : {}),
+        // The player names an episode of a date-labeled series by its air date (silo-apple 5495cdfc PreparedPlayback.episodeTag).
+        ...(detail.type === "episode" && labelsByAirDate(detail.episodeLabels) ? { episodeLabels: detail.episodeLabels, ...(detail.airDate === undefined ? {} : { airDate: detail.airDate }) } : {}),
         ...(selectedFileId === undefined ? {} : { allowAlternateVersions: false as const }),
         ...startTrackHints(file),
     };

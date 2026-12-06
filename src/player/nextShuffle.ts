@@ -80,6 +80,9 @@ async function shufflePickItem(read: Read, shuffle: Shuffle, contentId: string, 
         shuffleId: shuffle.id,
         ...(shuffle.scopeLabel === undefined ? {} : { shuffleScopeLabel: shuffle.scopeLabel }),
         ...(detail.type === "episode" ? { episode: true as const, seasonNumber: detail.seasonNumber, episodeNumber: detail.episodeNumber } : {}),
+        // A Shuffle pick of a date-labeled series is named by its air date (silo-apple 5495cdfc ShuffleItem).
+        ...(detail.type === "episode" && detail.episodeLabels !== undefined ? { episodeLabels: detail.episodeLabels } : {}),
+        ...(detail.type === "episode" && detail.airDate !== undefined ? { airDate: detail.airDate } : {}),
     };
 }
 

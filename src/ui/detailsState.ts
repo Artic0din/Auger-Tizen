@@ -23,6 +23,7 @@ import { TrailerFetch } from "./trailerFetch.ts";
 import { NotInterestedStore } from "./notInterestedStore.ts";
 import { ratingOperations } from "../api/ratingOperations.ts";
 import { RatingEditor, type RatingStep } from "./ratingEditor.ts";
+import { rowFor } from "./episodeLabel.ts";
 
 /** A failure Apple TV presents as a system alert with one OK button. */
 export interface DetailsAlert {
@@ -162,6 +163,17 @@ export class DetailsState {
         return this.shownEpisodeId ?? this.suggestedEpisodeId ?? this.detail.playContentId;
     }
     get heroEpisodeId(): string | undefined { return this.series?.selectionOwnsHero ? this.series.episodes?.[0]?.id : this.shownEpisodeId; }
+    /** TVSeriesDetailView.selectedHeroPartId (silo-apple 45978a13): the hero's episode tab of a multi-episode video, kept for the row it was chosen on. */
+    private heroPart: { readonly episode: string; readonly part: string } | undefined;
+    /** The chosen tab; another hero episode opens on its first episode's tab. */
+    get heroPartId(): string | undefined { return this.heroPart !== undefined && this.heroPart.episode === this.heroEpisodeId ? this.heroPart.part : undefined; }
+    /** Focus on an episode tab selects it, so the synopsis follows focus as the episode row does. */
+    selectHeroPart(id: string): void {
+        const episode = this.heroEpisodeId;
+        if (episode === undefined || this.heroPartId === id) return;
+        this.heroPart = { episode, part: id };
+        this.changed();
+    }
     nextEpisodeLoading = false;
     nextEpisodeFailed = false;
     extraPending: string | undefined;
@@ -588,6 +600,7 @@ export class DetailsState {
         if (this.detail.versions.some(file => file.fileId === previous.failedPlay?.fileId)) this.failedPlay = previous.failedPlay;
         this.previousNextEpisodeState = previous.nextEpisodeState;
         this.focusedEpisodeId = previous.focusedEpisodeId;
+        this.heroPart = previous.heroPart;
         this.episodePreferenceDirty = previous.episodePreferenceDirty;
         this.episodePreferenceSource = previous.episodePreferenceDirty ? previous.episodePreferenceSource : undefined;
         for (const [id, state] of previous.previousEpisodeStates) this.previousEpisodeStates.set(id, state);
@@ -860,6 +873,13 @@ export class DetailsState {
         // not put the season's first episode back. TVSeriesDetailView.swift:740-745.
         if (this.series?.focusSelectedEpisode && this.series.selectionOwnsHero) {
             this.focusedEpisodeId = this.series.episodes?.[0]?.id;
+        }
+        // TVItemDetailView.selectFoldedEpisodeAnchor (silo-apple 45978a13): a visit to an episode a multi-episode video plays
+        // (E16 of E15–E16) lands on that video's row, since the season list has none of its own.
+        const anchor = this.focusedEpisodeId === undefined ? undefined : rowFor(this.series?.railEpisodes ?? [], this.focusedEpisodeId);
+        if (anchor !== undefined && anchor.id !== this.focusedEpisodeId) {
+            if (this.entryEpisodeId === this.focusedEpisodeId) this.entryEpisodeId = anchor.id;
+            this.focusedEpisodeId = anchor.id;
         }
         if (this.series?.railEpisodes !== undefined && this.focusedEpisodeId !== undefined && this.focusedEpisodeId !== this.entryEpisodeId && !this.series.railEpisodes.some(episode => episode.id === this.focusedEpisodeId)) this.focusedEpisodeId = undefined;
         const target = this.playbackTargetId;

@@ -153,6 +153,7 @@
     "iosApp/iosApp/tvOS/Screens/Detail/TVDetailFactsSection.swift",
     "iosApp/iosApp/tvOS/Screens/Detail/TVDetailFocusScroll.swift",
     "iosApp/iosApp/tvOS/Screens/Detail/TVDetailHero.swift",
+    "iosApp/iosApp/tvOS/Screens/Detail/TVDetailPageScroller.swift",
     "iosApp/iosApp/tvOS/Screens/Detail/TVDetailScrollViewResolver.swift",
     "iosApp/iosApp/tvOS/Screens/Detail/TVEpisodeRail.swift",
     "iosApp/iosApp/tvOS/Screens/Detail/TVEpisodeRailFocusTrace.swift",

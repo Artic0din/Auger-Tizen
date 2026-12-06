@@ -9,6 +9,8 @@ import { defaultArtwork } from "./defaultArtwork.ts";
 import { orderedEpisodeSeasons } from "./episodeRail.ts";
 import { integerText } from "../i18n/numbers.ts";
 import { translate } from "../i18n/translate.ts";
+import { rangeCountText, railTitle } from "./episodeLabel.ts";
+import { stateIcon } from "./libraryStates.ts";
 
 /** "Specials" or "Season N" in the shown language, the name Apple gives a season that has no title of its own. */
 export function seasonName(seasonNumber: number): string {
@@ -38,7 +40,7 @@ function episodePlaceholders(): HTMLElement {
 }
 
 interface EpisodeView { content: HTMLElement[]; zones: Zone[] }
-const visits = new WeakMap<SeriesEpisodes, { context: ViewContext; episodes: readonly Episode[] | undefined; season: number | undefined; loading: boolean; failed: boolean; boundaryFailed: boolean; hidesImages: boolean; view: EpisodeView }>();
+const visits = new WeakMap<SeriesEpisodes, { context: ViewContext; labels: string | undefined; episodes: readonly Episode[] | undefined; season: number | undefined; loading: boolean; failed: boolean; boundaryFailed: boolean; hidesImages: boolean; view: EpisodeView }>();
 
 /** TVSeriesDetailView.swift:578-589: four pills hold the row; they show only while seasons load. */
 function seasonPlaceholders(loading: boolean): HTMLElement {
@@ -49,11 +51,12 @@ function seasonPlaceholders(loading: boolean): HTMLElement {
     return row;
 }
 
-export function seriesEpisodesView(state: SeriesEpisodes, context: ViewContext, focusEpisode?: (id: string) => void, currentEpisode?: string, blurEpisode?: (id: string) => void): { content: HTMLElement[]; zones: Zone[] } {
+/** `labels` is the series' `episode_labels`: "air_date" names its episodes by air date (silo-apple 5495cdfc TVEpisodeRail). */
+export function seriesEpisodesView(state: SeriesEpisodes, context: ViewContext, focusEpisode?: (id: string) => void, currentEpisode?: string, blurEpisode?: (id: string) => void, labels?: string): { content: HTMLElement[]; zones: Zone[] } {
     const previous = visits.get(state);
     const hidesImages = context.spoilers?.().hidesImages === true;
     // A hero repaint must not detach the episode receiving a pointer press or held Select.
-    if (previous !== undefined && previous.context.baseUrl === context.baseUrl && previous.episodes === state.railEpisodes && previous.season === state.seasonNumber && previous.loading === state.loading && previous.failed === state.failed && previous.boundaryFailed === state.boundaryFailed && previous.hidesImages === hidesImages) {
+    if (previous !== undefined && previous.context.baseUrl === context.baseUrl && previous.labels === labels && previous.episodes === state.railEpisodes && previous.season === state.seasonNumber && previous.loading === state.loading && previous.failed === state.failed && previous.boundaryFailed === state.boundaryFailed && previous.hidesImages === hidesImages) {
         for (const node of previous.view.content) { node.inert = false; node.removeAttribute("aria-hidden"); }
         for (const item of previous.view.zones[1]?.items ?? []) {
             if (item.key === currentEpisode) item.element.setAttribute("aria-current", "true"); else item.element.removeAttribute("aria-current");
@@ -81,7 +84,7 @@ export function seriesEpisodesView(state: SeriesEpisodes, context: ViewContext, 
     const content = [seasons.length === 0 ? seasonPlaceholders(state.loading) : previous?.view.content[0]?.classList.contains("details-season-chips") === true ? previous.view.content[0] : zoneNode("browse-row details-season-chips", seasons)];
     if (seasons.length > 0) content[0]!.dataset.scrollEntry = `season:${state.seasonNumber}`;
     const episodes = (state.railEpisodes ?? []).map(episode => {
-        const item = episodeCard(episode, context);
+        const item = episodeCard(episode, context, labels);
         if (episode.id === currentEpisode) item.element.setAttribute("aria-current", "true");
         item.element.addEventListener("focus", () => { state.entryEpisode = episode.id; delete row.dataset.scrollEntry; state.focus(episode.id); focusEpisode?.(episode.id); });
         item.element.addEventListener("blur", () => { state.blur(); blurEpisode?.(episode.id); });
@@ -118,22 +121,28 @@ export function seriesEpisodesView(state: SeriesEpisodes, context: ViewContext, 
     }
     content.push(section);
     const view: EpisodeView = { content, zones };
-    visits.set(state, { context, episodes: state.railEpisodes, season: state.seasonNumber, loading: state.loading, failed: state.failed, boundaryFailed: state.boundaryFailed, hidesImages, view });
+    visits.set(state, { context, labels, episodes: state.railEpisodes, season: state.seasonNumber, loading: state.loading, failed: state.failed, boundaryFailed: state.boundaryFailed, hidesImages, view });
     return view;
 }
 
-function episodeCard(episode: Episode, context: ViewContext): FocusItem {
+function episodeCard(episode: Episode, context: ViewContext, labels: string | undefined): FocusItem {
     const element = el("button", "browse-card skyline-continue");
     element.type = "button";
     element.tabIndex = -1;
     element.setAttribute("data-focus", episode.id);
     const art = artwork("browse-art browse-still", episode.stillUrl, context.baseUrl, defaultArtwork("tv"));
     if (hidesEpisodeListStill(episode, context.spoilers?.() ?? { hidesImages: false, hidesOverviews: false })) blurEpisodeStill(art);
-    const code = `S${String(episode.seasonNumber).padStart(2, "0")}E${String(episode.episodeNumber).padStart(2, "0")}`;
-    const name = episode.title.trim();
-    element.append(art, el("span", "browse-card-title", name === "" ? code : `${code} · ${name}`));
+    element.append(art, el("span", "browse-card-title", railTitle(episode, labels)));
     // EpisodeCardCaption.railMetadata joins with two spaces each side; CSS keeps them.
-    element.appendChild(el("span", "browse-card-subtitle details-episode-meta", [episodeAirDate(episode.airDate), episodeRuntime(episode.runtimeMinutes)].filter(Boolean).join("  ·  ")));
+    const metadata = el("span", "browse-card-subtitle details-episode-meta", [episodeAirDate(episode.airDate), episodeRuntime(episode.runtimeMinutes)].filter(Boolean).join("  ·  "));
+    // TVEpisodeRail EpisodeCardLabel (silo-apple 45978a13): a multi-episode video leads the line with "2 episodes" and a stack mark.
+    const count = rangeCountText(episode);
+    if (count !== undefined) {
+        const tag = el("span", "details-episode-range", count);
+        tag.prepend(stateIcon("square.stack", "details-episode-range-icon"));
+        metadata.prepend(tag);
+    }
+    element.appendChild(metadata);
     // TVEpisodeRail.swift:764-767: a watched still dims under black .35, beneath the badge and progress.
     if (episode.played) art.appendChild(el("span", "details-episode-dim"));
     const position = episode.positionSeconds, duration = episode.durationSeconds;
