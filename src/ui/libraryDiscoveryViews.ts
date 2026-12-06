@@ -66,7 +66,7 @@ export function discoveryView(route: LibraryRoute, state: DiscoveryState, handle
         ownedPage(page, translate(loadingCollections ? "library.loadingCollections" : "collections.empty"));
     } else if (state.mode === "Recommended" && state.data !== undefined) {
         rows.forEach(({ section }) => {
-            const row = homeView([], [section], handlers.context, {
+            const row = homeView([], [section], { ...handlers.context, libraryId: route.library.id }, {
                 expand: value => open(value.title, { kind: "section", id: value.id }),
                 search: handlers.openSearch,
                 library: library => handlers.push(newRoute({ kind: "library", library, pages: newPages() })),

@@ -2706,3 +2706,72 @@ journey("For You initial loading shows the Auger wordmark and spinner without ex
         return route(method, path, profile, body);
     };
 });
+
+/** The `library_id` each opened title's box set and collections reads sent, in order; null when absent. */
+const scopedReads = (tv: Tv): { box: (string | null)[]; collections: (string | null)[] } => {
+    const reads = tv.fake.requests.map(request => new URL(request.path, "https://fake.invalid")).filter(url => url.pathname.startsWith("/catalog/items/"));
+    const library = (suffix: string): (string | null)[] => reads.filter(url => url.pathname.endsWith(suffix)).map(url => url.searchParams.get("library_id"));
+    return { box: library("/box-set"), collections: library("/collections") };
+};
+
+// silo-apple 5afe0e711cbe8ef4ee2c8bad864a000b9d73896a (#1340): a row filtered to one library opens its titles there, as that
+// library's page does; a row naming no library, and the row's Explore all page, open them unscoped.
+journey("a single-library Home row opens its titles in that library; other rows and its full page stay Home's", async (tv, catalog) => {
+    const open = async (card: string, view: string): Promise<void> => {
+        await tv.page.locator(card).focus();
+        await tv.page.keyboard.press("Enter");
+        await tv.page.locator(`[data-view="${view}"]`).waitFor();
+    };
+    const settled = (count: number) => tv.eventually(async () => scopedReads(tv).box.length === count && scopedReads(tv).collections.length === count, `${count} title reads`);
+
+    await open('[data-section="hero/opaque"] [data-focus="movie:m0004"]', "item:movie:m0004");
+    await settled(1);
+    await tv.remote(10009);
+    await tv.page.locator('.browse[data-view="home"] [data-section="recent/12"]').waitFor();
+    await open('[data-section="recent/12"] [data-focus="movie:m0002"]', "item:movie:m0002");
+    await settled(2);
+    assert.deepEqual(scopedReads(tv), { box: [null, "12"], collections: [null, "12"] });
+
+    // Explore all keeps Home's scope: the section query sends no library (FakeHome refuses one), and its titles open unscoped.
+    await tv.remote(10009);
+    await tv.page.locator('.browse[data-view="home"] [data-section="recent/12"]').waitFor();
+    await tv.page.locator('[data-section="recent/12"] .skyline-explore').focus();
+    await tv.page.keyboard.press("Enter");
+    await tv.page.locator('[data-view="homeSection:recent/12"] .browse-card').first().waitFor();
+    assert.equal(catalog.queries.at(-1)?.library_id, undefined);
+    await open('[data-view="homeSection:recent/12"] [data-focus="movie:m0003"]', "item:movie:m0003");
+    await settled(3);
+    assert.deepEqual(scopedReads(tv), { box: [null, "12", null], collections: [null, "12", null] });
+}, catalog => {
+    catalog.searchCapabilities = { ...catalog.searchCapabilities, box_sets: true, item_collections: true };
+    const home = catalog.households.get("p-owner");
+    home?.sections.splice(1, 1, { ...home.sections[1]!, libraryId: "12" });
+});
+
+/** One synchronous run of Up presses from the focused element, each sent where focus then is, as a held remote key repeats; the data-focus key after each press and whether it sits in the top bar. */
+const upBurst = (tv: Tv, presses: number) => tv.page.evaluate(count => Array.from({ length: count }, (_, index) => {
+    const target = document.activeElement ?? document.body;
+    target.dispatchEvent(new KeyboardEvent("keydown", { keyCode: 38, repeat: index > 0, bubbles: true, cancelable: true }));
+    const focused = document.activeElement;
+    return { key: focused?.getAttribute("data-focus") ?? null, row: focused?.closest("[data-section]")?.getAttribute("data-section") ?? null, bar: focused?.closest(".browse-nav") !== null };
+}), presses);
+
+// silo-apple 198a3e90f6ba567e7aa85178f5900950ae3a0295 (#1276): on Apple TV a quick run of Up presses can outrun the rows a lazy stack
+// loads above, so Up from a row below the first reaches the top bar and the shell hands it back to the first row. Every Home row
+// zone exists before any key lands here, so each Up walks one row and only Up from the first row reaches the bar.
+journey("a fast run of Up from the last Home row walks row by row and reaches the top bar only from the first row", async tv => {
+    await tv.page.emulateMedia({ reducedMotion: "no-preference" });
+    const rows = await tv.page.locator('[data-view="home"] [data-section]').evaluateAll(nodes => nodes.map(node => node.getAttribute("data-section")));
+    assert.deepEqual(rows, ["hero/opaque", "recent/12", "because/opaque", "resume/opaque", "future/opaque", "for/you"]);
+    await tv.page.locator('[data-section="for/you"] [data-focus="movie:m0007"]').focus();
+    const homeReads = (): number => tv.fake.requests.filter(request => request.path.startsWith("/home/sections")).length;
+    const reads = homeReads();
+    const run = await upBurst(tv, rows.length);
+    assert.deepEqual(run.slice(0, -1).map(step => step.row), ["future/opaque", "resume/opaque", "because/opaque", "recent/12", "hero/opaque"]);
+    assert.ok(run.slice(0, -1).every(step => !step.bar), "no press below the first row reaches the bar");
+    assert.equal(run.at(-1)?.bar, true, "Up from the first row takes the bar");
+    // The bar is a native claim: Down returns to the first row without repainting Home or reading anything.
+    await tv.remote(40);
+    assert.equal(await tv.page.evaluate(() => document.activeElement?.closest("[data-section]")?.getAttribute("data-section")), "hero/opaque");
+    assert.equal(homeReads(), reads);
+});

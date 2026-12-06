@@ -509,7 +509,9 @@ export function homeView(libraries: readonly UserLibrary[], sections: readonly H
             if (collections.length > 0) addRow(section, rowTitle, collections, false);
             continue;
         }
-        const cards = cardItems(titles, { ...context, continueWatching: continuing, homeRow: section.sectionType, homeDismissals: handlers.dismisses === true, cardLayout: layout, homeCaptions: true, seriesYears: true, overlays: context.cardOverlays?.(), preview: (card) => context.preview?.(card, rowTitle, continuing, section.featured === true) });
+        // silo-apple 5afe0e71 TVSkylineSectionFeed.libraryId(of:): the page's library, else the one library the row names. Its Explore all page stays Home's.
+        const libraryId = context.libraryId ?? section.libraryId;
+        const cards = cardItems(titles, { ...context, ...(libraryId === undefined ? {} : { libraryId }), continueWatching: continuing, homeRow: section.sectionType, homeDismissals: handlers.dismisses === true, cardLayout: layout, homeCaptions: true, seriesYears: true, overlays: context.cardOverlays?.(), preview: (card) => context.preview?.(card, rowTitle, continuing, section.featured === true) });
         // A row of only books, podcasts or other media this client does not browse is left out.
         if (cards.length === 0) {
             continue;

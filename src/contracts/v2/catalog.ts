@@ -330,6 +330,8 @@ export interface HomeSection {
     readonly items: readonly Card[];
     /** The cards of a row of collections (`section_type` `collection_posters`), in the row's order; every other row has none. Older fakes may omit it. */
     readonly collections?: readonly SectionCollectionCard[] | undefined;
+    /** The one library the row's filter names, when the viewer can open it; its titles open in that library, as a library page's do (silo-apple ResolvedSection.libraryId). */
+    readonly libraryId?: string | undefined;
 }
 
 /** The section type of a row whose cards are collections rather than titles. */
@@ -429,6 +431,12 @@ export function titleArguments(value: unknown): Record<string, string> | undefin
     return entries.every(([, argument]) => typeof argument === "string") ? Object.fromEntries(entries) as Record<string, string> : undefined;
 }
 
+/** The API sends the id as a string; an integer is the same id. A malformed or non-positive one opens the row without a library rather than failing Home. */
+function libraryOf(value: unknown): { readonly libraryId?: string } {
+    const id = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : value;
+    return typeof id === "string" && /^[1-9]\d*$/.test(id) ? { libraryId: id } : {};
+}
+
 export function decodeHomeSections(value: unknown): HomeSection[] {
     const path = "home_sections";
     const obj = object(value, path);
@@ -451,6 +459,7 @@ export function decodeHomeSections(value: unknown): HomeSection[] {
             titleArgs: titleArguments(section.title_args),
             items: array(section, "items", sectionPath).map((card, cardIndex) => decodeCard(card, `${sectionPath}.items[${cardIndex}]`)),
             collections,
+            ...libraryOf(section.library_id),
         };
     });
 }
