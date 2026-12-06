@@ -8,7 +8,7 @@ import { translationMembers } from "./descriptionTranslation.ts";
 import { boolean, integer, nonEmptyString, object, optionalString, string, WireError } from "./wire.ts";
 import { decodeDetailExtras, type DetailExtras } from "./details.ts";
 import { decodeAudioTracks, type AudioTrackInfo } from "./playback.ts";
-import { compactVersionLabel, versionLabel, type PlaybackVariant } from "./versions.ts";
+import { compactVersionLabel, savedPositionIsInEdition, versionLabel, type PlaybackVariant } from "./versions.ts";
 import { decodeCatalogSubtitles, decodeSubtitlePreferences, type CatalogSubtitleTrack, type SubtitlePreferences } from "./preplaySubtitles.ts";
 
 type WireObject = ReturnType<typeof object>;
@@ -634,10 +634,12 @@ function decodePlaybackVariants(obj: WireObject, path: string): { playbackVarian
     return { playbackVariants: array(obj, "playback_variants", path).map((entry, index) => {
         const variantPath = `${path}.playback_variants[${index}]`;
         const variant = object(entry, variantPath);
-        const parts = array(variant, "parts", variantPath).map((part, partIndex) => {
+        const rawParts = variant.parts === undefined ? [] : array(variant, "parts", variantPath);
+        const parts = rawParts.map((part, partIndex) => {
             const partPath = `${variantPath}.parts[${partIndex}]`;
             const partObj = object(part, partPath);
-            return { index: integer(partObj, "part_index", partPath), fileIds: array(partObj, "versions", partPath).map((file, fileIndex) => string(object(file, `${partPath}.versions[${fileIndex}]`), "file_id", `${partPath}.versions[${fileIndex}]`)) };
+            const rawVersions = partObj.versions === undefined ? [] : array(partObj, "versions", partPath);
+            return { index: integer(partObj, "part_index", partPath), fileIds: rawVersions.map((file, fileIndex) => string(object(file, `${partPath}.versions[${fileIndex}]`), "file_id", `${partPath}.versions[${fileIndex}]`)) };
         });
         return { editionKey: optionalString(variant, "edition_key", variantPath), fileIds: parts.sort((a, b) => a.index - b.index).flatMap(part => part.fileIds) };
     }) };
@@ -711,12 +713,22 @@ export function decodeResumePosition(value: unknown, contentId: string, fileId: 
     const path = "watch";
     const obj = object(value, path);
     if (string(obj, "content_id", path) !== contentId || !["movie", "episode"].includes(string(obj, "type", path))) throw new WireError(path, "the requested movie or episode");
-    const versions = array(obj, "versions", path).map((entry) => object(entry, `${path}.versions`));
-    const file = versions.find((entry) => string(entry, "file_id", `${path}.versions`) === fileId);
+    const versions = array(obj, "versions", path).map((entry, index) => {
+        const versionPath = `${path}.versions[${index}]`;
+        const item = object(entry, versionPath);
+        return {
+            raw: item,
+            fileId: string(item, "file_id", versionPath),
+            editionKey: optionalString(item, "edition_key", versionPath),
+        };
+    });
+    const file = versions.find((entry) => entry.fileId === fileId);
     if (file === undefined) throw new WireError(`${path}.versions`, "the requested file");
     const watch = decodeWatch(obj.user_data, `${path}.user_data`);
-    const position = watch?.positionSeconds;
-    const duration = integer(file, "duration_seconds", `${path}.versions`);
+    const { playbackVariants } = decodePlaybackVariants(obj, path);
+    const sameCut = savedPositionIsInEdition(file, versions, watch?.lastFileId, watch?.lastEditionKey, playbackVariants);
+    const position = sameCut ? watch?.positionSeconds : undefined;
+    const duration = integer(file.raw, "duration_seconds", `${path}.versions`);
     if ((position !== undefined && (position < 0 || position > 31536000)) || duration < 0) throw new WireError(path, "nonnegative source seconds");
     return { position, duration };
 }

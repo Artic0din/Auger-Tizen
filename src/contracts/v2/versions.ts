@@ -52,6 +52,16 @@ function resolutionRank(value: string | undefined): number {
     return 0;
 }
 
+/** Legacy 4K-top rank kept for `startVersion` (Next Up, On Deck, shuffle) so 8K does not silently displace 4K there. */
+function startResolutionRank(value: string | undefined): number {
+    const text = value?.toLowerCase() ?? "";
+    if (text.includes("2160") || text.includes("4k")) return 4;
+    if (text.includes("1080")) return 3;
+    if (text.includes("720")) return 2;
+    if (text.includes("480")) return 1;
+    return 0;
+}
+
 /** The stored quality as a cap, or undefined when it caps nothing (Auto, 4K and unknown ids). */
 function capQuality(stored: string | undefined): string | undefined {
     const lowered = (stored ?? "").trim().toLowerCase();
@@ -69,10 +79,10 @@ function startCap(stored: string | undefined): string | undefined {
 }
 
 function score(version: RankedVersion, cap: string | undefined): number {
-    const rank = resolutionRank(version.resolution);
+    const rank = startResolutionRank(version.resolution);
     let total = rank * RANK_WEIGHT;
     if (cap !== undefined) {
-        const capRank = resolutionRank(cap);
+        const capRank = startResolutionRank(cap);
         if (rank > 0 && rank <= capRank) total += CAP_BONUS;
         else if (rank > capRank) total -= OVER_CAP_PENALTY;
     }
@@ -104,26 +114,45 @@ function editionId(key: string | undefined): string {
  * `versions` lists. Within a cut the files keep their `versions` order.
  */
 export function editions<T extends RankedVersion>(versions: readonly T[], variants?: readonly PlaybackVariant[]): { readonly id: string; readonly versions: readonly T[] }[] {
-    const groups = new Map<string, T[]>();
+    const byId = new Map<string, { readonly version: T; readonly index: number }>();
+    versions.forEach((version, index) => { if (!byId.has(version.fileId)) byId.set(version.fileId, { version, index }); });
+    const groups = new Map<string, { readonly files: T[]; readonly seen: Set<string> }>();
+    const placed = new Set<string>();
+    const explicitCuts = new Set<string>();
     const add = (id: string, version: T): void => {
-        const group = groups.get(id) ?? [];
-        if (!groups.has(id)) groups.set(id, group);
-        if (!group.some(file => file.fileId === version.fileId)) group.push(version);
+        let group = groups.get(id);
+        if (group === undefined) { group = { files: [], seen: new Set() }; groups.set(id, group); }
+        if (!group.seen.has(version.fileId)) { group.seen.add(version.fileId); group.files.push(version); }
+        placed.add(version.fileId);
     };
+    const byEdition = new Map<string, T[]>();
+    for (const version of versions) {
+        const id = editionId(version.editionKey);
+        const list = byEdition.get(id);
+        if (list === undefined) byEdition.set(id, [version]); else list.push(version);
+    }
     for (const variant of variants ?? []) {
         const id = editionId(variant.editionKey);
         if (variant.fileIds.length > 0) {
+            explicitCuts.add(id);
             for (const fileId of variant.fileIds) {
-                const version = versions.find(file => file.fileId === fileId);
-                if (version !== undefined) add(id, version);
+                const entry = byId.get(fileId);
+                if (entry !== undefined) add(id, entry.version);
             }
-        } else {
-            for (const version of versions) if (editionId(version.editionKey) === id) add(id, version);
+        } else if (!explicitCuts.has(id)) {
+            for (const version of byEdition.get(id) ?? []) {
+                if (!placed.has(version.fileId)) add(id, version);
+            }
         }
     }
-    for (const version of versions) add(editionId(version.editionKey), version);
-    const order = (version: T): number => versions.findIndex(file => file.fileId === version.fileId);
-    return [...groups].map(([id, files]) => ({ id, versions: files.slice().sort((a, b) => order(a) - order(b)) }));
+    for (const version of versions) {
+        const id = editionId(version.editionKey);
+        if (!placed.has(version.fileId) && !explicitCuts.has(id)) add(id, version);
+    }
+    return [...groups].map(([id, group]) => ({
+        id,
+        versions: group.files.slice().sort((a, b) => (byId.get(a.fileId)?.index ?? 0) - (byId.get(b.fileId)?.index ?? 0)),
+    }));
 }
 
 /**
@@ -154,7 +183,7 @@ export function displayVersion<T extends RankedVersion>(versions: readonly T[], 
     const cuts = editions(versions, context.variants);
     const lastCut = context.lastEditionKey === undefined ? undefined : cuts.find(cut => cut.id === editionId(context.lastEditionKey));
     const current = lastCut ?? cuts[0];
-    const cap = resolutionRank(capQuality(preferredQuality));
+    const cap = resolutionRank(startCap(preferredQuality));
     return current === undefined ? undefined : autoFile(current.versions, cap > 0 ? cap : undefined);
 }
 
@@ -163,9 +192,9 @@ export function displayVersion<T extends RankedVersion>(versions: readonly T[], 
  * `DetailVersionSelection.savedPositionIsInEdition`). True when either side is unknown; a last-played cut
  * the listed versions don't hold is another cut.
  */
-export function savedPositionIsInEdition<T extends RankedVersion>(file: T | undefined, versions: readonly T[], lastFileId: string | undefined, lastEditionKey: string | undefined): boolean {
+export function savedPositionIsInEdition<T extends RankedVersion>(file: T | undefined, versions: readonly T[], lastFileId: string | undefined, lastEditionKey: string | undefined, variants?: readonly PlaybackVariant[]): boolean {
     if (file === undefined) return true;
-    const cuts = editions(versions);
+    const cuts = editions(versions, variants);
     const played = cuts.find(cut => cut.versions.some(version => version.fileId === lastFileId))
         ?? (lastEditionKey === undefined ? undefined : cuts.find(cut => cut.id === editionId(lastEditionKey)));
     if (played === undefined) return lastEditionKey === undefined;
@@ -179,8 +208,8 @@ export function savedPositionIsInEdition<T extends RankedVersion>(file: T | unde
  */
 export function startVersion<T extends RankedVersion>(versions: readonly T[], lastFileId: string | undefined, preferredQuality: string | undefined): T | undefined {
     const cap = startCap(preferredQuality);
-    const capRank = resolutionRank(cap);
-    const fitting = cap === undefined ? [] : versions.filter(version => resolutionRank(version.resolution) > 0 && resolutionRank(version.resolution) <= capRank);
+    const capRank = startResolutionRank(cap);
+    const fitting = cap === undefined ? [] : versions.filter(version => startResolutionRank(version.resolution) > 0 && startResolutionRank(version.resolution) <= capRank);
     if (fitting.length > 0) return highestScoring(fitting, cap);
     return (lastFileId === undefined ? undefined : versions.find(version => version.fileId === lastFileId)) ?? highestScoring(versions, cap);
 }

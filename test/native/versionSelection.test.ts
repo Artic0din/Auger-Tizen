@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decodeItemDetail } from "../../src/contracts/v2/catalog.ts";
+import { decodeItemDetail, decodeResumePosition } from "../../src/contracts/v2/catalog.ts";
 import { compactVersionLabel, displayVersion, editions, savedPositionIsInEdition, startVersion, versionLabel, type PlaybackVariant, type RankedVersion } from "../../src/contracts/v2/versions.ts";
 import { playChoices } from "../../src/ui/browseModel.ts";
 import { DetailsState } from "../../src/ui/detailsState.ts";
@@ -481,4 +481,53 @@ test("a started pick ranks files with no resolution below capped ones and keeps 
     assert.equal(started(files(undefined, "720p"), undefined, "1080p"), "b");
     assert.equal(started(files("1080p", "1080p"), undefined, "1080p"), "a");
     assert.equal(started([], undefined, "1080p"), undefined);
+});
+
+test("4K cap caps 8K in Details while startVersion keeps 4K over 8K on Auto", () => {
+    assert.equal(best(files("4320p", "2160p", "1080p"), { quality: "4k" }), "b");
+    assert.equal(best(files("8K", "2160p", "1080p"), { quality: "2160p" }), "b");
+    assert.equal(started(files("4320p", "2160p", "1080p"), undefined, "auto"), "b");
+    assert.equal(started(files("2160p", "4320p"), undefined, undefined), "a");
+});
+
+test("editions honors non-empty playback_variants lists without duplicating or re-adding omitted files", () => {
+    const versions: RankedVersion[] = [
+        { fileId: "a", resolution: "2160p", editionKey: "theatrical" },
+        { fileId: "b", resolution: "1080p", editionKey: "theatrical" },
+        { fileId: "c", resolution: "1080p" },
+    ];
+    const variants: PlaybackVariant[] = [{ editionKey: "theatrical", fileIds: ["a", "c"] }];
+    assert.deepEqual(editions(versions, variants).map(cut => [cut.id, cut.versions.map(v => v.fileId)]), [
+        ["theatrical", ["a", "c"]],
+    ]);
+    assert.equal(savedPositionIsInEdition(versions[0], versions, "c", undefined, variants), true);
+    const splitVariants: PlaybackVariant[] = [
+        { editionKey: "theatrical", fileIds: ["a"] },
+        { editionKey: "extended", fileIds: ["c"] },
+    ];
+    assert.equal(savedPositionIsInEdition(versions[0], versions, "c", undefined, splitVariants), false);
+});
+
+test("decodeResumePosition drops another cut's saved position and decodePlaybackVariants handles omitted arrays", () => {
+    const watch = {
+        content_id: "movie:1",
+        type: "movie",
+        versions: [
+            { file_id: "dc", duration_seconds: 7000, edition_key: "directors_cut" },
+            { file_id: "th", duration_seconds: 7000, edition_key: "theatrical" },
+        ],
+        user_data: { played: false, position_seconds: 900, last_file_id: "th" },
+    };
+    assert.deepEqual(decodeResumePosition(watch, "movie:1", "th"), { position: 900, duration: 7000 });
+    assert.deepEqual(decodeResumePosition(watch, "movie:1", "dc"), { position: undefined, duration: 7000 });
+
+    const detail = decodeItemDetail({
+        ...base,
+        versions: [{ file_id: "a", duration: 100 }],
+        playback_variants: [{ variant_id: "default", edition_key: "theatrical" }, { variant_id: "p", parts: [{ part_index: 1 }] }],
+    });
+    assert.deepEqual(detail.playbackVariants, [
+        { editionKey: "theatrical", fileIds: [] },
+        { editionKey: undefined, fileIds: [] },
+    ]);
 });

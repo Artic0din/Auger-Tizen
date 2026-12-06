@@ -235,7 +235,7 @@ export function playChoices(detail: ItemDetail, selectedFileId?: string, preferr
         ...startTrackHints(file),
     };
     // A position saved on another cut means nothing here, so the file starts from the beginning.
-    const start = savedPositionIsInEdition(file, detail.versions, lastFileId, detail.watch?.lastEditionKey) ? resumeSeconds(detail.watch?.positionSeconds, duration) : undefined;
+    const start = savedPositionIsInEdition(file, detail.versions, lastFileId, detail.watch?.lastEditionKey, detail.playbackVariants) ? resumeSeconds(detail.watch?.positionSeconds, duration) : undefined;
     return {
         resume: start === undefined ? undefined : { ...base, startSeconds: start },
         fromStart: { ...base, startSeconds: 0 },
