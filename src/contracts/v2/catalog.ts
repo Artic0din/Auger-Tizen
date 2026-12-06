@@ -421,7 +421,7 @@ export function titleArguments(value: unknown): Record<string, string> | undefin
 
 /** The API sends the id as a string; an integer is the same id. A malformed or non-positive one opens the row without a library rather than failing Home. */
 function libraryOf(value: unknown): { readonly libraryId?: string } {
-    const id = typeof value === "number" && Number.isInteger(value) ? String(value) : value;
+    const id = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : value;
     return typeof id === "string" && /^[1-9]\d*$/.test(id) ? { libraryId: id } : {};
 }
 
