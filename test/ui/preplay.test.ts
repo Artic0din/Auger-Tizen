@@ -25,7 +25,7 @@ let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser.close(); });
 
-async function details(tv: Tv): Promise<void> {
+async function details(tv: Tv, ready = '[data-focus="resume"]'): Promise<void> {
     await tv.page.fill("#signin-address", "silo.example.test");
     await tv.page.getByRole("button", { name: "Connect", exact: true }).click();
     await tv.page.locator('[data-screen="code"]').waitFor();
@@ -38,10 +38,10 @@ async function details(tv: Tv): Promise<void> {
     await tv.page.locator('[data-focus="profile:p-owner"]').click();
     await tv.page.locator('[data-focus="ask-every-launch"]').click();
     await tv.page.locator('[data-section="recently_added"] [data-focus="movie:m0001"]').first().click();
-    await tv.page.locator('[data-focus="resume"]').waitFor();
+    await tv.page.locator(ready).waitFor();
 }
 
-function preplay(name: string, body: (tv: Tv, catalog: FakeDetails, playback: FakePlayback) => Promise<void>, production = true, reduced = false, configure?: (catalog: FakeDetails) => void): void {
+function preplay(name: string, body: (tv: Tv, catalog: FakeDetails, playback: FakePlayback) => Promise<void>, production = true, reduced = false, configure?: (catalog: FakeDetails) => void, ready?: string): void {
     test(name, async () => {
         const tv = await openTv(browser, { app: "application", production });
         const catalog = new AudioPreferenceDetails();
@@ -51,7 +51,7 @@ function preplay(name: string, body: (tv: Tv, catalog: FakeDetails, playback: Fa
         const playback = new FakePlayback(tv.fake);
         playback.items.set("movie:m0001", ["42", "43"]);
         playback.automaticAudioIndex = 2;
-        try { await tv.page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" }); await details(tv); await body(tv, catalog, playback); assert.deepEqual(tv.console, []); }
+        try { await tv.page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" }); await details(tv, ready); await body(tv, catalog, playback); assert.deepEqual(tv.console, []); }
         finally { await tv.page.context().close(); }
     });
 }
@@ -656,6 +656,41 @@ preplay("Auto keeps initial selectors omitted and resolves subtitles before adop
     await tv.page.getByRole("button", { name: "Playback Menu", exact: true }).click();
     assert.equal(await tv.page.locator('[data-focus="file:42:audio:2"]').getAttribute("aria-pressed"), "true");
 });
+
+// silo-apple PlaybackSessionBridge.startAudioTrackIndex at d06d51e58b2ac1616a19f704de9b0baf11119030.
+function withMovie(catalog: FakeDetails, edit: (body: Record<string, unknown>) => Record<string, unknown>): void {
+    const route = catalog.route.bind(catalog);
+    catalog.route = (...args) => {
+        const reply = route(...args);
+        return args[0] === "GET" && args[1].startsWith("/catalog/items/movie%3Am0001") && reply?.status === 200 ? { ...reply, body: edit(object(reply.body, "item_detail")) } : reply;
+    };
+}
+
+preplay("Play leaves the server-resolved audio track to the server", async (tv) => {
+    await tv.page.locator('[data-focus="audio"]').waitFor();
+    assert.match(await tv.page.locator('[data-track-summary="audio"]').textContent() ?? "", /Japanese/, "the selector shows the server's track");
+    await tv.page.locator('[data-focus="resume"]').click();
+    await prepare(tv);
+    const body = starts(tv)[0]?.body;
+    assert.equal(body?.file_id, "42");
+    for (const field of ["audio_track_id", "audio_track_index"]) assert.equal(Object.prototype.hasOwnProperty.call(body, field), false, field);
+}, true, false, catalog => withMovie(catalog, body => ({
+    ...body,
+    versions: (body.versions as Record<string, unknown>[]).map(file => ({ ...file, effective_audio_track_index: 1, audio_tracks: [{ default: true, language: "en", codec: "aac" }, { default: false, language: "ja", codec: "aac" }] })),
+})));
+
+preplay("Play starts a position saved on another cut from the beginning", async (tv) => {
+    assert.equal(await tv.page.locator('[data-focus="resume"]').count(), 0, "Details offers Play, not Resume");
+    await tv.page.locator('[data-focus="play"]').click();
+    await tv.eventually(async () => starts(tv).length > 0, "start POST");
+    assert.equal(starts(tv)[0]?.body?.file_id, "42");
+    assert.equal(starts(tv)[0]?.body?.start_position, 0);
+    assert.equal(tv.fake.requests.filter(request => request.path.startsWith("/watch/")).length, 0, "a fresh position is never read for another cut's save");
+}, true, false, catalog => withMovie(catalog, body => ({
+    ...body,
+    versions: (body.versions as Record<string, unknown>[]).filter(file => file.file_id === "42").map(file => ({ ...file, edition_key: "directors_cut" })),
+    user_data: { played: false, position_seconds: 1200.5, last_file_id: "56", last_edition_key: "theatrical" },
+})), '[data-focus="play"]:not([aria-disabled="true"])');
 
 preplay("version change clears old audio, pins the new file and allows a fresh explicit pick", async (tv) => {
     await tv.page.locator('[data-focus="audio"]').click();
