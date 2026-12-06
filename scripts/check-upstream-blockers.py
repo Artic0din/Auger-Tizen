@@ -8,14 +8,16 @@ Usage: python3 scripts/check-upstream-blockers.py
 - #1034 waits for Silo-Server/silo-translations#233 to close.
 
 Prints a Markdown summary with an explicit line for each blocker that has cleared. Exits 1 when an
-upstream source could not be read, otherwise 0. GITHUB_TOKEN or GH_TOKEN, when set, is sent to the
-GitHub API to avoid its anonymous rate limit.
+upstream source could not be read, otherwise 0. Uses GITHUB_TOKEN, GH_TOKEN, or `gh auth token` when
+available to avoid GitHub's anonymous rate limit.
 """
 
+import functools
 import http.client
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -30,10 +32,35 @@ ISSUE_BLOCKERS = (
 )
 
 
+@functools.lru_cache(maxsize=1)
+def _gh_auth_token():
+    try:
+        result = subprocess.run(
+            ["gh", "auth", "token"],
+            check=False,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip() or None
+
+
+def resolve_token():
+    token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+    if token:
+        return token
+    return _gh_auth_token()
+
+
 def fetch(path, raw=False):
     headers = {"User-Agent": "auger-upstream-blockers",
                "Accept": "application/vnd.github.raw" if raw else "application/vnd.github+json"}
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    token = resolve_token()
     if token:
         headers["Authorization"] = f"Bearer {token}"
     with urllib.request.urlopen(urllib.request.Request(API + path, headers=headers), timeout=60) as response:

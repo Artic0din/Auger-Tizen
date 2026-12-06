@@ -100,9 +100,25 @@ class FetchTest(unittest.TestCase):
         response = mock.MagicMock()
         response.__enter__.return_value = io.BytesIO(b'{"state": "open"}')
         with mock.patch.dict(blockers.os.environ, {}, clear=True), \
+                mock.patch.object(blockers, "resolve_token", return_value=None), \
                 mock.patch.object(blockers.urllib.request, "urlopen", return_value=response) as urlopen:
             blockers.fetch("/repos/a/b/issues/1")
         self.assertIsNone(urlopen.call_args.args[0].get_header("Authorization"))
+
+    def test_gh_auth_token_fallback_is_used_when_env_unset(self):
+        blockers._gh_auth_token.cache_clear()
+        completed = mock.Mock(returncode=0, stdout="gh-cli-token\n")
+        with mock.patch.dict(blockers.os.environ, {}, clear=True), \
+                mock.patch.object(blockers.subprocess, "run", return_value=completed) as run:
+            self.assertEqual("gh-cli-token", blockers.resolve_token())
+            self.assertEqual("gh-cli-token", blockers.resolve_token())
+        run.assert_called_once()
+
+    def test_missing_gh_cli_falls_back_cleanly(self):
+        blockers._gh_auth_token.cache_clear()
+        with mock.patch.dict(blockers.os.environ, {}, clear=True), \
+                mock.patch.object(blockers.subprocess, "run", side_effect=FileNotFoundError):
+            self.assertIsNone(blockers.resolve_token())
 
 
 class MainTest(unittest.TestCase):
