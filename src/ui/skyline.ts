@@ -923,14 +923,21 @@ export class Skyline {
     }
 
     /** `panelTransitionAnchorX` (TVMainTabView.swift:683-694): the panel grows from under its anchor's centre, at its top edge. */
-    private anchorOrigin(anchor: HTMLElement): void {
-        const rect = anchor.getBoundingClientRect();
+    private anchorOrigin(anchor: HTMLElement | DOMRect, leftPx?: number, widthPx?: number): void {
+        const rect = anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor;
         // offsetLeft is the untransformed position, so the 0.96 start frame does not skew it.
-        this.panelOrigin = Math.min(Math.max(rect.left + rect.width / 2 - this.selector.offsetLeft, 0), this.selector.offsetWidth);
+        const panelLeft = leftPx ?? this.selector.offsetLeft;
+        const panelWidth = widthPx ?? this.selector.offsetWidth;
+        this.panelOrigin = Math.min(Math.max(rect.left + rect.width / 2 - panelLeft, 0), panelWidth);
         this.selector.style.transformOrigin = `${this.panelOrigin}px 0px`;
     }
 
     private close(fade = true): void {
+        if (this.selector.hidden && this.flyout.hidden && this.scrim.hidden && this.panelAnchor === undefined && !this.profileOpen && !this.confirmation && this.panel.length === 0) {
+            this.cancelDwell();
+            this.cancelFlyout();
+            return;
+        }
         if (fade) this.leave();
         this.cancelDwell();
         this.cancelFlyout();
@@ -975,7 +982,9 @@ export class Skyline {
         this.nav.classList.toggle("skyline-muted", !open && !this.nav.contains(document.activeElement));
         const anchor = this.panelAnchor;
         for (const item of this.items) {
-            if (item.element.hasAttribute("aria-haspopup")) item.element.setAttribute("aria-expanded", String(open && item.key === anchor));
+            if (!item.element.hasAttribute("aria-haspopup")) continue;
+            const expanded = String(open && item.key === anchor);
+            if (item.element.getAttribute("aria-expanded") !== expanded) item.element.setAttribute("aria-expanded", expanded);
         }
     }
 
@@ -1005,7 +1014,9 @@ export class Skyline {
             }
             return;
         }
-        for (const tab of this.items) tab.element.removeAttribute("data-selection-motion");
+        for (const tab of this.items) {
+            if (tab.element.hasAttribute("data-selection-motion")) tab.element.removeAttribute("data-selection-motion");
+        }
         const dismissed = !this.selector.hidden;
         this.close();
         if (dismissed) {
@@ -1093,13 +1104,15 @@ export class Skyline {
                 return row;
             }) : this.modeItems(single, type);
         }
-        this.renderPanel();
-        this.selector.hidden = false;
-        this.selector.setAttribute("aria-label", spoken);
         const anchor = item.element.getBoundingClientRect();
-        this.selector.style.left = `${Math.max(88, Math.min(1372, anchor.left + anchor.width / 2 - 230))}px`;
+        const leftPx = Math.round(Math.max(88, Math.min(1372, anchor.left + anchor.width / 2 - 230)));
+        this.renderPanel();
+        this.selector.style.left = `${leftPx}px`;
         this.selector.style.right = "auto";
-        this.anchorOrigin(item.element);
+        // `.skyline-selector` has width 460px + 14px padding (488px) except `for_you` which sets `box-sizing: border-box` (460px).
+        this.anchorOrigin(anchor, leftPx, item.key === "for_you" ? 460 : 488);
+        this.selector.setAttribute("aria-label", spoken);
+        this.selector.hidden = false;
         this.updateChrome();
         this.refresh();
     }
