@@ -19,6 +19,16 @@ Configured in GitHub (`Settings > Rules > Rulesets > main`, outside Git). Requir
 
 `scripts/pr-gate.py` additionally requires each individual build/UI shard job and `Kody Code Review`, plus zero unresolved review threads.
 
+### Kody provider outages
+
+When Kody's model provider is out of quota or unreachable, `Kody Code Review` fails without reviewing. `python3 scripts/pr-gate.py --allow-kody-outage <number>` then prints `READY <head> (kody-outage-bypass)` only when all of these hold:
+
+- `Kody Code Review` is the only failing check, with conclusion `FAILURE`.
+- The latest comment from `plaintext-review` (Kody) was posted after that run started and contains `usage limit is reached`, `Transient error reaching the provider`, or `Code Review Could Not Complete`.
+- Every other check passes and no review thread is unresolved.
+
+A Kody failure with any other latest comment still fails. Without the flag the gate is unchanged. The bypass replaces Kody, not review: run an independent review before merging.
+
 ## Safely renaming a required check
 
 Changing a job `name:` that the `main` ruleset requires will block the rename PR and open PRs unless coordinated across the workflow, the GitHub ruleset, and `REQUIRED_CHECKS` in `scripts/pr-gate.py`:

@@ -2702,6 +2702,7 @@ async function autoplayRig(enabled: boolean, promptSeconds?: number, spoilers?: 
     const settings = new FakeSettings(r.h.fake);
     settings.overrides.set("playback.auto_play_next", enabled);
     const contract = fixture("settings_contract_ok");
+    contract.revision = settings.revision;
     assert.ok(Array.isArray(contract.definitions));
     if (promptSeconds !== undefined) {
         contract.definitions.push({ key: "playback.next_up_prompt_seconds", introduced_in: 1, persistence: "remote", allowed_scopes: ["profile", "profile_device"], resolution_order: ["profile_device", "profile", "default"], value_schema: { type: "integer", minimum: 0, maximum: 120 }, default_value: 30 });
