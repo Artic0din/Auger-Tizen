@@ -18,11 +18,14 @@ export const LIVE = "NEEDS-LIVE-PLAYBACK";
 const PROBE_EXPRESSION = "JSON.stringify(window.__augerHardwareProbe.run())";
 const CDP_TIMEOUT_MS = 10000;
 
-/** Strip anything that could identify a server, network or credential from text read off the TV. */
+/** Strip anything that could identify a server, network, local path or credential from text read off the TV. */
 export function sanitize(text) {
     return String(text)
         .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[url]")
+        .replace(/(?:[A-Za-z]:\\|\/(?:Users|home|tmp|var|etc|opt|private)\/)[^\s'",)]+/g, "[path]")
+        .replace(/\[?[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7}\]?(?::\d+)?/g, "[address]")
         .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, "[address]")
+        .replace(/\b(?:[a-zA-Z0-9-]+\.)+(?:local|lan|home|internal|arpa|com|net|org|io|dev|tv|app|co|au)(?::\d+)?\b/gi, "[host]")
         .replace(/\b[A-Za-z0-9_-]{24,}\b/g, "[redacted]")
         .slice(0, 80);
 }
@@ -67,7 +70,7 @@ export function evaluate(report) {
     add(14, "Tizen 8.0+ hardware", major !== null && major >= 8 ? PASS : BLOCKED,
         major === null ? "Tizen version not reported" : `Tizen ${sanitize(report.device.tizenVersion)}`);
 
-    const syncMethods = ["play", "pause", "seekTo", "getCurrentTime", "setSpeed"];
+    const syncMethods = ["play", "pause", "seekTo", "getCurrentTime"];
     add(54, "AVPlay sync controls for Watch Together", hasMethods(report, syncMethods) ? LIVE : BLOCKED,
         hasMethods(report, syncMethods) ? "sync controls present; synchronized playback needs a live party" : missingMethods(report, syncMethods));
 
@@ -85,13 +88,23 @@ export function evaluate(report) {
         voiceApis.length > 0 ? voiceApis.join(", ") : "no voice API exposed to web apps");
 
     const yt = report.youtubeHandoff;
-    const ytReady = yt.installed === true && yt.launchAppControlApiPresent === true;
+    const ytApiReady = yt.installed === true && yt.launchAppControlApiPresent === true;
+    let ytVerdict = BLOCKED;
     let ytEvidence;
-    if (ytReady) ytEvidence = "YouTube installed and launchAppControl present; release build lacks the launch privilege";
-    else if (yt.error !== undefined) ytEvidence = "YouTube lookup threw";
-    else if (yt.installed !== true) ytEvidence = "YouTube app not installed";
-    else ytEvidence = "launchAppControl unavailable";
-    add(1072, "YouTube app handoff", ytReady ? PASS : BLOCKED, ytEvidence);
+    if (ytApiReady && yt.launchPrivilegeDeclaredInRelease === true) {
+        ytVerdict = LIVE;
+        ytEvidence = "YouTube installed and launchAppControl present; cold/warm launch needs live probeYouTube() check";
+    } else if (ytApiReady) {
+        ytVerdict = LIVE;
+        ytEvidence = "YouTube installed and launchAppControl present; release build lacks launch privilege, needs diagnostic build live test";
+    } else if (yt.error !== undefined) {
+        ytEvidence = "YouTube lookup threw";
+    } else if (yt.installed !== true) {
+        ytEvidence = "YouTube app not installed";
+    } else {
+        ytEvidence = "launchAppControl unavailable";
+    }
+    add(1072, "YouTube app handoff", ytVerdict, ytEvidence);
 
     const secondaryMethods = ["setSilentSubtitle", "getCurrentTime"];
     add(1077, "Secondary subtitles beside AVPlay tracks", hasMethods(report, secondaryMethods) ? LIVE : BLOCKED,
@@ -132,15 +145,33 @@ export async function readReportOverCdp(endpoint, { fetchImpl = globalThis.fetch
     const base = new URL(endpoint);
     if (base.protocol !== "http:" && base.protocol !== "https:") throw new Error("--cdp must be an http(s) DevTools endpoint");
     if (typeof WebSocketImpl !== "function") throw new Error("this Node has no WebSocket; use Node 22 or later");
-    const response = await fetchImpl(new URL("/json", base));
-    if (!response.ok) throw new Error(`DevTools endpoint answered HTTP ${response.status}`);
-    const targets = await response.json();
+    const controller = new AbortController();
+    let fetchTimer;
+    let targets;
+    try {
+        targets = await Promise.race([
+            (async () => {
+                const response = await fetchImpl(new URL("/json", base), { signal: controller.signal });
+                if (!response.ok) throw new Error(`DevTools endpoint answered HTTP ${response.status}`);
+                return await response.json();
+            })(),
+            new Promise((_, reject) => {
+                fetchTimer = setTimeout(() => {
+                    controller.abort();
+                    reject(new Error("DevTools endpoint did not answer in time"));
+                }, timeoutMs);
+            }),
+        ]);
+    } finally {
+        clearTimeout(fetchTimer);
+    }
     const page = Array.isArray(targets) ? targets.find((t) => t?.type === "page" && typeof t.webSocketDebuggerUrl === "string") : undefined;
     if (page === undefined) throw new Error("no inspectable page; is Auger open on the TV?");
     // The TV reports its own address; reach the page through the forwarded host:port instead.
     const socketUrl = new URL(page.webSocketDebuggerUrl);
-    socketUrl.host = base.host;
     socketUrl.protocol = base.protocol === "https:" ? "wss:" : "ws:";
+    socketUrl.hostname = base.hostname;
+    socketUrl.port = base.port;
 
     const socket = new WebSocketImpl(socketUrl.href);
     try {
@@ -194,9 +225,18 @@ export async function main(argv, { stdout = process.stdout, stderr = process.std
     }
     let report;
     try {
-        report = options.input !== null
-            ? JSON.parse(await readFile(options.input, "utf8"))
-            : await readReport(options.cdp);
+        if (options.input !== null) {
+            let raw;
+            try {
+                raw = await readFile(options.input, "utf8");
+            } catch (readError) {
+                const code = readError && typeof readError === "object" && "code" in readError ? String(readError.code) : "read error";
+                throw new Error(`could not read input report (${code})`);
+            }
+            report = JSON.parse(raw);
+        } else {
+            report = await readReport(options.cdp);
+        }
         stdout.write(`${options.json ? json(report) : markdown(report)}\n`);
         return 0;
     } catch (error) {

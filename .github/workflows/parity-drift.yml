@@ -35,6 +35,9 @@ jobs:
       - name: Compare upstream with the snapshot
         run: python3 scripts/parity-drift.py check --report "${RUNNER_TEMP}/drift.md"
 
+      - name: Check tracked upstream blockers
+        run: python3 scripts/check-upstream-blockers.py >> "${GITHUB_STEP_SUMMARY}" || true
+
       - name: Open, update or close the drift issue
         run: |
           existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "\"${TITLE}\" in:title" \

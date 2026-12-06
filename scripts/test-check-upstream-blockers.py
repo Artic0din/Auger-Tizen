@@ -12,8 +12,9 @@ assert spec is not None and spec.loader is not None
 blockers = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blockers)
 
-NO_MUSIC = {"paths": {"/api/v2/libraries": {}, "/api/v2/musicals-guide": {}, "/api/v2/items/{id}": {}}}
-WITH_MUSIC = {"paths": {"/api/v2/libraries": {}, "/api/v2/music/albums": {}, "/api/v2/music": {}}}
+NO_MUSIC = {"paths": {"/api/v2/libraries": {"get": {}}, "/api/v2/musicals-guide": {"get": {}}, "/api/v2/items/{id}": {"get": {}}}}
+EMPTY_MUSIC = {"paths": {"/api/v2/music": {}, "/api/v2/music/albums": {"parameters": []}}}
+WITH_MUSIC = {"paths": {"/api/v2/libraries": {"get": {}}, "/api/v2/music/albums": {"get": {}}, "/api/v2/music": {"get": {}}}}
 
 
 def fake(openapi=NO_MUSIC, issues=None, fail=None):
@@ -51,8 +52,9 @@ class CollectTest(unittest.TestCase):
         self.assertIn("- UNBLOCKED #56: silo-server API v2 `/music` routes is 2 `/music` route(s), first `/api/v2/music`.",
                       blockers.report(rows))
 
-    def test_a_route_that_only_starts_with_music_does_not_count(self):
+    def test_a_route_that_only_starts_with_music_or_has_no_operation_does_not_count(self):
         self.assertEqual([], blockers.music_routes(NO_MUSIC))
+        self.assertEqual([], blockers.music_routes(EMPTY_MUSIC))
 
     def test_closed_upstream_issues_clear_their_blockers(self):
         issues = {"/repos/Silo-Server/silo-server/issues/5466": {"state": "closed", "state_reason": "completed"},
@@ -63,11 +65,16 @@ class CollectTest(unittest.TestCase):
         self.assertIn("- UNBLOCKED #314: Silo-Server/silo-server#5466 (EXT-X-DEFINE opt-in for server-built playlists) is closed.", text)
         self.assertIn("- UNBLOCKED #1034: Silo-Server/silo-translations#233 (Norwegian Bokmål footer typo fix) is closed.", text)
 
-    def test_closed_as_not_planned_keeps_the_blocker(self):
-        issues = {"/repos/Silo-Server/silo-server/issues/5466": {"state": "closed", "state_reason": "not_planned"}}
-        row = blockers.collect(fake(issues=issues)[0])[1]
-        self.assertFalse(row["cleared"])
-        self.assertEqual("closed as not planned: re-plan the workaround", row["status"])
+    def test_closed_as_not_planned_or_duplicate_keeps_the_blocker(self):
+        issues = {
+            "/repos/Silo-Server/silo-server/issues/5466": {"state": "closed", "state_reason": "not_planned"},
+            "/repos/Silo-Server/silo-translations/issues/233": {"state": "closed", "state_reason": "duplicate"},
+        }
+        rows = blockers.collect(fake(issues=issues)[0])
+        self.assertFalse(rows[1]["cleared"])
+        self.assertEqual("closed as not planned: re-plan the workaround", rows[1]["status"])
+        self.assertFalse(rows[2]["cleared"])
+        self.assertEqual("closed as duplicate: verify canonical upstream issue", rows[2]["status"])
 
     def test_a_failed_read_is_reported_not_treated_as_cleared(self):
         rows = blockers.collect(fake(fail="silo-translations")[0])

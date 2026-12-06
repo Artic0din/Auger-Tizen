@@ -90,10 +90,27 @@ class KodyOutageTest(unittest.TestCase):
         self.assertEqual("check not passing: Kody Code Review=FAILURE", gate.verdict(kody_failed_pr([kody_comment(OUTAGE)]), []))
 
     def test_each_outage_message_bypasses_with_the_flag(self):
-        for body in (OUTAGE, "Your ChatGPT plan's usage limit is reached.", "Transient error reaching the provider (HTTP 503)",
-                     "## Code Review Could Not Complete"):
+        for body in (
+            OUTAGE,
+            "## Code Review Could Not Complete\n\nTransient error reaching the provider (HTTP 503)",
+            "## Code Review Could Not Complete\n\nThe review failed before suggestions could be generated.",
+        ):
             with self.subTest(body=body):
                 self.assertEqual(f"READY {HEAD} (kody-outage-bypass)", gate.verdict(kody_failed_pr([kody_comment(body)]), [], True))
+
+    def test_spoofed_outage_substring_without_header_is_rejected(self):
+        spoofed = kody_comment("## Kody found 1 issue\n\nQuoting PR text: usage limit is reached")
+        self.assertEqual("check not passing: Kody Code Review=FAILURE", gate.verdict(kody_failed_pr([spoofed]), [], True))
+
+    def test_equal_timestamp_or_missing_start_time_is_rejected(self):
+        equal_ts = kody_failed_pr([kody_comment(OUTAGE, "2026-11-22T06:00:00Z")])
+        self.assertEqual("check not passing: Kody Code Review=FAILURE", gate.verdict(equal_ts, [], True))
+        no_start = kody_failed_pr([kody_comment(OUTAGE, "2026-11-22T06:05:00Z")])
+        no_start["statusCheckRollup"] = [
+            {**c, "startedAt": ""} if c["name"] == "Kody Code Review" else c
+            for c in no_start["statusCheckRollup"]
+        ]
+        self.assertEqual("check not passing: Kody Code Review=FAILURE", gate.verdict(no_start, [], True))
 
     def test_a_real_kody_failure_still_fails_with_the_flag(self):
         pr = kody_failed_pr([kody_comment("## Kody found 2 issues\n\n- src/ui/a.ts: unbounded loop")])
@@ -158,6 +175,19 @@ class MainTest(unittest.TestCase):
         printed.assert_called_once_with(f"#826 READY {HEAD} (kody-outage-bypass)")
         status, printed = self.run_main(["826"], pr)
         self.assertEqual(1, status)
+        printed.assert_called_once_with("#826 check not passing: Kody Code Review=FAILURE")
+
+    def test_graphql_latest_comments_override_truncated_pr_view_comments(self):
+        pr = kody_failed_pr([kody_comment(OUTAGE, "2026-11-22T06:05:00Z")])
+        threads = {"data": {"repository": {"pullRequest": {
+            "headRefOid": HEAD,
+            "reviewThreads": {"totalCount": 0, "nodes": []},
+            "comments": {"nodes": [kody_comment("## Kody found 1 issue", "2026-11-22T06:09:00Z")]},
+        }}}}
+        with mock.patch.object(gate, "gh", side_effect=[pr, threads]), \
+                mock.patch.object(gate.sys, "argv", ["pr-gate.py", "--allow-kody-outage", "826"]), \
+                mock.patch("builtins.print") as printed:
+            self.assertEqual(1, gate.main())
         printed.assert_called_once_with("#826 check not passing: Kody Code Review=FAILURE")
 
     def test_a_non_numeric_pull_request_is_a_usage_error(self):

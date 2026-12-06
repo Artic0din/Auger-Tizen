@@ -278,11 +278,12 @@ test("4x CPU-throttled Home row scroll and top-bar sweep keep the same budgets o
         await pauseTvClock(tv);
 
         await tv.page.evaluate(() => {
-            const state = { closedPanelMutations: 0 };
+            const state = { closedPanelMutations: 0, trackedNodes: [] as Element[] };
             (window as unknown as { __throttledPerfState?: typeof state }).__throttledPerfState = state;
             const obs = new MutationObserver((records) => { state.closedPanelMutations += records.length; });
             for (const node of document.querySelectorAll(".skyline-selector, .skyline-dropdown-scrim")) {
-                obs.observe(node, { attributes: true, childList: true });
+                state.trackedNodes.push(node);
+                obs.observe(node, { attributes: true, childList: true, subtree: true });
             }
             (window as unknown as { __throttledPerfObserver?: MutationObserver }).__throttledPerfObserver = obs;
         });
@@ -316,10 +317,17 @@ test("4x CPU-throttled Home row scroll and top-bar sweep keep the same budgets o
         }
         const sweepDiff = delta(sweepStart, await readMetrics(cdp));
         const sweepRequests = tv.fake.requests.length - sweepRequestsBefore;
-        const closedPanelMutations = await tv.page.evaluate(() => {
-            const win = window as unknown as { __throttledPerfObserver?: MutationObserver; __throttledPerfState?: { closedPanelMutations: number } };
+        const { closedPanelMutations, panelsStillConnected } = await tv.page.evaluate(() => {
+            const win = window as unknown as {
+                __throttledPerfObserver?: MutationObserver;
+                __throttledPerfState?: { closedPanelMutations: number; trackedNodes: Element[] };
+            };
             win.__throttledPerfObserver?.disconnect();
-            return win.__throttledPerfState?.closedPanelMutations ?? -1;
+            const state = win.__throttledPerfState;
+            return {
+                closedPanelMutations: state?.closedPanelMutations ?? -1,
+                panelsStillConnected: state !== undefined && state.trackedNodes.length > 0 && state.trackedNodes.every((node) => node.isConnected),
+            };
         });
 
         console.log(
@@ -329,6 +337,7 @@ test("4x CPU-throttled Home row scroll and top-bar sweep keep the same budgets o
         );
 
         assert.ok(observedPanels >= 1, "closed dropdown selector must exist so the mutation check is non-vacuous");
+        assert.equal(panelsStillConnected, true, "observed closed dropdown panels must remain connected instead of being replaced");
         assert.ok(visitedCards.size >= 8, `expected throttled row scroll to focus >= 8 distinct cards, got ${visitedCards.size}`);
         assert.ok(finalScrollLeft > 0, `expected throttled row scroll to advance scrollLeft, got ${finalScrollLeft}`);
         assert.ok(visitedTabs.size >= 4, `expected throttled top-bar sweep to traverse >= 4 distinct tabs, visited ${[...visitedTabs].join(",")}`);

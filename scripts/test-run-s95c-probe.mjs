@@ -32,7 +32,12 @@ test("every tracked issue gets exactly one verdict", () => {
 
 test("an S95C with AVPlay, YouTube and no voice API maps to the expected verdicts", () => {
     const report = s95c({ device: { ...s95c().device, tizenVersion: "8.0" } });
-    assert.deepEqual(verdicts(report), { 14: PASS, 54: LIVE, 989: LIVE, 1070: BLOCKED, 1072: PASS, 1077: LIVE, 846: LIVE });
+    assert.deepEqual(verdicts(report), { 14: PASS, 54: LIVE, 989: LIVE, 1070: BLOCKED, 1072: LIVE, 1077: LIVE, 846: LIVE });
+});
+
+test("Watch Party sync controls do not require setSpeed", () => {
+    const noSpeed = s95c({ avplaySurface: { present: true, methods: AVPLAY_METHODS.filter((m) => m !== "setSpeed") } });
+    assert.equal(verdicts(noSpeed)[54], LIVE);
 });
 
 test("Tizen below 8 or unreported blocks the hardware beta", () => {
@@ -78,10 +83,14 @@ test("a non-report input is rejected", () => {
     assert.throws(() => evaluate(null), /not a/);
 });
 
-test("sanitize removes URLs, addresses and long tokens", () => {
+test("sanitize removes URLs, addresses, local paths, hostnames and long tokens", () => {
     assert.equal(sanitize("see http://192.168.1.71:8091/api/v2?token=abc"), "see [url]");
     assert.equal(sanitize("host 192.168.1.71:8091 down"), "host [address] down");
+    assert.equal(sanitize("ipv6 [fe80::1]:9222 down"), "ipv6 [address] down");
+    assert.equal(sanitize("host tv.local:7011 down"), "host [host] down");
+    assert.equal(sanitize("open '/Users/alice/private/report.json'"), "open '[path]'");
     assert.equal(sanitize("bearer eyJhbGciOiJIUzI1NiJ9abcdefghijk"), "bearer [redacted]");
+    assert.equal(sanitize("Tizen 9.0"), "Tizen 9.0");
     assert.equal(sanitize("x".repeat(200)).length <= 80, true);
 });
 
@@ -89,7 +98,7 @@ test("markdown and JSON output carry the model and Tizen version but no firmware
     const report = s95c({ device: { ...s95c().device, model: "QA65S95C http://10.0.0.9/x", tizenVersion: "8.0" } });
     const table = markdown(report);
     assert.match(table, /^S95C hardware probe: QA65S95C \[url\], Tizen 8\.0$/m);
-    assert.match(table, /^\| #1072 \| YouTube app handoff \| PASS \| /m);
+    assert.match(table, /^\| #1072 \| YouTube app handoff \| NEEDS-LIVE-PLAYBACK \| /m);
     const parsed = JSON.parse(json(report));
     assert.deepEqual(parsed.device, { model: "QA65S95C [url]", tizenVersion: "8.0" });
     assert.equal(parsed.verdicts.length, 7);
@@ -127,6 +136,14 @@ test("--input mode prints the table and exits 0", async () => {
     } finally {
         await rm(dir, { recursive: true, force: true });
     }
+});
+
+test("--input missing file never leaks local path in stderr", async () => {
+    const stderr = sink();
+    const status = await main(["--input", "/Users/alice/secret-dir/missing.json"], { stdout: sink(), stderr });
+    assert.equal(status, 1);
+    assert.match(stderr.text(), /could not read input report \(ENOENT\)/);
+    assert.doesNotMatch(stderr.text(), /alice|secret-dir|missing\.json/);
 });
 
 test("--cdp failures print a sanitized message and never the endpoint", async () => {
@@ -190,6 +207,22 @@ test("--cdp reports a thrown probe, a missing page and a bad endpoint", async ()
     await assert.rejects(readReportOverCdp("http://127.0.0.1:9222", { fetchImpl: fakeFetch([]).fetchImpl, WebSocketImpl: FakeSocket }), /no inspectable page/);
     await assert.rejects(readReportOverCdp("http://127.0.0.1:9222", { fetchImpl: fakeFetch(page, 500).fetchImpl, WebSocketImpl: FakeSocket }), /HTTP 500/);
     await assert.rejects(readReportOverCdp("file:///etc/passwd", { fetchImpl: fakeFetch(page).fetchImpl, WebSocketImpl: FakeSocket }), /http\(s\)/);
+});
+
+test("--cdp clears TV port when forwarded endpoint uses default port and enforces fetch timeout", async () => {
+    FakeSocket.instances = [];
+    FakeSocket.reply = (message) => ({ id: message.id, result: { result: { type: "string", value: JSON.stringify(s95c()) } } });
+    const page = [{ type: "page", webSocketDebuggerUrl: "ws://tv.local:7011/devtools/page/ABC" }];
+    await readReportOverCdp("http://127.0.0.1", { fetchImpl: fakeFetch(page).fetchImpl, WebSocketImpl: FakeSocket });
+    assert.equal(FakeSocket.instances[0].url, "ws://127.0.0.1/devtools/page/ABC");
+
+    const stalledFetch = (_url, { signal }) => new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+    await assert.rejects(
+        readReportOverCdp("http://127.0.0.1:9222", { fetchImpl: stalledFetch, WebSocketImpl: FakeSocket, timeoutMs: 20 }),
+        /did not answer in time/,
+    );
 });
 
 test("--cdp times out when DevTools never answers", async () => {

@@ -22,6 +22,7 @@ import urllib.request
 API = "https://api.github.com"
 OPENAPI = "/repos/Silo-Server/silo-server/contents/contracts/api/v2/openapi.json"
 MUSIC_ROUTE = re.compile(r"/music(?:/|$)")
+HTTP_OPERATIONS = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
 ISSUE_BLOCKERS = (
     (314, "Silo-Server/silo-server", 5466, "EXT-X-DEFINE opt-in for server-built playlists"),
     (1034, "Silo-Server/silo-translations", 233, "Norwegian Bokmål footer typo fix"),
@@ -39,7 +40,15 @@ def fetch(path, raw=False):
 
 
 def music_routes(openapi):
-    return sorted(path for path in openapi.get("paths", {}) if MUSIC_ROUTE.search(path))
+    paths = openapi.get("paths", {})
+    if not isinstance(paths, dict):
+        return []
+    return sorted(
+        path for path, item in paths.items()
+        if MUSIC_ROUTE.search(path)
+        and isinstance(item, dict)
+        and any(key.lower() in HTTP_OPERATIONS and isinstance(val, dict) for key, val in item.items())
+    )
 
 
 def music_row(openapi):
@@ -55,9 +64,15 @@ def issue_row(issue, repository, number, what, upstream):
     label = f"{repository}#{number} ({what})"
     if upstream.get("state") != "closed":
         return {"issue": issue, "upstream": label, "cleared": False, "status": "open"}
-    if upstream.get("state_reason") == "not_planned":
+    reason = upstream.get("state_reason")
+    if reason == "not_planned":
         # A closed-as-not-planned upstream will never deliver the fix, so the blocker stands.
         return {"issue": issue, "upstream": label, "cleared": False, "status": "closed as not planned: re-plan the workaround"}
+    if reason == "duplicate":
+        # A duplicate closure may point to a still-open canonical issue, so keep the blocker until verified.
+        return {"issue": issue, "upstream": label, "cleared": False, "status": "closed as duplicate: verify canonical upstream issue"}
+    if reason not in (None, "completed"):
+        return {"issue": issue, "upstream": label, "cleared": False, "status": f"closed ({reason}): verify upstream fix"}
     return {"issue": issue, "upstream": label, "cleared": True, "status": "closed"}
 
 

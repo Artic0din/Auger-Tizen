@@ -32,13 +32,15 @@ REQUIRED_CHECKS = (
 PASSING = {"SUCCESS", "SKIPPED", "NEUTRAL"}
 KODY_CHECK = "Kody Code Review"
 KODY_AUTHOR = "plaintext-review"
-KODY_OUTAGE_MARKERS = (
+KODY_OUTAGE_HEADER = "## Code Review Could Not Complete"
+KODY_OUTAGE_REASONS = (
     "usage limit is reached",
     "Transient error reaching the provider",
-    "Code Review Could Not Complete",
+    "review failed before suggestions could be generated",
 )
 THREADS = """query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
-pullRequest(number:$number){headRefOid reviewThreads(first:100){totalCount nodes{isResolved path line}}}}}"""
+pullRequest(number:$number){headRefOid reviewThreads(first:100){totalCount nodes{isResolved path line}}
+comments(last:100){nodes{author{login} createdAt body}}}}}"""
 
 
 def latest_checks(rollup: list[dict]) -> dict[str, str]:
@@ -61,15 +63,24 @@ def latest_checks(rollup: list[dict]) -> dict[str, str]:
 
 
 def kody_outage(pr: dict) -> bool:
-    """True when Kody's latest comment reports a provider outage and is no older than Kody's latest run."""
+    """True when Kody's latest comment reports a provider outage strictly after Kody's latest run started."""
     comments = [c for c in pr.get("comments") or [] if (c.get("author") or {}).get("login") == KODY_AUTHOR]
     if not comments:
         return False
     latest = max(comments, key=lambda c: c.get("createdAt") or "")
-    runs = [c.get("startedAt") or "" for c in pr["statusCheckRollup"] if (c.get("name") or c.get("context")) == KODY_CHECK]
-    if (latest.get("createdAt") or "") < max(runs, default=""):
-        return False  # An outage note from an earlier run cannot excuse a newer failure.
-    return any(marker in (latest.get("body") or "") for marker in KODY_OUTAGE_MARKERS)
+    runs = [
+        started for c in pr["statusCheckRollup"]
+        if (c.get("name") or c.get("context")) == KODY_CHECK
+        for started in [c.get("startedAt") or ""]
+        if started and not started.startswith("0001-")
+    ]
+    latest_run = max(runs, default="")
+    if not latest_run or (latest.get("createdAt") or "") <= latest_run:
+        return False  # Require a known run start and an outage note posted strictly after it.
+    body = (latest.get("body") or "").lstrip()
+    if not body.startswith(KODY_OUTAGE_HEADER):
+        return False  # Prevent review quotes or PR text from spoofing an outage banner.
+    return any(reason in body for reason in KODY_OUTAGE_REASONS)
 
 
 def verdict(pr: dict, threads: list[dict], allow_kody_outage: bool = False) -> str:
@@ -116,6 +127,8 @@ def main() -> int:
     if page["headRefOid"] != pr["headRefOid"]:
         print(f"#{number} was pushed to while being checked; run again")
         return 1
+    if "comments" in page and isinstance(page["comments"], dict) and "nodes" in page["comments"]:
+        pr = {**pr, "comments": page["comments"]["nodes"]}
     page = page["reviewThreads"]
     if page["totalCount"] > len(page["nodes"]):
         print(f"#{number} has {page['totalCount']} review threads; check the ones past 100 by hand")
