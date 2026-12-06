@@ -146,6 +146,28 @@ test("Home featured is a boolean independent of the opaque section identity and 
     assert.throws(() => decodeHomeSections({ sections: [{ ...section, featured: "true" }] }), WireError);
 });
 
+// silo-apple 5afe0e71 HomeSectionsAPITests.testRowsKeepTheOneLibraryTheirCardsOpenIn.
+test("Home rows keep the one library their cards open in", async () => {
+    const { homeRows } = await import("../../src/ui/browseViews.ts");
+    const items = Array.from({ length: 21 }, (_, index) => ({ content_id: `movie:${index + 1}`, type: "movie", title: `Movie ${index + 1}` }));
+    const row = (id: string, libraryId?: unknown): Record<string, unknown> => ({ id, section_type: "recently_added", title: id, items, ...(libraryId === undefined ? {} : { library_id: libraryId }) });
+    const raw = { sections: [row("uhd", "4"), row("odd", true), row("zero", "0"), row("all"), row("integer", 7), row("negative", "-3"), row("text", "abc"), row("fraction", 1.5), row("padded", "04")] };
+    const expected = ["4", undefined, undefined, undefined, "7", undefined, undefined, undefined, undefined];
+
+    // A malformed id opens the row without a library instead of failing Home.
+    const sections = decodeHomeSections(raw);
+    assert.deepEqual(sections.map(section => section.libraryId), expected);
+    assert.equal("libraryId" in (sections[3] ?? {}), false, "a row naming no library carries no key");
+
+    // Cutting a row to 20 cards keeps its library.
+    const shelves = homeRows(sections);
+    assert.equal(shelves[0]?.cards.length, 20);
+    assert.equal(shelves[0]?.section.libraryId, "4");
+
+    // The cached copy of Home reads its library back.
+    assert.deepEqual(decodeHomeSections(JSON.parse(JSON.stringify(raw))).map(section => section.libraryId), expected);
+});
+
 for (const [wire, field] of [["backdrop_thumbhash", "backdropThumbhash"], ["poster_thumbhash", "posterThumbhash"]] as const) test(`Home ${wire} retains strings and rejects malformed wire values`, () => {
     const raw = fixture("list_home_sections_ok") as { sections: { items: Record<string, unknown>[] }[] };
     const card = raw.sections[0]?.items[0];

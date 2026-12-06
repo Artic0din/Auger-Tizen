@@ -2697,3 +2697,44 @@ journey("For You initial loading shows the Auger wordmark and spinner without ex
         return route(method, path, profile, body);
     };
 });
+
+/** The `library_id` each opened title's box set and collections reads sent, in order; null when absent. */
+const scopedReads = (tv: Tv): { box: (string | null)[]; collections: (string | null)[] } => {
+    const reads = tv.fake.requests.map(request => new URL(request.path, "https://fake.invalid")).filter(url => url.pathname.startsWith("/catalog/items/"));
+    const library = (suffix: string): (string | null)[] => reads.filter(url => url.pathname.endsWith(suffix)).map(url => url.searchParams.get("library_id"));
+    return { box: library("/box-set"), collections: library("/collections") };
+};
+
+// silo-apple 5afe0e711cbe8ef4ee2c8bad864a000b9d73896a (#1340): a row filtered to one library opens its titles there, as that
+// library's page does; a row naming no library, and the row's Explore all page, open them unscoped.
+journey("a single-library Home row opens its titles in that library; other rows and its full page stay Home's", async (tv, catalog) => {
+    const open = async (card: string, view: string): Promise<void> => {
+        await tv.page.locator(card).focus();
+        await tv.page.keyboard.press("Enter");
+        await tv.page.locator(`[data-view="${view}"]`).waitFor();
+    };
+    const settled = (count: number) => tv.eventually(async () => scopedReads(tv).box.length === count && scopedReads(tv).collections.length === count, `${count} title reads`);
+
+    await open('[data-section="hero/opaque"] [data-focus="movie:m0004"]', "item:movie:m0004");
+    await settled(1);
+    await tv.remote(10009);
+    await tv.page.locator('.browse[data-view="home"] [data-section="recent/12"]').waitFor();
+    await open('[data-section="recent/12"] [data-focus="movie:m0002"]', "item:movie:m0002");
+    await settled(2);
+    assert.deepEqual(scopedReads(tv), { box: [null, "12"], collections: [null, "12"] });
+
+    // Explore all keeps Home's scope: the section query sends no library (FakeHome refuses one), and its titles open unscoped.
+    await tv.remote(10009);
+    await tv.page.locator('.browse[data-view="home"] [data-section="recent/12"]').waitFor();
+    await tv.page.locator('[data-section="recent/12"] .skyline-explore').focus();
+    await tv.page.keyboard.press("Enter");
+    await tv.page.locator('[data-view="homeSection:recent/12"] .browse-card').first().waitFor();
+    assert.equal(catalog.queries.at(-1)?.library_id, undefined);
+    await open('[data-view="homeSection:recent/12"] [data-focus="movie:m0003"]', "item:movie:m0003");
+    await settled(3);
+    assert.deepEqual(scopedReads(tv), { box: [null, "12", null], collections: [null, "12", null] });
+}, catalog => {
+    catalog.searchCapabilities = { ...catalog.searchCapabilities, box_sets: true, item_collections: true };
+    const home = catalog.households.get("p-owner");
+    home?.sections.splice(1, 1, { ...home.sections[1]!, libraryId: "12" });
+});
