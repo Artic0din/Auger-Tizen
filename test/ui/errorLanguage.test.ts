@@ -79,18 +79,17 @@ for (const language of ["de", "ar"]) {
         });
     });
 
-    test(`a refused title keeps the server's reason as sent under ${language}'s Not allowed headline`, async () => {
+    test(`a refused title shows local permission copy under ${language}'s Not allowed headline`, async () => {
         const refusal = { type: `${PROBLEM_BASE}permission_denied`, title: "Forbidden", status: 403, detail: "This title is not available to this profile." };
         await inLanguage(language, async () => undefined, async tv => {
             await tv.page.route("**/api/v2/catalog/items/movie%3Am0004**", route => route.fulfill({ status: 403, contentType: "application/problem+json", body: JSON.stringify(refusal) }));
             await tv.page.locator(CARD).click();
             await tv.page.locator('[data-view="item:failed"]').waitFor();
-            assert.deepEqual(await errorPage(tv), { headline: text("shell.errorView.notAllowed", language), message: refusal.detail, buttons: [GO_BACK(language), TRY_AGAIN(language)] });
-            // English with no right-to-left letter in it is its own language and direction, so Arabic's page does not move its full stop.
-            if (language === "ar") {
-                assert.equal(await tv.page.locator(".details-failure .search-state-description").getAttribute("lang"), "en");
-                assert.equal(await tv.page.locator(".details-failure .search-state-description").getAttribute("dir"), "ltr");
-            }
+            assert.deepEqual(await errorPage(tv), {
+                headline: text("shell.errorView.notAllowed", language),
+                message: text("requests.error.permission", language),
+                buttons: [GO_BACK(language), TRY_AGAIN(language)],
+            });
         });
     });
 

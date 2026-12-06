@@ -103,12 +103,12 @@ journey("the remote's Back leaves a Not found page to the card that opened it", 
     assert.equal(await tv.focused(), "movie:m0004");
 });
 
-journey("a refused title shows Apple's Not allowed page with the server's reason, Go Back and Try Again", async tv => {
+journey("a refused title shows Apple's Not allowed page with local permission copy, Go Back and Try Again", async tv => {
     const refusal = { type: `${PROBLEM_BASE}permission_denied`, title: "Forbidden", status: 403, detail: "This title is not available to this profile." };
     await tv.page.route("**/api/v2/catalog/items/movie%3Am0004**", route => route.fulfill({ status: 403, contentType: "application/problem+json", body: JSON.stringify(refusal) }));
     await tv.page.locator(CARD).click();
     await tv.page.locator('[data-view="item:failed"]').waitFor();
-    assert.deepEqual(await errorPage(tv), { headline: "Not allowed", message: "This title is not available to this profile.", buttons: ["Go Back", "Try Again"], title: 0 });
+    assert.deepEqual(await errorPage(tv), { headline: "Not allowed", message: "You don't have permission to do this. Ask your server admin if you need access.", buttons: ["Go Back", "Try Again"], title: 0 });
     await assertColumnFocus(tv, ["go-back", "retry"]);
 });
 
@@ -160,7 +160,7 @@ journey("an expired session on Explore all offers Sign In Again first and Try Ag
 /** Apple ErrorView inside Search, a pushed page (TVMainTabView.swift:1291): the recovery plan offers Go Back for 403 and 404. */
 for (const [status, problem, headline, message, buttons, keys] of [
     [401, { type: "about:blank", title: "Unauthorized", status: 401 }, "Session expired", "Your session has expired. Sign in again to continue.", ["Sign In Again", "Try Again"], ["sign-in", "retry"]],
-    [403, { type: `${PROBLEM_BASE}permission_denied`, title: "Forbidden", status: 403, detail: "Search is not available to this profile." }, "Not allowed", "Search is not available to this profile.", ["Go Back", "Try Again"], ["go-back", "retry"]],
+    [403, { type: `${PROBLEM_BASE}permission_denied`, title: "Forbidden", status: 403, detail: "Search is not available to this profile." }, "Not allowed", "You don't have permission to do this. Ask your server admin if you need access.", ["Go Back", "Try Again"], ["go-back", "retry"]],
     [404, { type: "about:blank", title: "Not Found", status: 404 }, "Not found", NOT_FOUND, ["Go Back", "Try Again"], ["go-back", "retry"]],
     [410, { type: `${PROBLEM_BASE}client_upgrade_required`, title: "Gone", status: 410 }, "Update required", "Update Auger to keep using this server.", ["Try Again"], ["retry"]],
     [500, SERVER_PROBLEM, "Something went wrong", SERVER_PROBLEM_MESSAGE, ["Try Again"], ["retry"]],

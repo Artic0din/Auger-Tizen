@@ -359,7 +359,7 @@ test("Join party sends the trimmed code and opens the lobby", async () => {
     } finally { await tv.page.context().close(); }
 });
 
-test("a refused join shows the server's reason in the warning banner and keeps the code", async () => {
+test("a refused join shows local conflict copy in the warning banner and keeps the code", async () => {
     const tv = await openTv(browser, { app: "browse" });
     try {
         const fake = await start(tv);
@@ -369,7 +369,7 @@ test("a refused join shows the server's reason in the warning banner and keeps t
         await tv.page.locator('[data-focus="code"]').fill("OLD123");
         await button(tv, "join").click();
         await tv.page.locator(".watch-party-banner").waitFor();
-        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "That party has ended.");
+        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Something went wrong while talking to the server.");
         assert.equal(await tv.page.locator(".watch-party-banner").getAttribute("role"), "alert");
         assert.equal(await tv.page.locator('[data-focus="code"]').inputValue(), "OLD123");
         assert.equal(await tv.page.locator('.browse[data-view="watchParty:hub"]').count(), 1);
@@ -583,7 +583,7 @@ for (const { key, path, prepare, refuse } of [
             await tv.page.locator(".watch-party-banner").waitFor();
             await tv.eventually(async () => tv.pendingReplies === 0, "the refusal landed");
             await afterPaint(tv);
-            assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Try again.");
+            assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Something went wrong while talking to the server.");
             assert.equal(sent(), before + 1, "Select on the busy button sends no second request");
             assert.equal(await tv.focused(), key, "a refused request leaves focus on the button that was pressed");
             assert.ok(!(await focusTrail()).includes("code"), "the code field never took focus, so the TV keyboard stayed shut");
