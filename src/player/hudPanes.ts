@@ -4,7 +4,7 @@ import { translate } from "../i18n/translate.ts";
 import { el } from "../ui/screen.ts";
 import { heading } from "./headings.ts";
 import type { TrackView } from "./controller.ts";
-import { playIcon } from "./playerIcons.ts";
+import { moonFilledIcon, playIcon } from "./playerIcons.ts";
 import { aspectLabel, chapterTitle, currentChapter, type PlayerHUD, type StatsRow, statLabel } from "./playerHUD.ts";
 import { paneColumn, settingRow, type SubtitlePane } from "./subtitleMenu.ts";
 
@@ -81,12 +81,36 @@ function qualityValue(tracks: TrackView): string {
     return quality?.choices.find(option => option.id === quality.selectedId)?.label ?? "";
 }
 
-/** The Video row pickers: Quality, Aspect and Playback Speed (TVPlayerInfoHUD.swift:816-876). */
+/** SleepTimer.durationOptions (silo-apple 8b41df2e SleepTimer.swift): the durations offered, in minutes; 0 is Off. */
+export const SLEEP_TIMER_OPTIONS = [0, 5, 15, 30, 45, 60, 120] as const;
+
+/** SleepTimer.durationLabel: Off, minutes under an hour, else hours. */
+function sleepTimerLabel(minutes: number): string {
+    if (minutes <= 0) return translate("player.sleepTimer.off");
+    return minutes < 60 ? translate("player.sleepTimer.minutesOption", { minutes }) : translate("player.sleepTimer.hours", { count: minutes / 60 });
+}
+
+/** PlayerTimeFormatter.formatCountdown: whole minutes, then seconds ("95:07"), in the shown language's digits. */
+export function sleepCountdown(seconds: number): string {
+    const total = Math.max(0, Math.floor(seconds));
+    const secs = total % 60;
+    return localizeNumerals(`${Math.floor(total / 60)}:${secs < 10 ? "0" : ""}${secs}`);
+}
+
+/** SleepTimer.selectedDurationOption: Off while idle, otherwise the shortest duration that still covers the time left. */
+export function sleepTimerOption(remainingSeconds: number | undefined): number {
+    if (remainingSeconds === undefined) return 0;
+    const minutes = Math.ceil(remainingSeconds / 60);
+    return SLEEP_TIMER_OPTIONS.find(option => option >= minutes) ?? 120;
+}
+
+/** The Video row pickers: Quality, Aspect, Playback Speed (TVPlayerInfoHUD.swift:816-876) and Sleep Timer (silo-apple 8b41df2e). */
 export function videoPickerFor(hud: PlayerHUD | undefined, tracks: TrackView, field: string): Omit<Extract<SubtitlePane, { kind: "picker" }>, "origin"> | undefined {
     const quality = tracks.quality;
     if (field === "quality" && quality !== undefined && quality.choices.length > 1) return { kind: "picker", title: translate("options.quality"), field, selected: quality.selectedId ?? "", options: quality.choices.map(option => ({ id: option.id, label: option.label })) };
     if (field === "speed" && hud !== undefined && hud.speeds.length > 0) return { kind: "picker", title: translate("player.hud.pickerPlaybackSpeed"), field, selected: hud.speed === undefined ? "" : String(hud.speed), options: hud.speeds.map(speed => ({ id: String(speed), label: speedLabel(speed) })) };
     if (field === "aspect" && hud !== undefined && hud.aspects.length > 0) return { kind: "picker", title: translate("player.hud.aspect"), field, selected: hud.aspect ?? "", options: hud.aspects.map(aspect => ({ id: aspect, label: aspectLabel(aspect) })) };
+    if (field === "sleep") return { kind: "picker", title: translate("player.sleepTimer.pickerTitle"), field, selected: String(sleepTimerOption(hud?.sleepTimer)), options: SLEEP_TIMER_OPTIONS.map(minutes => ({ id: String(minutes), label: sleepTimerLabel(minutes) })) };
     return undefined;
 }
 
@@ -98,7 +122,8 @@ function unavailableRow(button: HTMLButtonElement): HTMLButtonElement {
 
 /**
  * VideoPane (TVPlayerInfoHUD.swift:795-957, silo-apple 198a3e90): PICTURE always shows Aspect (plus Quality when offered),
- * PLAYBACK always shows Speed and Auto-play next; unsupported controls stay rendered as disabled rows instead of replacing the pane with a note.
+ * PLAYBACK shows Speed, Auto-play next and Sleep Timer (silo-apple 8b41df2e); unsupported controls stay rendered as disabled rows
+ * instead of replacing the pane with a note.
  */
 export function fillVideoPane(list: HTMLElement, hud: PlayerHUD | undefined, tracks: TrackView, watchParty = false): void {
     const columns = el("div", "player-menu-columns player-menu-columns-video");
@@ -107,21 +132,17 @@ export function fillVideoPane(list: HTMLElement, hud: PlayerHUD | undefined, tra
     if ((tracks.quality?.choices.length ?? 0) > 1) picture.rows.append(settingRow("video-quality", translate("options.quality"), qualityValue(tracks)));
     const aspectRow = settingRow("video-aspect", translate("player.hud.aspect"), hud?.aspect === undefined ? "" : aspectLabel(hud.aspect));
     picture.rows.append((hud?.aspects.length ?? 0) > 0 ? aspectRow : unavailableRow(aspectRow));
-    const speedRow = settingRow("video-speed", translate("player.settings.speed"), hud?.speed === undefined ? "" : speedLabel(hud.speed));
-    playback.rows.append((hud?.speeds.length ?? 0) > 0 ? speedRow : unavailableRow(speedRow));
-    const autoNextOn = hud?.autoNext === true;
-    const autoNextRow = settingRow("auto-next", translate("options.autoplayNext"), hud?.autoNext === undefined ? "" : translate(autoNextOn ? "options.on" : "options.off"), { chevron: false, pressed: autoNextOn });
-    playback.rows.append(hud?.autoNext !== undefined ? autoNextRow : unavailableRow(autoNextRow));
-    if (watchParty) {
-        // TVPlayerInfoHUD.swift:886-888: keep column space so Picture keeps half-width while hiding Playback from sight and focus.
-        playback.column.classList.add("player-menu-column-hidden");
-        playback.column.setAttribute("aria-hidden", "true");
-        playback.column.inert = true;
-        for (const row of playback.column.querySelectorAll<HTMLElement>("[data-focus]")) {
-            row.setAttribute("data-focus-skip", "true");
-            row.tabIndex = -1;
-        }
+    // A Watch Party sets the speed and what plays next for the room. The sleep timer stays: it is this viewer's own, and at zero it
+    // leaves the party (silo-apple 8b41df2e, TVPlayerInfoHUD.swift VideoPane).
+    if (!watchParty) {
+        const speedRow = settingRow("video-speed", translate("player.settings.speed"), hud?.speed === undefined ? "" : speedLabel(hud.speed));
+        playback.rows.append((hud?.speeds.length ?? 0) > 0 ? speedRow : unavailableRow(speedRow));
+        const autoNextOn = hud?.autoNext === true;
+        const autoNextRow = settingRow("auto-next", translate("options.autoplayNext"), hud?.autoNext === undefined ? "" : translate(autoNextOn ? "options.on" : "options.off"), { chevron: false, pressed: autoNextOn });
+        playback.rows.append(hud?.autoNext !== undefined ? autoNextRow : unavailableRow(autoNextRow));
     }
+    // SleepTimerRow: the time left while it runs, else Off.
+    playback.rows.append(settingRow("video-sleep", translate("player.sleepTimer.pickerTitle"), hud?.sleepTimer === undefined ? translate("player.sleepTimer.off") : sleepCountdown(hud.sleepTimer), { icon: moonFilledIcon() }));
     columns.append(picture.column, playback.column);
     list.append(columns);
 }

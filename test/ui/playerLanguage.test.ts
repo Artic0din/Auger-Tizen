@@ -120,7 +120,7 @@ for (const language of ["de", "ar"]) {
     test(`the end-of-playback card reads Apple's words in ${language} in every state`, async () => {
         const page = await open(language);
         const card = async (): Promise<[string | null, string | null, string | null]> => [await page.locator(".player-next-eyebrow").textContent(), await page.locator(".player-next-up .player-title").textContent(), await page.locator(".player-next-up .player-error-text").textContent()];
-        const completion = (state: "finalizing" | "resolving" | "ready" | "failed", status: MessageKey, extra: { shuffle?: true; failure?: "session" } = {}): PlaybackView => ({ phase: "completion", status, state, next: undefined, retryable: state === "failed", ...extra });
+        const completion = (state: "finalizing" | "resolving" | "ready" | "failed", status: MessageKey, extra: { shuffle?: true; failure?: "session"; episode?: true; finishedTitle?: string } = {}): PlaybackView => ({ phase: "completion", status, state, next: undefined, retryable: state === "failed", ...extra });
         try {
             for (const state of ["finalizing", "resolving"] as const) {
                 await show(page, completion(state, "upNext.headingEnded"));
@@ -132,11 +132,14 @@ for (const language of ["de", "ar"]) {
             assert.deepEqual(await card(), [text("upNext.headingFinished", language), text("upNext.endOfPlayback", language), text("upNext.lookupFailedAlone", language)]);
             await show(page, completion("failed", "upNext.headingFinished", { failure: "session" }));
             assert.deepEqual(await card(), [text("upNext.headingFinished", language), text("upNext.endOfPlayback", language), text("errors.apple.playback.invalidSample", language)], "a failed STOP says the progress was not recorded, not that a lookup failed");
-            await show(page, completion("ready", "upNext.headingFinished"));
+            await show(page, completion("ready", "upNext.headingFinished", { episode: true }));
             assert.deepEqual(await card(), [text("upNext.headingFinished", language), text("upNext.endOfPlayback", language), text("upNext.noNext", language)]);
+            // silo-apple 199deab1 finishedMessage: a finished movie with no On Deck gets no message, and the headline names what finished.
+            await show(page, completion("ready", "upNext.headingFinished", { finishedTitle: "Andor" }));
+            assert.deepEqual(await card(), [text("upNext.headingFinished", language), text("upNext.finishedTitle", language, { title: "Andor" }), ""]);
             await show(page, completion("ready", "upNext.headingFinished", { shuffle: true }));
             assert.deepEqual(await card(), [text("upNext.headingFinished", language), text("upNext.endOfPlayback", language), text("upNext.shuffleDone", language)]);
-            for (const key of ["upNext.finding", "upNext.picking", "upNext.endOfPlayback", "upNext.lookupFailedAlone", "upNext.noNext", "upNext.shuffleDone", "errors.apple.playback.invalidSample"] as const) {
+            for (const key of ["upNext.finding", "upNext.picking", "upNext.endOfPlayback", "upNext.lookupFailedAlone", "upNext.noNext", "upNext.shuffleDone", "upNext.finishedTitle", "upNext.pickFromOnDeck", "upNext.noNextOnDeck", "errors.apple.playback.invalidSample"] as const) {
                 assert.notEqual(catalog(language)[key], undefined, `${key} ships in ${language}`);
             }
         } finally { await page.close(); }

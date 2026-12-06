@@ -66,6 +66,8 @@ export interface PlayerHUD {
     readonly speed: number | undefined;
     readonly aspect: PlayerAspect | undefined;
     readonly autoNext?: boolean | undefined;
+    /** Seconds the sleep timer has left; absent while it is Off. */
+    readonly sleepTimer?: number | undefined;
     readonly busy: boolean;
     readonly message?: string | undefined;
 }

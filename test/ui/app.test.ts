@@ -1853,13 +1853,13 @@ appTest("EOF read failure retries without a second STOP and Stop restores origin
 appTest("the final episode has a focusable Back action and no cross-title start", async (tv, playback, catalog) => {
     await startEpisode(tv, playback, catalog, "episode:s1e23");
     await tv.page.evaluate(() => window.appHarness.avplay.listener?.onstreamcompleted());
-    // Old series end put "Up Next" in the heading; Apple uses a status above the candidate title.
-    await tv.page.locator(".player-next-eyebrow", { hasText: "Up Next" }).waitFor();
-    await tv.page.getByRole("heading", { name: "Movie 0001", exact: true }).waitFor();
+    // silo-apple 199deab1: a series end names what finished and leaves On Deck for the viewer to pick; nothing is offered as next.
+    await tv.page.locator(".player-next-eyebrow", { hasText: "Finished" }).waitFor();
+    assert.match(await tv.page.locator(".player-next-up .player-title").innerText(), /^You've finished /);
     assert.equal(await tv.focused(), "back");
-    assert.equal(await tv.page.getByRole("button", { name: "Play Next Up", exact: true }).count(), 1);
-    await tv.remote(38);
-    assert.equal(await tv.focused(), "play-next");
+    assert.equal(await tv.page.getByRole("button", { name: "Play Next Up", exact: true }).count(), 0);
+    await tv.remote(40);
+    assert.equal(await tv.focused(), "deck:movie:m0001");
     assert.equal(tv.fake.requests.filter(r => r.method === "DELETE").length, 1);
     await tv.remote(413);
     await tv.page.locator('[data-view="home"]').waitFor();
@@ -2234,8 +2234,10 @@ appTest("completion Back replays the tail; Stop and dismissed errors restore ori
     await signIn(tv);
     await startMovie(tv);
     await tv.page.evaluate(() => window.appHarness.avplay.listener?.onstreamcompleted());
-    // Old movie EOF closed immediately. Apple offers On Deck and Back replays the last ten seconds.
-    await tv.page.getByRole("button", { name: "Play Next Up", exact: true }).waitFor();
+    // Old movie EOF closed immediately. Apple names the finished movie over On Deck (silo-apple 199deab1), and Back replays the last ten seconds.
+    await tv.page.locator(".player-next-eyebrow", { hasText: "Finished" }).waitFor();
+    assert.match(await tv.page.locator(".player-next-up .player-title").innerText(), /^You've finished /);
+    assert.equal(await tv.page.getByRole("button", { name: "Play Next Up", exact: true }).count(), 0);
     assert.equal(tv.fake.requests.filter(r => r.path === "/playback/start").length, 1);
     assert.equal(tv.fake.requests.filter(r => r.method === "DELETE").length, 1);
     await tv.remote(10009);
