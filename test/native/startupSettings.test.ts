@@ -85,6 +85,10 @@ test("any player setting this TV queues or commits, or a clear, retires the read
     cache.store(cache.begin(), SETTINGS);
     cache.clear();
     assert.equal(cache.fresh(), undefined, "Settings closed");
+    const inFlight = cache.begin();
+    cache.clear();
+    cache.store(inFlight, SETTINGS);
+    assert.equal(cache.fresh(), undefined, "a clear invalidates an in-flight startup read token");
     assert.equal(flusher.listeners, 2);
     cache.destroy();
     assert.equal(flusher.listeners, 0);

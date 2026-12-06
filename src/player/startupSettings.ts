@@ -59,11 +59,12 @@ export class StartupSettingsCache {
 
     /** Keeps a read every request of which answered, unless a newer read began or the scope changed meanwhile. */
     store(token: { readonly generation: number; readonly scope: string }, settings: StartupSettings): void {
-        if (token.generation !== this.generation || token.scope === "" || token.scope !== this.scope()) return;
+        if (token.generation !== this.generation || token.scope === "" || token.scope !== this.scope() || this.flusher.hasPendingWrites) return;
         this.entry = { scope: token.scope, at: this.clock.now(), settings };
     }
 
     clear(): void {
+        this.generation++;
         this.entry = undefined;
     }
 

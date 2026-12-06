@@ -2624,7 +2624,10 @@ export function startPlayback(
     let screen: PlayerScreen | undefined;
     let stopDiagnostics: (() => void) | undefined;
     let unbindWatchParty: (() => void) | undefined;
+    let finished = false;
     const finish = (): void => {
+        if (finished) return;
+        finished = true;
         unbindWatchParty?.();
         unbindWatchParty = undefined;
         stopDiagnostics?.();
@@ -2666,14 +2669,17 @@ export function startPlayback(
         device: { model: platform.model, appVersion: platform.appVersion },
         exits: {
             onBack: () => {
+                if (finished) return;
                 finish();
                 exits.onBack();
             },
             onEnd: (reason) => {
+                if (finished) return;
                 finish();
                 exits.onEnd(reason);
             },
             onError: (error) => {
+                if (finished) return;
                 observeError(error);
                 finish();
                 exits.onError(error);

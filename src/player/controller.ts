@@ -503,6 +503,8 @@ interface Attempt {
     markers: { readonly fileId: string; segments: readonly TimelineMarker[] } | undefined;
     /** The current transport is playing or paused. */
     started: boolean;
+    /** Sleep timer expired while a busy switch blocked `applyPaused(true)`; apply once the switch settles or adopts. */
+    sleepPauseAfterChange: boolean;
     /** A transport of this attempt has shown a frame. Stays true across reconnects. */
     presented: boolean;
     hidden: boolean;
@@ -576,10 +578,12 @@ function startupSnapshot(attempt: Attempt): StartupSettings {
     };
 }
 
-/** PlayerViewModel.nextUpFinishedTitle's name: the series for an episode, else the item's own title. */
+/** PlayerViewModel.nextUpFinishedTitle's name: the series for an episode (falling back to episode title), else the item's own title. */
 function finishedTitle(request: PlayRequest): string | undefined {
-    const title = (request.episode === true ? request.seriesTitle : request.title)?.trim();
-    return title === "" ? undefined : title;
+    const primary = (request.episode === true ? request.seriesTitle : request.title)?.trim();
+    if (primary !== undefined && primary !== "") return primary;
+    const fallback = request.title?.trim();
+    return fallback === undefined || fallback === "" ? undefined : fallback;
 }
 
 export class PlaybackController implements PlayerControls, WatchPartyPlaybackHost {
@@ -646,7 +650,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         this.readStillWatchingThreshold = deps.stillWatchingThreshold ?? (() => DEFAULT_STILL_WATCHING_THRESHOLD);
         this.sleepTimer = new AudiobookSleepTimer(deps.clock, () => this.sleepTimerDidExpire(), () => {
             const attempt = this.active();
-            if (attempt !== undefined) this.showPlayback(attempt);
+            if (attempt !== undefined && !attempt.hidden) this.showPlayback(attempt);
         });
         this.flusher = deps.settingsFlusher ?? new PlayerSettingsFlusher(sessionPlayerSettingsTransport(deps.session), deps.clock, {
             scopeId: () => deps.session.activeProfile?.id ?? "default",
@@ -786,6 +790,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             thumbnails: undefined,
             markers: undefined,
             started: false,
+            sleepPauseAfterChange: false,
             presented: false,
             hidden: false,
             suspended: false,
@@ -1031,7 +1036,9 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             }
             return;
         }
-        this.applyPaused(attempt, paused);
+        if (this.applyPaused(attempt, paused) && !paused) {
+            delete attempt.offer.sleepHeld;
+        }
     }
 
     setSleepTimer(minutes: number): void {
@@ -1081,11 +1088,14 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             live.paused = true;
             return;
         }
-        this.applyPaused(live, true);
+        if (!this.applyPaused(live, true)) {
+            live.sleepPauseAfterChange = true;
+        }
         this.showPlayback(live);
     }
 
     private applyPaused(attempt: Attempt, paused: boolean): boolean {
+        if (!paused) attempt.sleepPauseAfterChange = false;
         this.stillWatching.recordViewerAction();
         attempt.transportCommandCount++;
         // A seek reanchor replaces the transport; preparation must use the latest intent.
@@ -1423,6 +1433,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             this.back();
             return;
         }
+        this.sleepTimer.reconcile();
         const attempt = this.active();
         if (attempt === undefined || attempt.hidden) {
             return;
@@ -1477,7 +1488,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             return;
         }
         attempt.hidden = false;
-        if (this.shownError !== undefined) {
+        this.sleepTimer.reconcile();
+        if (this.attempt !== attempt || !attempt.live || this.shownError !== undefined) {
             return;
         }
         attempt.restoring = true;
@@ -1489,6 +1501,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     }
 
     back(): void {
+        this.sleepTimer.cancel();
         this.cancelCompletion();
         this.nextStart = undefined;
         if (this.shownError !== undefined) {
@@ -1503,8 +1516,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         }
         this.attempt = undefined;
         this.show({ phase: "closed" });
-        this.deps.exits.onBack();
         if (notifyExit) this.watchPartyAdapter.playerDidExit();
+        this.deps.exits.onBack();
     }
 
     selectAudio(trackId: string): void {
@@ -1611,6 +1624,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         if (error === undefined) {
             return;
         }
+        this.sleepTimer.cancel();
         const attempt = this.attempt;
         const notifyExit = this.isSyncedWatchParty(attempt);
         this.shownError = undefined;
@@ -1655,7 +1669,10 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             try {
                 capability = await call(operations.settingsCapabilities());
             } catch (error) {
-                if (error instanceof ApiError && [403, 404, 501].includes(error.status ?? 0)) return attempt.live;
+                if (error instanceof ApiError && [403, 404, 501].includes(error.status ?? 0)) {
+                    attempt.settingsAnswered = false;
+                    return attempt.live;
+                }
                 throw error;
             }
             if (!attempt.live) return false;
@@ -2343,6 +2360,10 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                     attempt.bufferingQuality.qualityChanged();
                 }
             }
+            if (attempt.sleepPauseAfterChange) {
+                attempt.sleepPauseAfterChange = false;
+                attempt.paused = true;
+            }
             this.adopt(attempt, decision.plan, decision.serverFeatures, buffering);
         } else {
             this.qualityUnsettled(attempt, buffering);
@@ -2364,6 +2385,10 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         if (attempt.endedDuringChange) {
             this.beginCompletion(attempt);
             return;
+        }
+        if (attempt.sleepPauseAfterChange) {
+            attempt.sleepPauseAfterChange = false;
+            this.applyPaused(attempt, true);
         }
         this.showPlayback(attempt);
     }
@@ -2486,6 +2511,10 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         }
         if (attempt.started && (attempt.trace.stage === "track_change" || attempt.trace.stage === "quality_change")) {
             enterStage(attempt.trace, "playing");
+        }
+        if (attempt.sleepPauseAfterChange) {
+            attempt.sleepPauseAfterChange = false;
+            this.applyPaused(attempt, true);
         }
         this.showPlayback(attempt);
         const failure = attempt.changeFailure;
@@ -3101,6 +3130,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     }
 
     playNext(selected?: PlayRequest): void {
+        this.sleepPausePending = false;
         this.advanceNext(selected, false);
     }
 
@@ -3108,7 +3138,6 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         if (unattended && (this.active() ?? this.completion?.attempt)?.offer.sleepHeld === true) return;
         if (!unattended) {
             this.stillWatching.recordViewerAction();
-            this.sleepPausePending = false;
         }
         const view = this.current;
         const attempt = this.active();
@@ -3448,7 +3477,9 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 });
                 if (!current()) return;
                 if (part !== undefined) {
+                    const held = attempt.offer.sleepHeld;
                     this.cancelCompletion();
+                    if (held) this.sleepPausePending = true;
                     this.nextStart = part;
                     this.startPlay(part, true);
                     return;
@@ -4109,6 +4140,10 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             return;
         }
         attempt.hidden = false;
+        this.sleepTimer.reconcile();
+        if (!current() || this.shownError !== undefined) {
+            return;
+        }
         if (!gate.ok) {
             if ("ignored" in gate) {
                 return;
@@ -4979,6 +5014,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             return;
         }
         const isWatchParty = this.isSyncedWatchParty(attempt);
+        this.sleepTimer.cancel();
         this.resetWatchPartyState(false);
         this.leave(attempt, isTerminate ? "abandon" : "stop");
         this.attempt = undefined;
@@ -5062,6 +5098,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
 
     stopWatchPartyPlayback(adapter: WatchPartyPlaybackAdapter): void {
         if (adapter !== this.watchPartyAdapter) return;
+        this.sleepTimer.cancel();
         this.resetWatchPartyState(true);
         const attempt = this.attempt;
         if (attempt !== undefined && attempt.request.watchParty === true) {
