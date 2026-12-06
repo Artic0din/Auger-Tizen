@@ -38,6 +38,10 @@ jobs:
         run: python3 scripts/test-generate-changelog.py
       - name: Test the merge gate helper
         run: python3 scripts/test-pr-gate.py
+      - name: Test the upstream blocker watcher
+        run: python3 scripts/test-check-upstream-blockers.py
+      - name: Test the S95C hardware probe runner
+        run: node --test scripts/test-run-s95c-probe.mjs
       - name: Test setting the package version
         run: |
           cp app/config.xml "${RUNNER_TEMP}/config.xml"
