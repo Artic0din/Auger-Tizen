@@ -3,7 +3,7 @@
 
 Usage:
   python3 scripts/ci/check-features-issues.py --issues-json /path/to/open-issues.json
-  python3 scripts/ci/check-features-issues.py  # queries `gh issue list --state open`
+  python3 scripts/ci/check-features-issues.py  # paginates open issues via `gh api`
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+ISSUE_RANGE = re.compile(r"(?<![A-Za-z0-9/])#(\d+)\s*[–-]\s*#?(\d+)\b")
 ISSUE_REF = re.compile(r"(?<![A-Za-z0-9/])#(\d+)\b")
 ROW_STATUS = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([✅🟡🚧🧪➖])\s*\|")
 
@@ -25,12 +26,36 @@ def load_open_issues(issues_json: str | None) -> list[dict]:
         start = raw.find("[")
         return json.loads(raw[start:] if start >= 0 else raw)
     result = subprocess.run(
-        ["gh", "issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,labels"],
+        ["gh", "api", "--paginate", "--slurp", "repos/{owner}/{repo}/issues?state=open&per_page=100"],
         check=True,
         capture_output=True,
         text=True,
     )
-    return json.loads(result.stdout)
+    pages = json.loads(result.stdout)
+    issues: list[dict] = []
+    for page in pages:
+        for item in page:
+            if "pull_request" not in item:
+                issues.append(item)
+    return issues
+
+
+def extract_issue_numbers(line: str) -> list[int]:
+    numbers: list[int] = []
+    seen: set[int] = set()
+    for match in ISSUE_RANGE.finditer(line):
+        lo, hi = int(match.group(1)), int(match.group(2))
+        if lo <= hi and hi - lo <= 100:
+            for num in range(lo, hi + 1):
+                if num not in seen:
+                    seen.add(num)
+                    numbers.append(num)
+    for match in ISSUE_REF.finditer(line):
+        num = int(match.group(1))
+        if num not in seen:
+            seen.add(num)
+            numbers.append(num)
+    return numbers
 
 
 def check_features_md(features_path: Path, open_issues: list[dict]) -> tuple[list[str], list[str]]:
@@ -46,7 +71,7 @@ def check_features_md(features_path: Path, open_issues: list[dict]) -> tuple[lis
     stale_refs: list[str] = []
 
     for lineno, line in enumerate(lines, start=1):
-        refs = [int(m.group(1)) for m in ISSUE_REF.finditer(line)]
+        refs = extract_issue_numbers(line)
         if not refs:
             continue
         referenced_in_features.update(refs)

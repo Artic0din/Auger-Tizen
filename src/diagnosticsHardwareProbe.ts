@@ -1,11 +1,11 @@
 /**
- * Single-session S95C Hardware Capability Probe.
+ * Single-session S95C Hardware API Inventory Probe.
  *
- * Aggregates all open Tizen hardware unknowns (#1072 YouTube handoff, #1070 voice search,
- * #1077 AVPlay subtitle clock/position, #1074-#1076 AVPlay telemetry/display/audio APIs,
- * #1065/#1066/#244 LAN & Smart Hub privilege ceilings, #29 physical remote media keys,
- * #985 model/HDR reporting) into one redacted JSON snapshot so a single 15-minute physical
- * Samsung TV session settles every open hardware question at once.
+ * Inventories Tizen API surface availability (#1072 YouTube handoff APIs, #1070 voice search APIs,
+ * #1074-#1077 AVPlay method surface, #1065/#1066/#244 Smart Hub & LAN privilege ceilings, #29
+ * physical remote media key codes, #985 model/HDR reporting) into one redacted JSON snapshot.
+ * Live playback behaviors (such as AVPlay subtitle clock alignment and vertical placement for #1077)
+ * still require manual verification during playback on physical hardware.
  *
  * Intentionally exposes no production UI surface; invoked explicitly over the S95C debug
  * connection (`window.__augerHardwareProbe.run()`).
@@ -41,10 +41,16 @@ export interface ProbeEnvironment {
                 onError?: (error: unknown) => void,
             ): void;
         };
+        readonly tvaudiocontrol?: {
+            getOutputMode?(): unknown;
+        };
         readonly voicecontrol?: Record<string, unknown>;
         readonly systeminfo?: {
             getCapability?(key: string): unknown;
         };
+    };
+    readonly navigator?: {
+        readonly userAgent?: string;
     };
     readonly ApplicationControl?: new (operation: string, uri?: string | null, mime?: string | null, category?: string | null, data?: unknown[]) => unknown;
     readonly ApplicationControlData?: new (key: string, value: string[]) => unknown;
@@ -66,7 +72,9 @@ export interface HardwareProbeReport {
         readonly appId: string;
         readonly installed: boolean;
         readonly appVersion: string | null;
-        readonly launchAppControlAvailable: boolean;
+        /** True when `tizen.application.launchAppControl` and constructors exist; release `app/config.xml` omits `application.launch`, so live launches require a diagnostic build with that privilege. */
+        readonly launchAppControlApiPresent: boolean;
+        readonly launchPrivilegeDeclaredInRelease: boolean;
         readonly error?: string;
     };
     readonly voiceSearch: {
@@ -82,26 +90,31 @@ export interface HardwareProbeReport {
         readonly smartHubPreviewApi: boolean;
         readonly mdnsSocketApi: boolean;
     };
+    /** Non-empty when a queried platform API threw at runtime (kept distinct from unavailable `null` fields). */
+    readonly errors: Readonly<Record<string, string>>;
 }
 
 export interface MediaKeySample {
     readonly keyCode: number;
-    readonly key: string;
     readonly repeat: boolean;
     readonly atMs: number;
 }
 
 export const SAMSUNG_YOUTUBE_APP_ID = "111299001912";
+export const YOUTUBE_PROBE_TIMEOUT_MS = 5000;
 
-function safeCall<T>(fn: (() => T | undefined) | undefined): T | null {
-    if (typeof fn !== "function") return null;
-    try {
-        const value = fn();
-        return value === undefined ? null : value;
-    } catch {
-        return null;
-    }
-}
+/** Known Samsung remote media/transport/Back keyCodes; printable text keys are excluded so credentials/PINs are never recorded. */
+const REMOTE_MEDIA_KEY_CODES = new Set<number>([
+    19,    // MediaPause
+    412,   // MediaRewind
+    413,   // MediaStop
+    415,   // MediaPlay
+    417,   // MediaFastForward
+    10009, // Return / Back
+    10232, // MediaTrackPrevious
+    10233, // MediaTrackNext
+    10252, // MediaPlayPause
+]);
 
 function formatProbeError(error: unknown): string {
     if (error instanceof Error) return error.message || error.name;
@@ -114,6 +127,17 @@ function formatProbeError(error: unknown): string {
         if (name !== undefined) return name;
     }
     return String(error);
+}
+
+function safeCall<T>(field: string, fn: (() => T | undefined) | undefined, errors: Record<string, string>): T | null {
+    if (typeof fn !== "function") return null;
+    try {
+        const value = fn();
+        return value === undefined ? null : value;
+    } catch (error) {
+        errors[field] = formatProbeError(error);
+        return null;
+    }
 }
 
 function methodNames(obj: Record<string, unknown> | undefined): readonly string[] {
@@ -144,11 +168,24 @@ function methodNames(obj: Record<string, unknown> | undefined): readonly string[
     return [...names].sort();
 }
 
+function fallbackTizenVersion(env: ProbeEnvironment): string | null {
+    const ua = typeof env.navigator?.userAgent === "string" ? env.navigator.userAgent : "";
+    const match = /Tizen\s+([0-9.]+)/i.exec(ua);
+    return match?.[1] ?? null;
+}
+
 export function runHardwareProbe(env: ProbeEnvironment = globalThis as unknown as ProbeEnvironment, now = new Date()): HardwareProbeReport {
+    const errors: Record<string, string> = {};
     const product = env.webapis?.productinfo;
     const avinfo = env.webapis?.avinfo;
-    const tizenVersionRaw = safeCall(() => env.tizen?.systeminfo?.getCapability?.("http://tizen.org/feature/platform.version"));
-    const audioOutRaw = safeCall(() => env.webapis?.tvaudiocontrol?.getOutputMode?.());
+    const systeminfo = env.tizen?.systeminfo;
+    const tizenVersionRaw = safeCall("device.tizenVersion", systeminfo?.getCapability ? () => systeminfo.getCapability?.("http://tizen.org/feature/platform.version") : undefined, errors);
+    const tizenVersion = typeof tizenVersionRaw === "string" && tizenVersionRaw.trim() !== ""
+        ? tizenVersionRaw.trim()
+        : fallbackTizenVersion(env);
+    // Samsung TV exposes `tizen.tvaudiocontrol`; fall back to `webapis.tvaudiocontrol` if shimmed there.
+    const audioControl = env.tizen?.tvaudiocontrol ?? env.webapis?.tvaudiocontrol;
+    const audioOutRaw = safeCall("device.audioOutputMode", audioControl?.getOutputMode ? () => audioControl.getOutputMode?.() : undefined, errors);
 
     let ytInstalled = false;
     let ytVersion: string | null = null;
@@ -162,6 +199,7 @@ export function runHardwareProbe(env: ProbeEnvironment = globalThis as unknown a
         } catch (error) {
             ytInstalled = false;
             ytError = formatProbeError(error);
+            errors["youtubeHandoff.getAppInfo"] = ytError;
         }
     }
 
@@ -171,21 +209,22 @@ export function runHardwareProbe(env: ProbeEnvironment = globalThis as unknown a
     return {
         probedAtIso: now.toISOString(),
         device: {
-            model: safeCall(() => product?.getModel?.()),
-            modelCode: safeCall(() => product?.getModelCode?.()),
-            firmware: safeCall(() => product?.getFirmware?.()),
-            tizenVersion: typeof tizenVersionRaw === "string" ? tizenVersionRaw : null,
-            hdrSupported: safeCall(() => avinfo?.isHdrTvSupport?.()),
-            uhdPanel: safeCall(() => product?.isUdPanelSupported?.()),
+            model: safeCall("device.model", product?.getModel ? () => product.getModel?.() : undefined, errors),
+            modelCode: safeCall("device.modelCode", product?.getModelCode ? () => product.getModelCode?.() : undefined, errors),
+            firmware: safeCall("device.firmware", product?.getFirmware ? () => product.getFirmware?.() : undefined, errors),
+            tizenVersion,
+            hdrSupported: safeCall("device.hdrSupported", avinfo?.isHdrTvSupport ? () => avinfo.isHdrTvSupport?.() : undefined, errors),
+            uhdPanel: safeCall("device.uhdPanel", product?.isUdPanelSupported ? () => product.isUdPanelSupported?.() : undefined, errors),
             audioOutputMode: audioOutRaw === null ? null : String(audioOutRaw),
         },
         youtubeHandoff: {
             appId: SAMSUNG_YOUTUBE_APP_ID,
             installed: ytInstalled,
             appVersion: ytVersion,
-            launchAppControlAvailable: typeof appApi?.launchAppControl === "function"
+            launchAppControlApiPresent: typeof appApi?.launchAppControl === "function"
                 && typeof AppControl === "function"
                 && typeof AppControlData === "function",
+            launchPrivilegeDeclaredInRelease: false,
             ...(ytError === undefined ? {} : { error: ytError }),
         },
         voiceSearch: {
@@ -202,18 +241,22 @@ export function runHardwareProbe(env: ProbeEnvironment = globalThis as unknown a
             // Browser/WGT runtimes expose no raw UDP/mDNS socket API under standard Public privileges.
             mdnsSocketApi: false,
         },
+        errors,
     };
 }
 
 /**
  * Dry-run or live YouTube Cobalt TV deep-link probe (#1072).
- * Rejects invalid video IDs before invoking Tizen `launchAppControl`.
+ * Rejects non-11-character video IDs before invoking Tizen `launchAppControl`, and bounds
+ * callback wait time so a silent platform refusal never hangs the debug session.
+ * Note: live launches on Tizen require `http://tizen.org/privilege/application.launch` in a diagnostic build.
  */
 export function probeYouTubeHandoff(
     videoId: string,
     env: ProbeEnvironment = globalThis as unknown as ProbeEnvironment,
+    timeoutMs: number = YOUTUBE_PROBE_TIMEOUT_MS,
 ): Promise<{ readonly launched: boolean; readonly error?: string }> {
-    if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
         return Promise.resolve({ launched: false, error: "invalid_video_id" });
     }
     const appApi = env.tizen?.application;
@@ -223,29 +266,40 @@ export function probeYouTubeHandoff(
         return Promise.resolve({ launched: false, error: "launchAppControl_unavailable" });
     }
     return new Promise((resolve) => {
+        let settled = false;
+        const finish = (result: { readonly launched: boolean; readonly error?: string }): void => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(result);
+        };
+        const timer = setTimeout(() => finish({ launched: false, error: "launchAppControl_timeout" }), timeoutMs);
         try {
             const payload = new AppControlData("PAYLOAD", [JSON.stringify({ values: `https://www.youtube.com/watch?v=${videoId}` })]);
             const control = new AppControl("http://tizen.org/appcontrol/operation/view", null, null, null, [payload]);
             appApi.launchAppControl?.(
                 control,
                 SAMSUNG_YOUTUBE_APP_ID,
-                () => resolve({ launched: true }),
-                (error) => resolve({ launched: false, error: formatProbeError(error) }),
+                () => finish({ launched: true }),
+                (error) => finish({ launched: false, error: formatProbeError(error) }),
             );
         } catch (error) {
-            resolve({ launched: false, error: formatProbeError(error) });
+            finish({ launched: false, error: formatProbeError(error) });
         }
     });
 }
 
-/** Captures raw physical remote media key codes for #29 verification without interfering with app handlers. */
+/**
+ * Captures raw Samsung remote media/Back keyCodes for #29 verification without interfering with
+ * app handlers or ever recording printable characters / typed credentials.
+ */
 export function startMediaKeyCapture(target: Pick<EventTarget, "addEventListener" | "removeEventListener">, clockNow: () => number = () => Date.now()): () => readonly MediaKeySample[] {
     const samples: MediaKeySample[] = [];
     const onKeyDown = (event: Event): void => {
         const keyEvent = event as KeyboardEvent;
+        if (!REMOTE_MEDIA_KEY_CODES.has(keyEvent.keyCode)) return;
         samples.push({
             keyCode: keyEvent.keyCode,
-            key: keyEvent.key ?? "",
             repeat: Boolean(keyEvent.repeat),
             atMs: clockNow(),
         });
