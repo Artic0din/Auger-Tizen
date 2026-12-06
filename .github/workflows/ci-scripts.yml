@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  issues: read
 
 jobs:
   test:
@@ -32,6 +33,12 @@ jobs:
         run: pipx install "ruff==0.17.6"
       - name: Check Python formatting
         run: ruff format --check .
+      - name: Test the FEATURES.md open-issue guard
+        run: python3 scripts/ci/check-features-issues.test.py
+      - name: Check FEATURES.md issue references against open issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/check-features-issues.py
       - name: Test API v2 fixture sync
         run: bash scripts/sync-apiv2-fixtures.test.sh
       - name: Test parity drift report
