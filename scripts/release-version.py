@@ -51,7 +51,10 @@ TAG = re.compile(
     rf"(?:\+({BUILD_ID}(?:\.{BUILD_ID})*))?"
 )
 VERSION = re.compile(rf"({NUMERIC_ID})\.({NUMERIC_ID})\.({NUMERIC_ID})")
-HEADER = re.compile(r"(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?(?P<bang>!)?:\s+(?P<description>.+)", re.IGNORECASE)
+HEADER = re.compile(
+    r"(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?(?P<bang>!)?:\s+(?P<description>.+)",
+    re.IGNORECASE,
+)
 BREAKING = re.compile(r"^BREAKING[- ]CHANGE:", re.MULTILINE)
 PATCH_TYPES = {"fix", "perf", "revert"}
 MANUAL_BUMPS = ("patch", "minor", "major")
@@ -96,7 +99,11 @@ class SemVer:
         return self
 
     def check_tizen_limits(self) -> None:
-        if self.major > TIZEN_MAX_MAJOR or self.minor > TIZEN_MAX_MINOR or self.patch > TIZEN_MAX_PATCH:
+        if (
+            self.major > TIZEN_MAX_MAJOR
+            or self.minor > TIZEN_MAX_MINOR
+            or self.patch > TIZEN_MAX_PATCH
+        ):
             raise ReleaseError(
                 f"{self.text} doesn't fit a Tizen version (major and minor <= 255, patch <= 65535)."
             )
@@ -141,11 +148,15 @@ def parse_tag(name: str) -> Optional[TagInfo]:
     major, minor, patch = (int(part) for part in match.group(1, 2, 3))
     prerelease = tuple(match.group(4).split(".")) if match.group(4) else ()
     build = match.group(5) or ""
-    return TagInfo(name, SemVer(major, minor, patch), prerelease=prerelease, build=build)
+    return TagInfo(
+        name, SemVer(major, minor, patch), prerelease=prerelease, build=build
+    )
 
 
 def prerelease_key(identifiers: tuple[str, ...]) -> tuple[tuple[int, int | str], ...]:
-    return tuple((0, int(part)) if part.isdigit() else (1, part) for part in identifiers)
+    return tuple(
+        (0, int(part)) if part.isdigit() else (1, part) for part in identifiers
+    )
 
 
 def semver_precedence(
@@ -184,7 +195,9 @@ def classify_commit(commit: CommitMessage) -> BumpLevel:
 def parse_version(text: str) -> SemVer:
     match = VERSION.fullmatch(text.removeprefix("v"))
     if not match:
-        raise ReleaseError(f"Version must look like 1.2.0 without leading zeroes, got {text!r}.")
+        raise ReleaseError(
+            f"Version must look like 1.2.0 without leading zeroes, got {text!r}."
+        )
     major, minor, patch = (int(part) for part in match.groups())
     return SemVer(major, minor, patch)
 
@@ -193,12 +206,16 @@ def exact_tags(tags: Iterable[str]) -> set[str]:
     return {name for name in tags if (tag := parse_tag(name)) and tag.is_exact}
 
 
-def previous_release(tags: Iterable[str], published_exact_tags: AbstractSet[str]) -> Optional[TagInfo]:
+def previous_release(
+    tags: Iterable[str], published_exact_tags: AbstractSet[str]
+) -> Optional[TagInfo]:
     """The newest published exact release, or the newest pre-release/build tag when none is published yet."""
     published_latest = latest_tag(name for name in tags if name in published_exact_tags)
     if published_latest is not None:
         return published_latest
-    return latest_tag(name for name in tags if (tag := parse_tag(name)) and not tag.is_exact)
+    return latest_tag(
+        name for name in tags if (tag := parse_tag(name)) and not tag.is_exact
+    )
 
 
 def prerelease_step(version: SemVer) -> BumpLevel:
@@ -211,9 +228,15 @@ def prerelease_step(version: SemVer) -> BumpLevel:
     return BumpLevel.NONE
 
 
-def next_version(highest: Optional[TagInfo], level: BumpLevel, *, is_auto: bool) -> tuple[SemVer, BumpLevel]:
+def next_version(
+    highest: Optional[TagInfo], level: BumpLevel, *, is_auto: bool
+) -> tuple[SemVer, BumpLevel]:
     base = highest.version if highest else SemVer(0, 0, 0)
-    effective = BumpLevel.MINOR if (is_auto and base.major == 0 and level == BumpLevel.MAJOR) else level
+    effective = (
+        BumpLevel.MINOR
+        if (is_auto and base.major == 0 and level == BumpLevel.MAJOR)
+        else level
+    )
     if highest and highest.is_prerelease:
         step = prerelease_step(base)
         if effective <= step:
@@ -231,7 +254,9 @@ def plan_release(
     unpublished_target_tag: Optional[TagInfo] = None,
 ) -> ReleasePlan:
     tags = list(tags)
-    published = exact_tags(tags) if published_exact_tags is None else published_exact_tags
+    published = (
+        exact_tags(tags) if published_exact_tags is None else published_exact_tags
+    )
     prev = previous_release(tags, published)
     previous_tag = prev.name if prev else ""
     # Bump from the highest tag of all, so a new version never collides with an unpublished one.
@@ -242,24 +267,39 @@ def plan_release(
     if target_already_released:
         return ReleasePlan(False, "", "", previous_tag, "none")
     if unpublished_target_tag is not None and (
-        not explicit_version or parse_version(explicit_version) == unpublished_target_tag.version
+        not explicit_version
+        or parse_version(explicit_version) == unpublished_target_tag.version
     ):
         unpublished_target_tag.version.check_tizen_limits()
-        return ReleasePlan(True, unpublished_target_tag.version.text, unpublished_target_tag.name, previous_tag, "recover")
+        return ReleasePlan(
+            True,
+            unpublished_target_tag.version.text,
+            unpublished_target_tag.name,
+            previous_tag,
+            "recover",
+        )
 
     if explicit_version:
         target = parse_version(explicit_version)
-        if highest and semver_precedence(target) <= semver_precedence(highest.version, highest.prerelease):
-            raise ReleaseError(f"{target.text} is not newer than the latest tag, {highest.name}.")
+        if highest and semver_precedence(target) <= semver_precedence(
+            highest.version, highest.prerelease
+        ):
+            raise ReleaseError(
+                f"{target.text} is not newer than the latest tag, {highest.name}."
+            )
         bump = "explicit"
     elif mode == "auto":
-        level = max((classify_commit(commit) for commit in commits), default=BumpLevel.NONE)
+        level = max(
+            (classify_commit(commit) for commit in commits), default=BumpLevel.NONE
+        )
         if level == BumpLevel.NONE:
             return ReleasePlan(False, "", "", previous_tag, "none")
         target, effective = next_version(highest, level, is_auto=True)
         bump = effective.name.lower()
     else:
-        target, effective = next_version(highest, BumpLevel[mode.upper()], is_auto=False)
+        target, effective = next_version(
+            highest, BumpLevel[mode.upper()], is_auto=False
+        )
         bump = effective.name.lower()
 
     target.check_tizen_limits()
@@ -285,17 +325,29 @@ def tags_at(target: str) -> list[str]:
     return git("tag", "--points-at", target, "--list", "v*").stdout.split()
 
 
-def is_already_released(target: str, published_exact_tags: AbstractSet[str], tags: Iterable[str]) -> bool:
+def is_already_released(
+    target: str, published_exact_tags: AbstractSet[str], tags: Iterable[str]
+) -> bool:
     """True when target is at or behind a published vX.Y.Z tag. Unpublished tags don't count."""
     latest_published = latest_tag(name for name in tags if name in published_exact_tags)
-    if latest_published and git("merge-base", "--is-ancestor", target, latest_published.name, check=False).returncode == 0:
+    if (
+        latest_published
+        and git(
+            "merge-base", "--is-ancestor", target, latest_published.name, check=False
+        ).returncode
+        == 0
+    ):
         return True
     return any(name in published_exact_tags for name in tags_at(target))
 
 
-def unpublished_tag_on_target(target: str, published_exact_tags: AbstractSet[str]) -> Optional[TagInfo]:
+def unpublished_tag_on_target(
+    target: str, published_exact_tags: AbstractSet[str]
+) -> Optional[TagInfo]:
     """The highest exact vX.Y.Z tag on target that has no published release, left by an unfinished run."""
-    return latest_tag(name for name in exact_tags(tags_at(target)) if name not in published_exact_tags)
+    return latest_tag(
+        name for name in exact_tags(tags_at(target)) if name not in published_exact_tags
+    )
 
 
 def main(argv: list[str]) -> int:
@@ -313,15 +365,21 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     try:
-        target = git("rev-parse", "--verify", f"{args.target}^{{commit}}").stdout.strip()
+        target = git(
+            "rev-parse", "--verify", f"{args.target}^{{commit}}"
+        ).stdout.strip()
         tags = git("tag", "--list", "v*").stdout.split()
         if args.published_tags_file is None:
             published = exact_tags(tags)
         else:
-            published = exact_tags(args.published_tags_file.read_text(encoding="utf-8").split())
+            published = exact_tags(
+                args.published_tags_file.read_text(encoding="utf-8").split()
+            )
         prev = previous_release(tags, published)
         log_range = f"{prev.name}..{target}" if prev else target
-        commits = parse_git_log(git("log", f"--format=%s{FIELD_END}%b{RECORD_END}", log_range).stdout)
+        commits = parse_git_log(
+            git("log", f"--format=%s{FIELD_END}%b{RECORD_END}", log_range).stdout
+        )
         plan = plan_release(
             tags,
             commits,
@@ -335,7 +393,10 @@ def main(argv: list[str]) -> int:
         print(f"::error::Could not read the published tags: {error}", file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as error:
-        print(f"::error::git {' '.join(error.cmd[1:])} failed: {error.stderr.strip()}", file=sys.stderr)
+        print(
+            f"::error::git {' '.join(error.cmd[1:])} failed: {error.stderr.strip()}",
+            file=sys.stderr,
+        )
         return 1
     except ReleaseError as error:
         print(f"::error::{error}", file=sys.stderr)

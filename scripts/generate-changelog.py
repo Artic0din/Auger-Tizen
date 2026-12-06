@@ -67,14 +67,21 @@ CHANGELOG_BOT_SUBJECT = re.compile(
     r"^docs\(changelog\):\s+record v\d+\.\d+\.\d+ release notes(?:\s*\(#\d+\))?\Z",
     re.IGNORECASE,
 )
-MERGE_SUBJECT = re.compile(r"^(?:Merge pull request #\d+|Merge branch |merge:)", re.IGNORECASE)
+MERGE_SUBJECT = re.compile(
+    r"^(?:Merge pull request #\d+|Merge branch |merge:)", re.IGNORECASE
+)
 SECURITY_SCOPES = {"security", "sec"}
 INTERNAL_SCOPES = {"ci", "docs", "test", "tests", "scripts", "deps", "build"}
 SECURITY_WORDS = re.compile(
     r"\b(?:vulnerab\w*|cve-\d+(?:-\d+)*|secret leak\w*|xss|csrf|ssrf|sql injection|command injection|auth bypass|privilege escalation)\b",
     re.IGNORECASE,
 )
-CATEGORY_BY_TYPE = {"feat": "FEATURES", "perf": "IMPROVEMENTS", "fix": "FIXES", "revert": "FIXES"}
+CATEGORY_BY_TYPE = {
+    "feat": "FEATURES",
+    "perf": "IMPROVEMENTS",
+    "fix": "FIXES",
+    "revert": "FIXES",
+}
 CHANGELOG_CATEGORY_BY_TYPE = {
     "feat": "FEATURES",
     "perf": "PERFORMANCE",
@@ -122,8 +129,23 @@ SCOPE_LABELS = {
 TERMS = {
     term.lower(): term
     for term in (
-        "AVPlay", "HDR", "HDR10", "PIN", "QR", "RTL", "TV", "Tizen", "Apps2Samsung",
-        "TMDB", "Silo", "Auger", "HLS", "URL", "API", "CI", "README",
+        "AVPlay",
+        "HDR",
+        "HDR10",
+        "PIN",
+        "QR",
+        "RTL",
+        "TV",
+        "Tizen",
+        "Apps2Samsung",
+        "TMDB",
+        "Silo",
+        "Auger",
+        "HLS",
+        "URL",
+        "API",
+        "CI",
+        "README",
     )
 }
 
@@ -150,7 +172,12 @@ class ChangelogCategory(Enum):
 
 
 # Fixes read as plain sentences, as in the changelog-generator example.
-LABELLED = {Category.BREAKING, Category.FEATURES, Category.IMPROVEMENTS, Category.SECURITY}
+LABELLED = {
+    Category.BREAKING,
+    Category.FEATURES,
+    Category.IMPROVEMENTS,
+    Category.SECURITY,
+}
 
 
 @dataclass(frozen=True)
@@ -194,8 +221,12 @@ PLAIN_WORD = re.compile(r"[a-z][a-z'-]*(?![\w./`])")
 def sentence_case(text: str) -> str:
     text = text.strip()
     word = re.match(r"\w+", text)
-    if word and word.group().lower() in TERMS and not re.match(r"[\w./`]", text[word.end():word.end() + 1]):
-        return TERMS[word.group().lower()] + text[word.end():]
+    if (
+        word
+        and word.group().lower() in TERMS
+        and not re.match(r"[\w./`]", text[word.end() : word.end() + 1])
+    ):
+        return TERMS[word.group().lower()] + text[word.end() :]
     if PLAIN_WORD.match(text):
         return text[0].upper() + text[1:]
     return text
@@ -205,7 +236,11 @@ def scope_label(scope: str) -> str:
     """`player` reads Playback; an unknown `up-next` reads Up Next."""
     labels = []
     for part in (piece.strip().lower() for piece in scope.split(",") if piece.strip()):
-        words = (TERMS.get(word, word.capitalize()) for word in re.split(r"[-_\s]+", part) if word)
+        words = (
+            TERMS.get(word, word.capitalize())
+            for word in re.split(r"[-_\s]+", part)
+            if word
+        )
         labels.append(SCOPE_LABELS.get(part) or " ".join(words))
     return ", ".join(labels)
 
@@ -223,7 +258,7 @@ def breaking_text(body: str) -> str:
     first = match.group(1).strip()
     if first:
         lines.append(first)
-    rest = body[match.end():]
+    rest = body[match.end() :]
     if rest.startswith("\r\n"):
         rest = rest[2:]
     elif rest.startswith("\n"):
@@ -239,7 +274,9 @@ def entries_for(commit: CommitMessage) -> list[Entry]:
     subject = commit.subject.strip()
     header = release.HEADER.fullmatch(subject)
     footer = breaking_text(commit.body)
-    is_breaking = bool((header and header.group("bang")) or release.BREAKING.search(commit.body))
+    is_breaking = bool(
+        (header and header.group("bang")) or release.BREAKING.search(commit.body)
+    )
 
     if header:
         kind = header.group("type").lower()
@@ -249,14 +286,20 @@ def entries_for(commit: CommitMessage) -> list[Entry]:
         inner = PR_SUFFIX.sub("", subject).removeprefix('Revert "').removesuffix('"')
         reverted = release.HEADER.fullmatch(inner)
         kind, scope = "revert", ""
-        description = f"Reverted: {clean(reverted.group('description') if reverted else inner)}"
+        description = (
+            f"Reverted: {clean(reverted.group('description') if reverted else inner)}"
+        )
     else:
         kind, scope, description = "", "", clean(subject)
 
     scope_parts = [part.strip().lower() for part in scope.split(",") if part.strip()]
     category_name = CATEGORY_BY_TYPE.get(kind)
     category = Category[category_name] if category_name else None
-    is_internal = kind in ("fix", "perf") and bool(scope_parts) and all(part in INTERNAL_SCOPES for part in scope_parts)
+    is_internal = (
+        kind in ("fix", "perf")
+        and bool(scope_parts)
+        and all(part in INTERNAL_SCOPES for part in scope_parts)
+    )
     if is_internal:
         category = None
     elif category and any(part in SECURITY_SCOPES for part in scope_parts):
@@ -278,13 +321,17 @@ def entries_for(commit: CommitMessage) -> list[Entry]:
     return entries
 
 
-def build_notes(version: str, date: str, commits: Iterable[CommitMessage]) -> ReleaseNotes:
+def build_notes(
+    version: str, date: str, commits: Iterable[CommitMessage]
+) -> ReleaseNotes:
     bullets: dict[Category, list[str]] = {category: [] for category in Category}
     for commit in commits:
         for entry in entries_for(commit):
             if entry.bullet not in bullets[entry.category]:
                 bullets[entry.category].append(entry.bullet)
-    sections = tuple((category, tuple(items)) for category, items in bullets.items() if items)
+    sections = tuple(
+        (category, tuple(items)) for category, items in bullets.items() if items
+    )
     if not sections:
         sections = ((Category.IMPROVEMENTS, (f"- {NO_CHANGES}",)),)
     return ReleaseNotes(version, date, sections)
@@ -321,7 +368,12 @@ SUBHEADINGS: dict[str, Optional[UserSection]] = {
     "bug fixes": UserSection.FIXED,
 }
 NO_USER_CHANGE = {
-    "none", "n/a", "no user-visible change", "no user-visible changes", "no user-facing change", "no user-facing changes",
+    "none",
+    "n/a",
+    "no user-visible change",
+    "no user-visible changes",
+    "no user-facing change",
+    "no user-facing changes",
 }
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t#]*$", re.MULTILINE)
 BULLET = re.compile(r"^\s*[-*][ \t]+(.*)$")
@@ -363,13 +415,20 @@ class UserReleaseNotes:
         blocks = [f"Released: {self.date}"]
 
         def add(title: str, bullets: Iterable[str]) -> None:
-            blocks.append(f"## {title}\n\n" + "\n".join(f"- {text}" for text in bullets))
+            blocks.append(
+                f"## {title}\n\n" + "\n".join(f"- {text}" for text in bullets)
+            )
 
         if items.get(UserSection.BREAKING):
             add(UserSection.BREAKING.value, items[UserSection.BREAKING])
         if self.highlights:
             blocks.append("## Highlights\n\n" + format_highlights(self.highlights))
-        for section in (UserSection.NEW, UserSection.IMPROVED, UserSection.SECURITY, UserSection.FIXED):
+        for section in (
+            UserSection.NEW,
+            UserSection.IMPROVED,
+            UserSection.SECURITY,
+            UserSection.FIXED,
+        ):
             if items.get(section):
                 add(section.value, items[section])
         if len(blocks) == 1:
@@ -411,7 +470,11 @@ def strip_comments_and_fences(text: str) -> str:
                 if not fence_char:
                     fence_char, fence_len = marker[0], len(marker)
                     continue
-                if marker[0] == fence_char and len(marker) >= fence_len and not stripped[fence.end():].strip():
+                if (
+                    marker[0] == fence_char
+                    and len(marker) >= fence_len
+                    and not stripped[fence.end() :].strip()
+                ):
                     fence_char, fence_len = "", 0
                     continue
         if fence_char:
@@ -448,7 +511,10 @@ def markdown_items(block: str, keep_bullets: bool = False) -> list[str]:
             items.append((False, current))
         else:
             current.append(line.strip())
-    return [f"- {' '.join(parts)}" if (keep_bullets and is_bullet) else " ".join(parts) for is_bullet, parts in items]
+    return [
+        f"- {' '.join(parts)}" if (keep_bullets and is_bullet) else " ".join(parts)
+        for is_bullet, parts in items
+    ]
 
 
 RELEASE_NOTES_HEADINGS = {"release notes", "release note"}
@@ -465,8 +531,11 @@ def release_notes_section(body: str) -> Optional[str]:
     for index, heading in enumerate(headings):
         level = len(heading.group(1))
         if level in (2, 3) and heading_key(heading.group(2)) in RELEASE_NOTES_HEADINGS:
-            end = next((h.start() for h in headings[index + 1:] if len(h.group(1)) <= level), len(body))
-            return body[heading.end():end]
+            end = next(
+                (h.start() for h in headings[index + 1 :] if len(h.group(1)) <= level),
+                len(body),
+            )
+            return body[heading.end() : end]
     return None
 
 
@@ -491,20 +560,34 @@ def parse_release_notes_section(section: Optional[str]) -> Optional[ParsedPrNote
         return kept
 
     subheadings = list(HEADING.finditer(section))
-    unsectioned += keep(markdown_items(section[: subheadings[0].start()] if subheadings else section))
+    unsectioned += keep(
+        markdown_items(section[: subheadings[0].start()] if subheadings else section)
+    )
     for index, heading in enumerate(subheadings):
-        end = subheadings[index + 1].start() if index + 1 < len(subheadings) else len(section)
-        block = section[heading.end():end]
+        end = (
+            subheadings[index + 1].start()
+            if index + 1 < len(subheadings)
+            else len(section)
+        )
+        block = section[heading.end() : end]
         key = heading_key(heading.group(2))
         if key == "highlights":
             highlights += keep(markdown_items(block, keep_bullets=True))
         elif key in SUBHEADINGS:
-            sectioned.setdefault(SUBHEADINGS[key], []).extend(keep(markdown_items(block)))
+            sectioned.setdefault(SUBHEADINGS[key], []).extend(
+                keep(markdown_items(block))
+            )
         else:
             unsectioned += keep(markdown_items(block))
-    sectioned_tuple = tuple((section_name, tuple(items)) for section_name, items in sectioned.items() if items)
+    sectioned_tuple = tuple(
+        (section_name, tuple(items))
+        for section_name, items in sectioned.items()
+        if items
+    )
     if highlights or sectioned_tuple or unsectioned:
-        return ParsedPrNotes(False, tuple(highlights), sectioned_tuple, tuple(unsectioned))
+        return ParsedPrNotes(
+            False, tuple(highlights), sectioned_tuple, tuple(unsectioned)
+        )
     if saw_no_change:
         return ParsedPrNotes(True, (), (), ())
     return None
@@ -518,10 +601,14 @@ def commit_kind(subject: str) -> str:
     return "revert" if stripped.startswith('Revert "') else ""
 
 
-def pr_note_rule(commit: CommitMessage) -> tuple[release.BumpLevel, list[Category], bool]:
+def pr_note_rule(
+    commit: CommitMessage,
+) -> tuple[release.BumpLevel, list[Category], bool]:
     bump = release.classify_commit(commit)
     categories = [entry.category for entry in entries_for(commit)]
-    is_perf_patch = bump == release.BumpLevel.PATCH and commit_kind(commit.subject) == "perf"
+    is_perf_patch = (
+        bump == release.BumpLevel.PATCH and commit_kind(commit.subject) == "perf"
+    )
     return bump, categories, is_perf_patch
 
 
@@ -540,18 +627,25 @@ def squash_commit_for_pr(
         effective = CommitMessage(commits[0].subject, commits[0].body)
     else:
         squash_body = "\n\n".join(
-            f"* {commit.subject}" + (f"\n\n{commit.body}" if commit.body else "") for commit in commits
+            f"* {commit.subject}" + (f"\n\n{commit.body}" if commit.body else "")
+            for commit in commits
         )
         effective = CommitMessage(title, squash_body)
 
     errors: list[str] = []
-    if release.BREAKING.search(cleaned_body) and release.classify_commit(effective) != release.BumpLevel.MAJOR:
+    if (
+        release.BREAKING.search(cleaned_body)
+        and release.classify_commit(effective) != release.BumpLevel.MAJOR
+    ):
         errors.append(
             "A `BREAKING CHANGE:` line in the PR body is discarded when GitHub squash-merges with commit messages; "
             "mark the PR/commit title with `!` or put `BREAKING CHANGE:` in a commit body."
         )
     if (
-        any(release.classify_commit(commit) == release.BumpLevel.MAJOR for commit in commits)
+        any(
+            release.classify_commit(commit) == release.BumpLevel.MAJOR
+            for commit in commits
+        )
         and release.classify_commit(effective) != release.BumpLevel.MAJOR
     ):
         errors.append(
@@ -580,7 +674,9 @@ def check_pr_release_notes(
         commit = CommitMessage(title, cleaned)
         drift_errors: list[str] = []
     else:
-        commit, drift_errors = squash_commit_for_pr(title, cleaned, commits, total_commits=total_commits)
+        commit, drift_errors = squash_commit_for_pr(
+            title, cleaned, commits, total_commits=total_commits
+        )
     bump = release.classify_commit(commit)
     entries = entries_for(commit)
     parsed = parse_release_notes_section(release_notes_section(cleaned))
@@ -605,7 +701,9 @@ def check_pr_release_notes(
         ]
     is_breaking = bump == release.BumpLevel.MAJOR
     kind = commit_kind(commit.subject)
-    allows_none = not is_breaking and (not entries or all(entry.category == Category.FIXES for entry in entries))
+    allows_none = not is_breaking and (
+        not entries or all(entry.category == Category.FIXES for entry in entries)
+    )
     if parsed.suppressed:
         if is_breaking:
             return [
@@ -638,7 +736,9 @@ def check_pr_release_notes(
             "mark the PR title with `!` or add a `BREAKING CHANGE:` footer so the SemVer bump matches."
         )
     if sections and not is_breaking:
-        if bump == release.BumpLevel.MINOR and not (sections & {UserSection.NEW, UserSection.IMPROVED}):
+        if bump == release.BumpLevel.MINOR and not (
+            sections & {UserSection.NEW, UserSection.IMPROVED}
+        ):
             errors.append(
                 "`feat` PRs bump the minor version and must include `### New` or `### Improved` in "
                 "`## Release Notes` (or use `fix:` for bug-fix-only changes)."
@@ -653,7 +753,9 @@ def check_pr_release_notes(
                 errors.append(
                     "`perf` PRs must include `### Improved` in `## Release Notes`."
                 )
-            if kind != "perf" and not (sections & {UserSection.FIXED, UserSection.SECURITY}):
+            if kind != "perf" and not (
+                sections & {UserSection.FIXED, UserSection.SECURITY}
+            ):
                 errors.append(
                     "`fix` and `revert` PRs must include `### Fixed` or `### Security` in `## Release Notes` "
                     "(or use `feat` when shipping enhancements without a bug fix)."
@@ -686,11 +788,15 @@ def parse_pr_notes(body: str) -> Optional[ParsedPrNotes]:
     if legacy:
         if all(is_no_change(note) for note in legacy):
             return ParsedPrNotes(True, (), (), ())
-        return ParsedPrNotes(False, (), (), tuple(note for note in legacy if not is_no_change(note)))
+        return ParsedPrNotes(
+            False, (), (), tuple(note for note in legacy if not is_no_change(note))
+        )
     return None
 
 
-def notes_for_commit(commit: CommitMessage, pr_bodies: Mapping[int, str]) -> Optional[ParsedPrNotes]:
+def notes_for_commit(
+    commit: CommitMessage, pr_bodies: Mapping[int, str]
+) -> Optional[ParsedPrNotes]:
     # Only a trailing `(#N)` identifies the merged pull request for this commit.
     match = TRAILING_PR_NUMBER.search(commit.subject)
     if not match:
@@ -700,7 +806,10 @@ def notes_for_commit(commit: CommitMessage, pr_bodies: Mapping[int, str]) -> Opt
 
 
 def build_user_notes(
-    version: str, date: str, commits: Iterable[CommitMessage], pr_bodies: Mapping[int, str]
+    version: str,
+    date: str,
+    commits: Iterable[CommitMessage],
+    pr_bodies: Mapping[int, str],
 ) -> UserReleaseNotes:
     highlights: list[str] = []
     bullets: dict[UserSection, list[str]] = {section: [] for section in UserSection}
@@ -719,7 +828,9 @@ def build_user_notes(
             continue
         written = {section for section, items in notes.sectioned if items}
         if notes.unsectioned:
-            non_breaking = [entry for entry in entries if entry.category != Category.BREAKING]
+            non_breaking = [
+                entry for entry in entries if entry.category != Category.BREAKING
+            ]
             if non_breaking:
                 default = USER_SECTION_BY_CATEGORY[non_breaking[0].category]
             elif breaking:
@@ -741,7 +852,9 @@ def build_user_notes(
         if UserSection.BREAKING not in written:
             for entry in breaking:
                 add(UserSection.BREAKING, entry.item)
-    sections = tuple((section, tuple(items)) for section, items in bullets.items() if items)
+    sections = tuple(
+        (section, tuple(items)) for section, items in bullets.items() if items
+    )
     return UserReleaseNotes(version, date, tuple(highlights), sections)
 
 
@@ -754,14 +867,24 @@ def load_pr_bodies(path: Path) -> dict[int, str]:
         pairs = list(data.items())
     elif isinstance(data, list):
         if not all(isinstance(item, dict) for item in data):
-            raise release.ReleaseError(f"{path} must list objects with number and body.")
+            raise release.ReleaseError(
+                f"{path} must list objects with number and body."
+            )
         pairs = [(item.get("number"), item.get("body")) for item in data]
     else:
-        raise release.ReleaseError(f"{path} must be a JSON object or array, got {type(data).__name__}.")
+        raise release.ReleaseError(
+            f"{path} must be a JSON object or array, got {type(data).__name__}."
+        )
     bodies: dict[int, str] = {}
     for number, body in pairs:
-        if isinstance(number, bool) or not re.fullmatch(r"\d+", str(number)) or not isinstance(body, (str, type(None))):
-            raise release.ReleaseError(f"{path} has an invalid entry for pull request {number!r}.")
+        if (
+            isinstance(number, bool)
+            or not re.fullmatch(r"\d+", str(number))
+            or not isinstance(body, (str, type(None)))
+        ):
+            raise release.ReleaseError(
+                f"{path} has an invalid entry for pull request {number!r}."
+            )
         bodies[int(number)] = body or ""
     return bodies
 
@@ -784,18 +907,28 @@ def format_commit_refs(subject: str, sha: str, repo: str) -> str:
     pr_match = TRAILING_PR_NUMBER.search(subject)
     if pr_match:
         pr = pr_match.group(1)
-        refs.append(f"[#{pr}](https://github.com/{repo}/pull/{pr})" if repo else f"#{pr}")
+        refs.append(
+            f"[#{pr}](https://github.com/{repo}/pull/{pr})" if repo else f"#{pr}"
+        )
     if sha:
-        refs.append(f"[`{sha}`](https://github.com/{repo}/commit/{sha})" if repo else f"`{sha}`")
+        refs.append(
+            f"[`{sha}`](https://github.com/{repo}/commit/{sha})" if repo else f"`{sha}`"
+        )
     return f" ({', '.join(refs)})" if refs else ""
 
 
-def changelog_entries_for(commit: CommitMessage, repo: str = DEFAULT_REPO) -> list[tuple[ChangelogCategory, str]]:
+def changelog_entries_for(
+    commit: CommitMessage, repo: str = DEFAULT_REPO
+) -> list[tuple[ChangelogCategory, str]]:
     subject = commit.subject.strip()
     header = release.HEADER.fullmatch(subject)
     footer = breaking_text(commit.body)
-    is_breaking = bool((header and header.group("bang")) or release.BREAKING.search(commit.body))
-    if not is_breaking and (CHANGELOG_BOT_SUBJECT.match(subject) or MERGE_SUBJECT.match(subject)):
+    is_breaking = bool(
+        (header and header.group("bang")) or release.BREAKING.search(commit.body)
+    )
+    if not is_breaking and (
+        CHANGELOG_BOT_SUBJECT.match(subject) or MERGE_SUBJECT.match(subject)
+    ):
         return []
 
     if header:
@@ -806,7 +939,9 @@ def changelog_entries_for(commit: CommitMessage, repo: str = DEFAULT_REPO) -> li
         inner = PR_SUFFIX.sub("", subject).removeprefix('Revert "').removesuffix('"')
         reverted = release.HEADER.fullmatch(inner)
         kind, scope = "revert", ""
-        description = f"Reverted: {clean(reverted.group('description') if reverted else inner)}"
+        description = (
+            f"Reverted: {clean(reverted.group('description') if reverted else inner)}"
+        )
     else:
         kind, scope, description = "", "", clean(subject)
 
@@ -814,7 +949,8 @@ def changelog_entries_for(commit: CommitMessage, repo: str = DEFAULT_REPO) -> li
     category_name = CHANGELOG_CATEGORY_BY_TYPE.get(kind, "OTHER")
     category = ChangelogCategory[category_name]
     if category == ChangelogCategory.FIXES and (
-        any(part in SECURITY_SCOPES for part in scope_parts) or (kind == "fix" and SECURITY_WORDS.search(description))
+        any(part in SECURITY_SCOPES for part in scope_parts)
+        or (kind == "fix" and SECURITY_WORDS.search(description))
     ):
         category = ChangelogCategory.SECURITY
 
@@ -840,12 +976,16 @@ def changelog_entries_for(commit: CommitMessage, repo: str = DEFAULT_REPO) -> li
 def build_technical_changelog(
     version: str, date: str, commits: Iterable[CommitMessage], repo: str = DEFAULT_REPO
 ) -> TechnicalChangelog:
-    bullets: dict[ChangelogCategory, list[str]] = {category: [] for category in ChangelogCategory}
+    bullets: dict[ChangelogCategory, list[str]] = {
+        category: [] for category in ChangelogCategory
+    }
     for commit in commits:
         for category, text in changelog_entries_for(commit, repo=repo):
             if text not in bullets[category]:
                 bullets[category].append(text)
-    sections = tuple((category, tuple(items)) for category, items in bullets.items() if items)
+    sections = tuple(
+        (category, tuple(items)) for category, items in bullets.items() if items
+    )
     if not sections:
         sections = ((ChangelogCategory.MAINTENANCE, (f"- {NO_CHANGES}",)),)
     return TechnicalChangelog(version, date, sections)
@@ -854,7 +994,11 @@ def build_technical_changelog(
 def read_pr_commits(start: str, end: str) -> tuple[list[CommitMessage], int]:
     total = int(release.git("rev-list", "--count", f"{start}..{end}").stdout.strip())
     output = release.git(
-        "log", "--no-merges", "--reverse", f"--format=%s{release.FIELD_END}%b{release.RECORD_END}", f"{start}..{end}"
+        "log",
+        "--no-merges",
+        "--reverse",
+        f"--format=%s{release.FIELD_END}%b{release.RECORD_END}",
+        f"{start}..{end}",
     ).stdout
     return release.parse_git_log(output), total
 
@@ -862,7 +1006,11 @@ def read_pr_commits(start: str, end: str) -> tuple[list[CommitMessage], int]:
 def read_commits(start: str, end: str) -> list[CommitMessage]:
     log_range = f"{start}..{end}" if start else end
     output = release.git(
-        "log", "--abbrev=8", "--reverse", f"--format=%h{release.FIELD_END}%s{release.FIELD_END}%b{release.RECORD_END}", log_range
+        "log",
+        "--abbrev=8",
+        "--reverse",
+        f"--format=%h{release.FIELD_END}%s{release.FIELD_END}%b{release.RECORD_END}",
+        log_range,
     ).stdout
     commits: list[CommitMessage] = []
     for record in output.split(release.RECORD_END):
@@ -880,15 +1028,21 @@ def insert_entry(changelog: str, version: str, entry: str) -> Optional[str]:
     if re.search(rf"^## \[{re.escape(version)}\]", changelog, re.MULTILINE):
         return None
     target_version = release.parse_version(version)
-    marker = re.search(rf"^{re.escape(RELEASES_MARKER)}[ \t]*\n?", changelog, re.MULTILINE)
+    marker = re.search(
+        rf"^{re.escape(RELEASES_MARKER)}[ \t]*\n?", changelog, re.MULTILINE
+    )
     if marker:
         search_from = marker.end()
     else:
-        unreleased = re.search(r"^## \[Unreleased\].*$", changelog, re.MULTILINE | re.IGNORECASE)
+        unreleased = re.search(
+            r"^## \[Unreleased\].*$", changelog, re.MULTILINE | re.IGNORECASE
+        )
         search_from = unreleased.end() if unreleased else 0
 
     at: Optional[int] = None
-    for heading in re.finditer(r"^## \[([^\]]+)\]", changelog[search_from:], re.MULTILINE):
+    for heading in re.finditer(
+        r"^## \[([^\]]+)\]", changelog[search_from:], re.MULTILINE
+    ):
         heading_text = heading.group(1)
         if release.VERSION.fullmatch(heading_text):
             if target_version > release.parse_version(heading_text):
@@ -924,7 +1078,9 @@ def main(argv: list[str]) -> int:
     for name in ("release", "update"):
         command = commands.add_parser(name)
         command.add_argument("--version", required=True)
-        command.add_argument("--date", default=datetime.now(timezone.utc).date().isoformat())
+        command.add_argument(
+            "--date", default=datetime.now(timezone.utc).date().isoformat()
+        )
         command.add_argument("--from", dest="start", default="")
         command.add_argument("--to", dest="end", default="HEAD")
         if name == "release":
@@ -942,8 +1098,14 @@ def main(argv: list[str]) -> int:
     try:
         if args.command == "check-pr":
             if bool(args.base_sha) != bool(args.head_sha):
-                raise release.ReleaseError("Pass both --base-sha and --head-sha together.")
-            pr_commits, total_commits = read_pr_commits(args.base_sha, args.head_sha) if args.base_sha else (None, None)
+                raise release.ReleaseError(
+                    "Pass both --base-sha and --head-sha together."
+                )
+            pr_commits, total_commits = (
+                read_pr_commits(args.base_sha, args.head_sha)
+                if args.base_sha
+                else (None, None)
+            )
             errors = check_pr_release_notes(
                 args.title,
                 args.body_file.read_text(encoding="utf-8"),
@@ -955,14 +1117,20 @@ def main(argv: list[str]) -> int:
             return 1 if errors else 0
         version = release.parse_version(args.version).text
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date):
-            raise release.ReleaseError(f"Date must look like 2026-01-31, got {args.date!r}.")
+            raise release.ReleaseError(
+                f"Date must look like 2026-01-31, got {args.date!r}."
+            )
         commits = read_commits(args.start, args.end)
         if args.command == "release":
             pr_bodies = load_pr_bodies(args.pr_notes_file) if args.pr_notes_file else {}
-            sys.stdout.write(build_user_notes(version, args.date, commits, pr_bodies).render())
+            sys.stdout.write(
+                build_user_notes(version, args.date, commits, pr_bodies).render()
+            )
             return 0
         notes = build_technical_changelog(version, args.date, commits, repo=args.repo)
-        updated = insert_entry(args.file.read_text(encoding="utf-8"), version, notes.changelog_entry())
+        updated = insert_entry(
+            args.file.read_text(encoding="utf-8"), version, notes.changelog_entry()
+        )
         if updated is None:
             print(f"{args.file} already lists {version}.", file=sys.stderr)
             return 0
@@ -970,7 +1138,10 @@ def main(argv: list[str]) -> int:
         print(f"Added {version} to {args.file}.", file=sys.stderr)
         return 0
     except subprocess.CalledProcessError as error:
-        print(f"::error::git {' '.join(error.cmd[1:])} failed: {error.stderr.strip()}", file=sys.stderr)
+        print(
+            f"::error::git {' '.join(error.cmd[1:])} failed: {error.stderr.strip()}",
+            file=sys.stderr,
+        )
     except release.ReleaseError as error:
         print(f"::error::{error}", file=sys.stderr)
     except OSError as error:
