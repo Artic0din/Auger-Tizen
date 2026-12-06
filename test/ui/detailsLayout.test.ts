@@ -2805,7 +2805,7 @@ detailTest('Version options expose source codec, container and file size below t
     assert.equal(await tv.page.locator('[data-focus="version:42"] .details-option-subtext').textContent(), 'H.264 · MKV · 8.43 GB');
 });
 
-detailTest('Version summary shows the best version while the picker lists every version in server order', async tv => {
+detailTest('Version summary shows the server\'s first version and the picker lists every version in server order', async tv => {
     const catalog = tv.fake.catalog; assert.ok(catalog instanceof FakeDetails);
     const reply = catalog.route('GET', '/catalog/items/movie%3Am0001', 'p-owner');
     const body = reply?.body as { versions: Record<string, unknown>[] };
@@ -2817,17 +2817,18 @@ detailTest('Version summary shows the best version while the picker lists every 
     ];
     await tv.page.route('**/api/v2/catalog/items/movie%3Am0001?**', route => route.fulfill({ json: { ...body, versions, user_data: { played: false } } }));
     await tv.page.locator('[data-section="recently_added"] [data-focus="movie:m0001"]').first().click();
-    assert.equal(await tv.page.locator('[data-track-summary="version"] span').textContent(), 'Auto · 2160p · DV');
+    assert.equal(await tv.page.locator('[data-track-summary="version"] span').textContent(), 'Auto · 720p', 'Auto never re-sorts the server\'s order');
     await tv.page.locator('[data-focus="version"]').click();
     const picker = tv.page.getByRole('dialog', { name: 'Version', exact: true });
     await picker.locator('[data-focus="version:auto"]').waitFor();
     assert.deepEqual(await picker.locator('[role="radio"] .details-option-title').allTextContents(), ['Auto', '720p · H.264 · AAC', '2160p · HEVC · DV · EAC3', '1080p · H.264 · AAC']);
 });
 
+// The server lists versions best first (silo-server `sortFileVersions`); Auto keeps that order.
 const rankedVersions = (template: Record<string, unknown>): Record<string, unknown>[] => [
-    { ...template, file_id: 'low', resolution: '720p', codec_video: 'h264', codec_audio: 'aac', hdr: false },
     { ...template, file_id: 'uhd', resolution: '2160p', codec_video: 'hevc', codec_audio: 'eac3', hdr: true },
     { ...template, file_id: 'mid', resolution: '1080p', codec_video: 'h264', codec_audio: 'aac', hdr: false },
+    { ...template, file_id: 'low', resolution: '720p', codec_video: 'h264', codec_audio: 'aac', hdr: false },
 ];
 
 async function routeVersions(tv: Tv, catalog: FakeDetails, versions: (template: Record<string, unknown>) => Record<string, unknown>[]): Promise<void> {
@@ -2893,7 +2894,73 @@ detailTest('A version with no metadata is named Auto in the Version list, as on 
     await tv.page.locator('[data-focus="version"]').click();
     const picker = tv.page.getByRole('dialog', { name: 'Version', exact: true });
     await picker.locator('[data-focus="version:auto"]').waitFor();
-    assert.deepEqual(await picker.locator('[role="radio"] .details-option-title').allTextContents(), ['Auto', 'Auto', '720p · H.264 · AAC', '2160p · HEVC · HDR · EAC3', '1080p · H.264 · AAC']);
+    assert.deepEqual(await picker.locator('[role="radio"] .details-option-title').allTextContents(), ['Auto', 'Auto', '2160p · HEVC · HDR · EAC3', '1080p · H.264 · AAC', '720p · H.264 · AAC']);
+});
+
+// Cuts: silo-apple DetailVersionSelection at d06d51e58b2ac1616a19f704de9b0baf11119030 and
+// 7bb5181b16fbef2517a0f082bf61731157d2fd33.
+async function routeMovie(tv: Tv, details: FakeDetails, extra: (template: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
+    const body = details.route('GET', '/catalog/items/movie%3Am0001', 'p-owner')?.body as { versions: Record<string, unknown>[] };
+    await tv.page.route('**/api/v2/catalog/items/movie%3Am0001?**', route => route.fulfill({ json: { ...body, ...extra(body.versions[0] ?? {}) } }));
+}
+
+const bare = { codec_video: undefined, codec_audio: undefined, video_tracks: undefined };
+
+detailTest('Details opens on the server\'s recommended cut, not the sharpest file', async (tv, { details }) => {
+    await routeMovie(tv, details, template => ({
+        versions: [
+            { ...template, ...bare, file_id: 'theatrical-uhd', resolution: '2160p', hdr: true, edition_key: 'theatrical', edition_raw: 'Theatrical' },
+            { ...template, ...bare, file_id: 'standard-hd', resolution: '1080p', hdr: false },
+            { ...template, ...bare, file_id: 'standard-sd', resolution: '720p', hdr: false },
+        ],
+        playback_variants: [
+            { variant_id: 'standard', edition_key: '', part_count: 1, parts: [] },
+            { variant_id: 'theatrical', edition_key: 'theatrical', edition_raw: 'Theatrical', part_count: 1, parts: [] },
+        ],
+        user_data: { played: false },
+    }));
+    await openMovie(tv);
+    assert.equal(await versionSummary(tv), 'Auto · 1080p', 'playback_variants[0] wins over a later 2160p cut');
+    await tv.page.locator('[data-focus="version"]').click();
+    const picker = tv.page.getByRole('dialog', { name: 'Version', exact: true });
+    await picker.locator('[data-focus="version:auto"]').waitFor();
+    assert.deepEqual(await picker.locator('[role="radio"] .details-option-title').allTextContents(), ['Auto', '2160p · HDR', '1080p', '720p'], 'the picker keeps every version in server order');
+});
+
+detailTest('Details keeps the cut last played when its file is gone, even under a Resolution cap', async (tv, { details }) => {
+    await routeMovie(tv, details, template => ({
+        versions: [
+            { ...template, ...bare, hdr: false, file_id: 'dc-uhd', resolution: '2160p', edition_key: 'directors_cut' },
+            { ...template, ...bare, hdr: false, file_id: 'th-uhd', resolution: '2160p', edition_key: 'theatrical' },
+            { ...template, ...bare, hdr: false, file_id: 'th-sd', resolution: '720p', edition_key: 'theatrical' },
+        ],
+        user_data: { played: false, last_file_id: 'gone', last_edition_key: 'theatrical' },
+    }));
+    await openMovie(tv);
+    assert.equal(await versionSummary(tv), 'Auto · 720p', 'Auto stays in the Theatrical cut and fits the cap there');
+}, undefined, settings => settings.profile().set(QUALITY_KEY, '1080p'));
+
+detailTest('A position saved on another library\'s cut offers Play, not Resume, and Details lists only its own versions', async (tv, { details }) => {
+    await routeMovie(tv, details, template => ({
+        versions: [{ ...template, file_id: '28', resolution: '2160p', edition_key: 'directors_cut', edition_raw: 'Directors Cut' }],
+        user_data: { played: false, position_seconds: 900, duration_seconds: 5400, last_file_id: '56', last_edition_key: 'theatrical' },
+    }));
+    await openMovie(tv);
+    await tv.page.locator('[data-focus="play"]').waitFor();
+    assert.equal(await tv.page.locator('[data-focus="resume"]').count(), 0, 'the 15-minute position belongs to the Theatrical cut');
+    assert.match(await tv.page.locator('[data-focus="play"]').textContent() ?? '', /Play/);
+    assert.equal(await tv.page.locator('[data-focus="version"]').getAttribute('aria-disabled'), 'true', 'the one listed version is all Details offers');
+    assert.equal(tv.fake.requests.filter(request => request.path.startsWith('/watch/')).length, 0, 'no /watch read replaces the catalog\'s version list');
+});
+
+detailTest('A position saved on the listed cut still offers Resume', async (tv, { details }) => {
+    await routeMovie(tv, details, template => ({
+        versions: [{ ...template, file_id: '28', resolution: '2160p', edition_key: 'directors_cut' }],
+        user_data: { played: false, position_seconds: 900, duration_seconds: 5400, last_file_id: '56', last_edition_key: 'directors_cut' },
+    }));
+    await openMovie(tv);
+    await tv.page.locator('[data-focus="resume"]').waitFor();
+    assert.equal(await tv.page.locator('[data-focus="play"]').count(), 1);
 });
 
 detailTest('Auto subtitle summary uses the Apple None fallback without effective preference fields', async tv => {
