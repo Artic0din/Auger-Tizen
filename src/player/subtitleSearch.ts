@@ -33,6 +33,7 @@ const NO_RESULTS = "__no_results__";
 function shown(text: string, language?: string): string {
     if (text === UNAVAILABLE) return translate("subtitleSearch.notSetUpShort");
     if (text === ADDING) return translate("subtitleSearch.adding");
+    if (text === STORED) return translate("subtitleSearch.stored");
     if (text === SEARCHING) return `${translate("subtitleSearch.searching")} ${translate("subtitleSearch.searchingNote")}`;
     if (text === NO_RESULTS) return language !== undefined ? translate("subtitleSearch.noResults", { language }) : translate("subtitleSearch.noResultsAnyLanguage");
     return text;
