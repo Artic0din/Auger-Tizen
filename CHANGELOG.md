@@ -6,6 +6,34 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.30.0] - 2026-12-06
+
+### Features
+
+- **Languages, Diagnostics**: Adopt matched catalog keys, add S95C hardware probe, and reconcile docs ([#1097](https://github.com/Artic0din/Auger-Tizen/pull/1097), [`cc42e3fe`](https://github.com/Artic0din/Auger-Tizen/commit/cc42e3fe))
+
+### Performance
+
+- **Interface**: Eliminate closed-panel DOM churn and duplicate dropdown blur ([#1095](https://github.com/Artic0din/Auger-Tizen/pull/1095), [`311f32a5`](https://github.com/Artic0din/Auger-Tizen/commit/311f32a5))
+
+## [0.29.2] - 2026-12-06
+
+### Fixes
+
+- **Subtitles**: Align secondary sidecars independently and gate AVPlay-primary support ([#1096](https://github.com/Artic0din/Auger-Tizen/pull/1096), [`a4674bac`](https://github.com/Artic0din/Auger-Tizen/commit/a4674bac))
+
+### Refactors & Maintenance
+
+- **Dependencies**: Bump @types/node from 26.6.6 to 26.6.11 ([#1080](https://github.com/Artic0din/Auger-Tizen/pull/1080), [`9ebc06f4`](https://github.com/Artic0din/Auger-Tizen/commit/9ebc06f4))
+
+### Tests
+
+- **Guards**: Enforce repository invariants in types, tests, and CI ([#1092](https://github.com/Artic0din/Auger-Tizen/pull/1092), [`88d16f92`](https://github.com/Artic0din/Auger-Tizen/commit/88d16f92))
+
+### Documentation
+
+- Prune redundant specs to empirically validated domain instructions ([#1093](https://github.com/Artic0din/Auger-Tizen/pull/1093), [`484791cd`](https://github.com/Artic0din/Auger-Tizen/commit/484791cd))
+
 ## [0.29.1] - 2026-12-04
 
 ### Fixes

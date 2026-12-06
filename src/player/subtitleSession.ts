@@ -423,7 +423,7 @@ export class SubtitleSession {
     selectSecondarySubtitle(trackId: string | undefined): void {
         const snap = this.host.snapshot();
         if (!snap.live || this.destroyed || snap.plan === undefined || snap.hidden || snap.restoring) return;
-        this.captions.selectSecondary(snap.plan, trackId, key => this.tools.timingVersion(key));
+        this.captions.selectSecondary(snap.plan, trackId, key => this.tools.timingVersion(key), this.shownSubtitleId(snap.plan));
     }
 
     startSubtitleAI(language: string): void {
@@ -1025,7 +1025,7 @@ export class SubtitleSession {
     }
 
     private readCaptionsFor(plan: PlaybackPlan): void {
-        this.captions.readPrimary(plan, key => this.tools.timingVersion(key), (loaded, error) => this.captionReadFailed(loaded, error));
+        this.captions.readPrimary(plan, key => this.tools.timingVersion(key), (loaded, error) => this.captionReadFailed(loaded, error), false, this.shownSubtitleId(plan));
     }
 
     private attachDownloaded(id: string): boolean {

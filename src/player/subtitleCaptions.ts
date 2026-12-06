@@ -88,12 +88,22 @@ export interface CaptionsOverlayView {
  * Owns primary + secondary sidecar cue loading, truncation refetch, sync-triggered refresh,
  * and the single unified Profile subtitle preference read (appearance + delay).
  */
+/**
+ * Inventory sidecar URLs are served on the source movie timeline (`timing_origin_seconds = 0` in
+ * `silo-server/internal/api/handlers/playback_v3.go:4960`; Apple TV `AetherPlaybackController.swift:940-952`),
+ * independent of whatever timing origin the primary artifact uses. Honor a per-track origin if published.
+ */
+export function secondaryTimingOrigin(row: SubtitleTrack): number {
+    return row.timingOriginSeconds ?? 0;
+}
+
 export class SubtitleCaptions {
     private readonly session: NativeSession;
     private readonly clock: Clock;
     private readonly signal: AbortSignal;
     private readonly publicStorage: PublicStorage | undefined;
     private readonly onChanged: () => void;
+    private readonly allowNativePrimarySecondary: boolean;
 
     private destroyed = false;
     private display: SubtitleDisplay | undefined;
@@ -130,6 +140,7 @@ export class SubtitleCaptions {
         publicStorage: PublicStorage | undefined,
         onChanged: () => void,
         recordLoad: SubtitleCaptions["recordLoad"],
+        allowNativePrimarySecondary = false,
     ) {
         this.recordLoad = recordLoad;
         this.session = session;
@@ -137,6 +148,7 @@ export class SubtitleCaptions {
         this.signal = signal;
         this.publicStorage = publicStorage;
         this.onChanged = onChanged;
+        this.allowNativePrimarySecondary = allowNativePrimarySecondary;
     }
 
     get captionKey(): string | undefined { return this.key; }
@@ -231,10 +243,11 @@ export class SubtitleCaptions {
         timingVersionOf: (key: string | undefined) => number,
         onPrimaryFailed: (loaded: PlaybackPlan, error: unknown) => boolean,
         refresh = false,
+        shownId: string | undefined = plan.subtitle.trackId,
     ): void {
         const artifact = plan.subtitle.mode === "render" || plan.subtitle.mode === "convert" ? plan.subtitle.artifact : undefined;
         const key = captionKeyOf(plan);
-        this.reconcileSecondary(plan, timingVersionOf);
+        this.reconcileSecondary(plan, timingVersionOf, shownId);
         if (!refresh && key !== undefined && key === this.key) return;
         const shownTiming = this.timing;
         this.key = key;
@@ -297,16 +310,25 @@ export class SubtitleCaptions {
         })();
     }
 
-    selectSecondary(plan: PlaybackPlan, trackId: string | undefined, timingVersionOf: (key: string | undefined) => number): void {
+    private nativePrimaryActive(plan: PlaybackPlan, shownId: string | undefined): boolean {
+        return this.allowNativePrimarySecondary
+            && shownId !== undefined
+            && this.key === undefined
+            && this.notice !== CAPTION_FAILED
+            && (plan.subtitle.mode === "render" || plan.subtitle.mode === "convert");
+    }
+
+    selectSecondary(plan: PlaybackPlan, trackId: string | undefined, timingVersionOf: (key: string | undefined) => number, shownId: string | undefined = plan.subtitle.trackId): void {
         if (trackId === undefined) {
             this.clearSecondary();
             this.onChanged();
             return;
         }
-        const artifact = plan.subtitle.artifact;
+        const artifact = plan.subtitle.mode === "render" || plan.subtitle.mode === "convert" ? plan.subtitle.artifact : undefined;
+        const primaryActive = (this.key !== undefined && artifact !== undefined) || this.nativePrimaryActive(plan, shownId);
         const row = secondaryRows(plan).find(candidate => candidate.trackId === trackId);
-        if (this.key === undefined || artifact === undefined || row === undefined || row.trackId === plan.subtitle.trackId) return;
-        this.startSecondary(row, artifact.origin, timingVersionOf);
+        if (!primaryActive || row === undefined || row.trackId === shownId) return;
+        this.startSecondary(row, secondaryTimingOrigin(row), timingVersionOf);
         this.onChanged();
     }
 
@@ -335,7 +357,8 @@ export class SubtitleCaptions {
         shownId: string | undefined,
         orderingLanguage: string | undefined,
     ): { readonly secondary?: { readonly choices: readonly TrackChoice[]; readonly selectedId: string | undefined } } {
-        if (this.key === undefined || shownId === undefined) return {};
+        const allowNative = this.nativePrimaryActive(plan, shownId);
+        if ((this.key === undefined && !allowNative) || shownId === undefined) return {};
         const rows = orderedInventory(secondaryRows(plan), orderingLanguage);
         if (rows.length === 0) return {};
         return {
@@ -365,14 +388,17 @@ export class SubtitleCaptions {
         this.display?.destroy();
     }
 
-    /** SECONDARY follows its primary: it ends with the primary's artifact, or when the primary becomes the same track. */
-    private reconcileSecondary(plan: PlaybackPlan, timingVersionOf: (key: string | undefined) => number): void {
+    /** SECONDARY follows its primary: it ends when primary turns off, burns in, or becomes the same track; cues align to the secondary track's own timing origin. */
+    private reconcileSecondary(plan: PlaybackPlan, timingVersionOf: (key: string | undefined) => number, shownId: string | undefined = plan.subtitle.trackId): void {
         if (this.secondaryId === undefined) return;
         const artifact = plan.subtitle.mode === "render" || plan.subtitle.mode === "convert" ? plan.subtitle.artifact : undefined;
-        const row = secondaryRows(plan).find(candidate => candidate.trackId === this.secondaryId && candidate.trackId !== plan.subtitle.trackId);
-        if (artifact === undefined || row === undefined) this.clearSecondary();
-        // A replan that moved the primary's timing origin moves where the second track's cues belong, and one that gave the row a new session URL leaves the old read against a dead session.
-        else if (artifact.origin !== this.secondaryOrigin || row.url !== this.secondaryUrl) this.startSecondary(row, artifact.origin, timingVersionOf);
+        const nativePrimaryAllowed = this.nativePrimaryActive(plan, shownId);
+        const row = secondaryRows(plan).find(candidate => candidate.trackId === this.secondaryId && candidate.trackId !== shownId);
+        if ((artifact === undefined && !nativePrimaryAllowed) || row === undefined) this.clearSecondary();
+        else {
+            const origin = secondaryTimingOrigin(row);
+            if (origin !== this.secondaryOrigin || row.url !== this.secondaryUrl) this.startSecondary(row, origin, timingVersionOf);
+        }
     }
 
     /** `refresh` rereads the shown secondary after a timing change, keeping its line and its selection unless new cues load. */
@@ -396,7 +422,11 @@ export class SubtitleCaptions {
                 const cues = await downloadSubtitle(
                     this.clock,
                     abort.signal,
-                    async () => this.session.http.subtitleText(await this.captionUrl(row.url ?? "", abort.signal), abort.signal, keep),
+                    async () => {
+                        const url = await this.captionUrl(row.url ?? "", abort.signal);
+                        this.ensurePreferencesForArtifact();
+                        return this.session.http.subtitleText(url, abort.signal, keep);
+                    },
                     text => decodeCues(text, secondaryFormat(row) ?? "", origin),
                     partial => {
                         if (!current() || keep) return;

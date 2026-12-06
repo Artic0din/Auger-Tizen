@@ -1038,7 +1038,8 @@
 .skyline-panel.skyline-flyout { animation: skyline-appear 160ms ease-in-out; }
 @keyframes skyline-panel { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
 /* skyline.ts leave(): copies of a closing panel run the open motion backwards; the confirmation and its scrim fade over 0.2 s. */
-.skyline-leaving > .skyline-panel-leaving { pointer-events: none; animation: skyline-panel-leave 120ms ease-out forwards; }
+/* Drop backdrop-filter on the fading 120 ms ghost copy so switching tabs never runs two 30 px GPU blurs simultaneously (#846, #960). */
+.skyline-leaving > .skyline-panel-leaving { pointer-events: none; backdrop-filter: none; -webkit-backdrop-filter: none; will-change: transform, opacity; animation: skyline-panel-leave 120ms ease-out forwards; }
 .skyline-leaving > .skyline-panel-leaving:is([data-confirmation], .skyline-dropdown-scrim-leaving) { animation: skyline-leave 200ms ease-out forwards; }
 @keyframes skyline-panel-leave { to { opacity: 0; transform: scale(.96); } }
 /* The top bar's sign-out confirmation and its scrim fade in over easeOut(0.2) (AccountRemovalConfirmation.swift:31,34). */

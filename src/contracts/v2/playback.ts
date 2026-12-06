@@ -166,6 +166,8 @@ export interface SubtitleTrack {
     readonly containerTrackId: string | undefined;
     readonly nativeSelectable: boolean | undefined;
     readonly hlsRendition: InventoryHlsRendition | undefined;
+    /** Optional per-track timing origin when published by a server; inventory sidecar URLs default to source timeline (0). */
+    readonly timingOriginSeconds?: number | undefined;
     /** The server has no route to show this format; selecting it ends in `subtitle_codec_unsupported`. Absent means playable. */
     readonly unplayable?: boolean | undefined;
 }
@@ -399,6 +401,7 @@ function decodeSubtitleTrack(value: unknown, path: string): SubtitleTrack {
         containerTrackId: optionalText(obj, "container_track_id", path),
         nativeSelectable: optionalBoolean(obj, "native_selectable", path),
         hlsRendition: decodeInventoryRendition(obj.hls_rendition, `${path}.hls_rendition`),
+        timingOriginSeconds: absent(obj.timing_origin_seconds) ? undefined : number(obj, "timing_origin_seconds", path),
         unplayable: optionalBoolean(obj, "unplayable", path),
     };
 }
