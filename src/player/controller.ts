@@ -1084,7 +1084,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             this.sleepPausePending = completion !== undefined && (this.nextStart !== undefined || completion.shuffleAdvance !== undefined || completion.advancedShuffle !== undefined);
             return;
         }
-        if (!live.started) {
+        if (!live.started || live.suspended || live.suspendedReady) {
             live.paused = true;
             return;
         }
@@ -4327,6 +4327,10 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                     attempt.resuming = false;
                     try {
                         attempt.hud.restore(this.deps.avplay, plan, attempt.request.watchParty !== true);
+                        if (attempt.sleepPauseAfterChange) {
+                            attempt.sleepPauseAfterChange = false;
+                            attempt.paused = true;
+                        }
                         if (attempt.paused) {
                             if (this.deps.avplay.getState() === "PLAYING") {
                                 this.deps.avplay.pause();
