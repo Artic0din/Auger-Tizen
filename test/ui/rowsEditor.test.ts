@@ -197,7 +197,7 @@ test("Play/Pause opens Row Options with focus; a refused hide restores the rows 
         assert.deepEqual(await rowTitles(tv), ["Recently Added", "Continue Watching", "My Picks"]);
         hold.release();
         await tv.page.locator(".rows-editor-error").waitFor();
-        assert.equal(await tv.page.locator(".rows-editor-error").textContent(), "This profile cannot change its rows");
+        assert.equal(await tv.page.locator(".rows-editor-error").textContent(), "You don't have permission to do this. Ask your server admin if you need access.");
         assert.deepEqual(await rowTitles(tv), ["Books for you", "Recently Added", "Continue Watching", "My Picks"], "the grab stays below Recently Added, where it was slid, over the restored rows");
         assert.equal(await tv.page.locator(".rows-editor-row.is-grabbed").getAttribute("data-focus"), "continue_watching");
         assert.equal(await focusedKey(tv), "continue_watching");
@@ -222,7 +222,7 @@ test("a failed load shows the error with Retry and Done, and Retry loads the row
         sections.settingsReply = () => problem(500, "internal", "Rows are unavailable");
         await openEditor(tv);
         await tv.page.locator(".rows-editor-failed").waitFor();
-        assert.equal(await tv.page.locator(".rows-editor-failed p").textContent(), "Rows are unavailable");
+        assert.equal(await tv.page.locator(".rows-editor-failed p").textContent(), "The server ran into a problem. Try again in a moment.");
         assert.deepEqual(await tv.page.locator(".rows-editor-pill").allTextContents(), ["Retry", "Done"]);
         assert.equal(await focusedKey(tv), "retry");
         sections.settingsReply = () => ({ status: 200, body: settingsBody() });

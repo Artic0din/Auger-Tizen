@@ -257,14 +257,14 @@ test("Start for everyone starts the party and opens the player on the room's fil
     } finally { await tv.page.context().close(); }
 });
 
-test("a refused start stays in the lobby with the server's reason in the warning banner", async () => {
+test("a refused start stays in the lobby with local conflict copy in the warning banner", async () => {
     const { tv, fake } = await inLobby();
     try {
         await stageMovie(tv);
         fake.roomChangeFailure = problem(409, "not_ready", "Everyone needs the title first.");
         await button(tv, "start").click();
         await tv.page.locator(".watch-party-banner").waitFor();
-        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Everyone needs the title first.");
+        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Something went wrong while talking to the server.");
         assert.equal(await tv.page.locator(".watch-party-banner").getAttribute("role"), "alert");
         assert.equal(await tv.page.evaluate(() => window.browseHarness.plays.length), 0);
         assert.equal(await tv.focused(), "start", "focus stays on the button that was pressed");
@@ -350,7 +350,7 @@ test("a failed and empty picker shows Apple's empty state with the warning banne
         await tv.page.locator(".watch-party-banner").waitFor();
         assert.equal(await tv.page.locator(".watch-party-picker-empty-state .search-state-title").textContent(), "Nothing to pick from yet");
         assert.equal(await tv.page.locator(".watch-party-picker-empty-state .search-state-description").textContent(), "Search for a title, or add something to a watchlist.");
-        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Down for maintenance.");
+        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "The server ran into a problem. Try again in a moment.");
         assert.equal(await button(tv, "picker-retry").count(), 0, "tvOS empty state has no extra Try Again button");
         assert.equal(await tv.focused(), "picker-search", "empty state focuses Search on the chrome strip");
         fake.pickerFailure = undefined;
@@ -445,7 +445,7 @@ test("a refused End Party keeps the room and shows the reason in the lobby", asy
         await button(tv, "confirm-end").click();
         await view(tv, "watchParty:lobby").waitFor();
         await tv.page.locator(".watch-party-banner").waitFor();
-        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Try again in a moment.");
+        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "The server ran into a problem. Try again in a moment.");
     } finally { await tv.page.context().close(); }
 });
 
@@ -485,7 +485,7 @@ test("a failed episodes read puts the warning banner under No episodes in this s
         await button(tv, "series:s2").click();
         await tv.page.locator(".watch-party-empty-title").waitFor();
         assert.equal(await tv.page.locator(".watch-party-empty-title").textContent(), "No episodes in this season");
-        assert.equal(await tv.page.locator(".watch-party-episodes .watch-party-banner").textContent(), "Down for maintenance.");
+        assert.equal(await tv.page.locator(".watch-party-episodes .watch-party-banner").textContent(), "The server ran into a problem. Try again in a moment.");
         assert.equal(await tv.focused(), "season:1", "focus stays on the active season tab");
         await tv.remote(40);
         assert.equal(await tv.focused(), "episodes-retry");
@@ -728,7 +728,7 @@ test("a failed reload keeps the shelves and shows the warning banner without an 
         await button(tv, "choose").click();
         await tv.page.locator(".watch-party-banner").waitFor();
         assert.ok((await tv.page.locator(".watch-party-shelf").count()) > 0, "other shelves still show");
-        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "Down for maintenance.");
+        assert.equal(await tv.page.locator(".watch-party-banner").textContent(), "The server ran into a problem. Try again in a moment.");
         assert.equal(await button(tv, "picker-retry").count(), 0);
         fake.pickerFailure = undefined;
         await tv.remote(10009);

@@ -1,5 +1,5 @@
 // The error page's headline and message in the shown language (silo-apple Components/ErrorState.swift, ErrorView.swift): each reads
-// from the catalog when the page is drawn, text the server sent stays as sent, and English is the text it always was.
+// from the catalog when the page is drawn. Unlike Apple TV, server problem detail/title never reach the TV screen.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -52,12 +52,22 @@ test("a language that lands late changes the page the state was made in: the sta
     assert.equal(errorMessage(state), "We couldn't find what you were looking for. It may have been removed or moved.");
 });
 
-test("text the server sent stays as sent in every language", () => {
-    for (const tag of [null, "de", "ar"]) {
+test("server problem detail and title never reach the TV screen in any language", () => {
+    for (const tag of [null, "de", "ar"] as const) {
         inLanguage(tag, () => {
-            assert.equal(errorMessage(errorState(problem(403, "permission_denied", "Requests are not allowed."))), "Requests are not allowed.");
-            assert.equal(errorMessage(errorState(problem(500, "internal", "The server's own words."))), "The server's own words.");
-            assert.equal(errorMessage(errorState(problem(500, "internal"))), "Title");
+            const language = tag ?? undefined;
+            assert.equal(
+                errorMessage(errorState(problem(403, "permission_denied", "Requests are not allowed."))),
+                translate("requests.error.permission", undefined, language),
+            );
+            assert.equal(
+                errorMessage(errorState(problem(500, "internal", "The server's own words."))),
+                translate("shell.error.serverProblem", undefined, language),
+            );
+            assert.equal(
+                errorMessage(errorState(problem(500, "internal"))),
+                translate("shell.error.serverProblem", undefined, language),
+            );
         });
     }
 });

@@ -29,6 +29,8 @@ const UNCONFIRMED = "Auger couldn't confirm the download. If it was saved, it wi
 const UNAVAILABLE = "Not set up on this server";
 const ADDING = "Adding subtitle…";
 const NO_RESULTS = "__no_results__";
+const SEARCH_FAILED = "__search_failed__";
+const DOWNLOAD_FAILED = "__download_failed__";
 /** The lines Apple reads from the catalog stay sentinel ids in this state and are worded when the view is read, so a later language file rewords them. */
 function shown(text: string, language?: string): string {
     if (text === UNAVAILABLE) return translate("subtitleSearch.notSetUpShort");
@@ -36,6 +38,7 @@ function shown(text: string, language?: string): string {
     if (text === STORED) return translate("subtitleSearch.stored");
     if (text === SEARCHING) return `${translate("subtitleSearch.searching")} ${translate("subtitleSearch.searchingNote")}`;
     if (text === NO_RESULTS) return language !== undefined ? translate("subtitleSearch.noResults", { language }) : translate("subtitleSearch.noResultsAnyLanguage");
+    if (text === SEARCH_FAILED || text === DOWNLOAD_FAILED) return translate("subtitleSearch.failedTitle");
     return text;
 }
 
@@ -181,7 +184,7 @@ export class SubtitleSearch {
             if (this.abort.signal.aborted || generation !== this.searchGeneration || (error instanceof ApiError && error.aborted)) return;
             this.phase = "failed";
             this.status = "";
-            this.message = detail(error) ?? "Couldn't search for subtitles. Try again.";
+            this.message = SEARCH_FAILED;
             this.canRetry = true;
         }
         this.changed();
@@ -222,7 +225,7 @@ export class SubtitleSearch {
                 this.message = UNCONFIRMED;
                 this.canRetry = false;
             } else {
-                this.message = detail(error) ?? "Couldn't add that subtitle. Try another result.";
+                this.message = DOWNLOAD_FAILED;
                 this.canRetry = true;
             }
             this.phase = "failed";
@@ -284,12 +287,6 @@ export class SubtitleSearch {
     private call<T>(spec: RequestSpec<T>, signal: AbortSignal = this.abort.signal): Promise<T> {
         return this.session.call({ ...spec, profileScoped: true, replayAfterRefresh: spec.method === "GET", signal });
     }
-}
-
-function detail(error: unknown): string | undefined {
-    if (!(error instanceof ApiError) || error.failure.kind !== "problem") return undefined;
-    const text = error.failure.problem.detail;
-    return text !== undefined && text.trim() !== "" ? text : undefined;
 }
 
 function unconfirmed(error: unknown): boolean {
