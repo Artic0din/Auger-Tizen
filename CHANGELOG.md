@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.31.0] - 2026-12-06
+
+### Features
+
+- **Playback**: Add Sleep Timer, finished-item Up Next and startup settings cache ([#1101](https://github.com/Artic0din/Auger-Tizen/pull/1101), [`4a47f251`](https://github.com/Artic0din/Auger-Tizen/commit/4a47f251))
+
 ## [0.30.2] - 2026-12-06
 
 ### Fixes
