@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.30.2] - 2026-12-06
+
+### Fixes
+
+- **Details**: Trust the server's cut order and keep resume on its own cut ([#1100](https://github.com/Artic0din/Auger-Tizen/pull/1100), [`52d77086`](https://github.com/Artic0din/Auger-Tizen/commit/52d77086))
+
 ## [0.30.1] - 2026-12-06
 
 ### Fixes

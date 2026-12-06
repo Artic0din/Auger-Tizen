@@ -1846,11 +1846,6 @@
     min-height: 0;
 }
 
-.player-menu-column-hidden {
-    opacity: 0;
-    pointer-events: none;
-}
-
 .player-menu-column-tracks {
     flex: none;
     width: 470px;

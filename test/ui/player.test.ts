@@ -683,20 +683,26 @@ test("a Select held while the controls hide does not run on the scrubber it land
     } finally { await page.close(); }
 });
 
-test("hidden Down opens Video when that tab is shown and options opens Info", async () => {
+// openInfoHUD (silo-apple 8b41df2e): hidden Down opens Info even when another tab is remembered, and Info becomes the remembered tab.
+test("hidden Down opens Info over the remembered tab, and options then reopens Info", async () => {
     const { page } = await open();
     try {
         const quality = { choices: [{ id: "auto", label: "Auto" }, { id: "1080p", label: "1080p" }], selectedId: "auto" };
         await show(page, playing({ ...TRACKS, quality }));
         await page.getByRole("button", { name: "Playback Menu", exact: true }).click();
         assert.equal(await focused(page), "tab-info");
-        await remote(page, BACK);
-        await page.clock.runFor(5000);
-        await remote(page, DOWN);
+        for (let step = 0; step < 6 && await focused(page) !== "tab-video"; step++) await remote(page, RIGHT);
         assert.equal(await focused(page), "tab-video");
         await remote(page, BACK);
         await page.getByRole("button", { name: "Playback Menu", exact: true }).click();
-        assert.equal(await focused(page), "tab-video");
+        assert.equal(await focused(page), "tab-video", "options reopens the remembered tab");
+        await remote(page, BACK);
+        await page.clock.runFor(5000);
+        await remote(page, DOWN);
+        assert.equal(await focused(page), "tab-info");
+        await remote(page, BACK);
+        await page.getByRole("button", { name: "Playback Menu", exact: true }).click();
+        assert.equal(await focused(page), "tab-info");
     } finally { await page.close(); }
 });
 
@@ -864,9 +870,9 @@ test("track updates preserve the focused HUD tab", async () => {
         await show(page, playing(TRACKS));
         await page.clock.runFor(5000);
         await remote(page, DOWN);
-        assert.equal(await focused(page), "tab-video");
+        assert.equal(await focused(page), "tab-info");
         await show(page, playing({ ...TRACKS, notices: ["Updated"] }));
-        assert.equal(await focused(page), "tab-video");
+        assert.equal(await focused(page), "tab-info");
     } finally { await page.close(); }
 });
 
@@ -1950,6 +1956,72 @@ test("Up Next captures remote input, preserves focus and exposes Keep Watching a
         assert.deepEqual(await commands(page), ["keepWatching", "playNext deck-1 new-file"]);
         await remote(page, BACK);
         assert.equal((await commands(page)).at(-1), "keepWatching");
+    } finally { await page.close(); }
+});
+
+// TVPlayerInfoHUD sleep timer row and picker (silo-apple 8b41df2e): Off, 5-60 min, 2 hours; the row counts down while the timer runs.
+test("Sleep Timer row opens its picker, sends the choice, and counts down", async () => {
+    const { page } = await open();
+    try {
+        const hud = { chapters: [], chapterState: "ready" as const, overview: "", stats: STATS, speeds: [1, 2], aspects: ["Fit", "Stretch"] as const, speed: 1, aspect: "Fit" as const, autoNext: false, busy: false };
+        await show(page, { ...playing(TRACKS), hud });
+        await openPanel(page);
+        await nextTab(page, 2);
+        assert.equal(await focused(page), "video-aspect");
+        await remote(page, RIGHT);
+        for (let step = 0; step < 4 && await focused(page) !== "video-sleep"; step++) await remote(page, DOWN);
+        assert.equal(await focused(page), "video-sleep");
+        assert.equal(await text(page, '[data-focus="video-sleep"]'), "Sleep Timer\nOff");
+        await remote(page, ENTER);
+        assert.equal(await text(page, ".player-menu-quality .player-menu-picker-title"), "Sleep Timer");
+        assert.equal(await focused(page), "subtitle-picker:0", "the picker opens on Off");
+        assert.deepEqual(await page.locator(".player-menu-picker-options [data-focus]").allInnerTexts(), ["Off", "5 min", "15 min", "30 min", "45 min", "1 hour", "2 hours"]);
+        await remote(page, DOWN);
+        await remote(page, DOWN);
+        assert.equal(await focused(page), "subtitle-picker:15");
+        await remote(page, ENTER);
+        assert.deepEqual(await commands(page), ["setSleepTimer 15"]);
+        assert.equal(await focused(page), "video-sleep");
+        await show(page, { ...playing(TRACKS), hud: { ...hud, sleepTimer: 899 } });
+        assert.equal(await focused(page), "video-sleep");
+        assert.equal(await text(page, '[data-focus="video-sleep"]'), "Sleep Timer\n14:59");
+        await remote(page, ENTER);
+        assert.equal(await focused(page), "subtitle-picker:15", "the picker opens on the running choice");
+        await remote(page, UP);
+        await remote(page, UP);
+        await remote(page, ENTER);
+        assert.deepEqual(await commands(page), ["setSleepTimer 15", "setSleepTimer 0"]);
+    } finally { await page.close(); }
+});
+
+// PlayerView finishedContent (silo-apple 199deab1): the card names what finished and points at On Deck instead of offering it as Up Next.
+test("the finished card names the finished title, points to On Deck, and Down reaches the first card", async () => {
+    const { page } = await open();
+    const deck = [{ contentId: "movie:bright", fileId: "9", title: "Bright", startSeconds: 0 }, { contentId: "movie:dark", fileId: "10", title: "Dark", startSeconds: 0 }];
+    try {
+        await show(page, { phase: "completion", status: "upNext.headingFinished", state: "ready", retryable: false, next: undefined, deck, finishedTitle: "The Movie" });
+        assert.equal(await page.locator(".player-next-up .player-title").innerText(), "You've finished The Movie");
+        assert.equal(await page.locator(".player-next-up .player-error-text").innerText(), "Pick something to watch next from On Deck.");
+        assert.equal(await page.locator(".player-next-card").count(), 2);
+        assert.equal(await focused(page), "back", "nothing to play next, so focus starts on Exit Playback");
+        await remote(page, DOWN);
+        assert.equal(await focused(page), "deck:movie:bright");
+        await remote(page, ENTER);
+        assert.deepEqual(await commands(page), ["playNext movie:bright 9"]);
+        await show(page, { phase: "completion", status: "upNext.headingFinished", state: "ready", retryable: false, next: undefined, deck, finishedTitle: "Harbor Lights", episode: true });
+        assert.equal(await page.locator(".player-next-up .player-title").innerText(), "You've finished Harbor Lights");
+        assert.equal(await page.locator(".player-next-up .player-error-text").innerText(), "No next episode is available. Pick something from On Deck instead.");
+        await show(page, { phase: "completion", status: "upNext.headingFinished", state: "ready", retryable: false, next: undefined, deck: [], finishedTitle: "Harbor Lights", episode: true });
+        assert.equal(await page.locator(".player-next-up .player-error-text").innerText(), "No next episode is available.");
+        await show(page, { phase: "completion", status: "upNext.headingFinished", state: "ready", retryable: false, next: undefined, deck });
+        assert.equal(await page.locator(".player-next-up .player-title").innerText(), "End of playback", "an early end names nothing");
+        await show(page, { ...playing(TRACKS), upNext: { next: undefined, deck, countdown: undefined, status: "More To Watch" } });
+        assert.equal(await page.locator(".player-next-eyebrow").innerText(), "MORE TO WATCH");
+        assert.equal(await page.locator(".player-next-up .player-title").innerText(), "Almost finished", "before the credits nothing is finished yet");
+        await show(page, { ...playing(TRACKS), upNext: { next: undefined, deck, countdown: undefined, status: "Finished", finishedTitle: "The Movie" } });
+        assert.equal(await page.locator(".player-next-eyebrow").innerText(), "FINISHED");
+        assert.equal(await page.locator(".player-next-up .player-title").innerText(), "You've finished The Movie", "in the credits the prompt names it");
+        assert.equal(await page.locator(".player-next-up .player-error-text").innerText(), "Pick something to watch next from On Deck.");
     } finally { await page.close(); }
 });
 
@@ -5143,7 +5215,7 @@ for (const reduced of [false, true]) {
     });
 }
 
-test("Video groups Quality and Aspect under PICTURE and Speed and Auto-play next under PLAYBACK, with no Subtitle delay", async () => {
+test("Video groups Quality and Aspect under PICTURE and Speed, Auto-play next and Sleep Timer under PLAYBACK, with no Subtitle delay", async () => {
     const { page } = await open();
     const quality = { choices: [{ id: "auto", label: "Auto" }, { id: "1080p", label: "1080p" }], selectedId: "auto" };
     const hud = { chapters: [], chapterState: "ready" as const, stats: STATS, speeds: [1, 2], aspects: ["Fit", "Stretch"] as const, speed: 1, aspect: "Fit" as const, autoNext: true, busy: false };
@@ -5157,9 +5229,9 @@ test("Video groups Quality and Aspect under PICTURE and Speed and Auto-play next
         assert.deepEqual(await page.locator(".player-menu-quality .player-menu-column > .player-menu-heading").allTextContents(), ["PICTURE", "PLAYBACK"]);
         const rows = (column: string): Promise<string[]> => page.locator(`.player-menu-column-${column} [data-focus]`).evaluateAll(nodes => nodes.map(node => (node as HTMLElement).innerText.replace("\n", " = ")));
         assert.deepEqual(await rows("picture"), ["Quality = Auto", "Aspect = Fit"]);
-        assert.deepEqual(await rows("playback"), ["Speed = 1.0×", "Auto-play next = On"]);
+        assert.deepEqual(await rows("playback"), ["Speed = 1.0×", "Auto-play next = On", "Sleep Timer = Off"]);
         assert.equal(await page.locator(".player-menu-column-picture .player-setting-chevron").count(), 2);
-        assert.equal(await page.locator(".player-menu-column-playback .player-setting-chevron").count(), 1, "the toggle has no chevron");
+        assert.equal(await page.locator(".player-menu-column-playback .player-setting-chevron").count(), 2, "the toggle has no chevron");
         assert.equal(await page.locator('.player-menu-quality [data-focus="subtitle-video-delay"]').count(), 0);
         assert.equal(await page.locator('.player-menu-subtitles [data-focus="subtitle-delay"]').count(), 1, "the delay stays in Subtitles' TIMING");
         await capture(page, "player-video-panes");

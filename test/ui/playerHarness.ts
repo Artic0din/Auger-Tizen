@@ -55,6 +55,7 @@ const controls: PlayerControls = {
     },
     togglePause: () => commands.push("togglePause"),
     setPaused: (paused) => commands.push(`setPaused ${paused}`),
+    setSleepTimer: (minutes) => commands.push(`setSleepTimer ${minutes}`),
     seekBy: (seconds) => commands.push(`seekBy ${seconds}`),
     seekToSeconds: (seconds) => commands.push(`seekToSeconds ${seconds}`),
     skipCredits: (seconds) => commands.push(`skipCredits ${seconds}`),

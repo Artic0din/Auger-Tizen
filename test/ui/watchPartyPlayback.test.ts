@@ -507,7 +507,8 @@ test("Back/Close opens WatchPartyRoomPanel over live player, isolates keys, show
     }
 });
 
-test("HUD Video pane hides Playback column while preserving Picture column focus and layout", async () => {
+// silo-apple 8b41df2e: a Watch Party hides only Speed and Auto-play next; the Sleep Timer row is the viewer's own and stays.
+test("HUD Video pane keeps only Sleep Timer in the Playback column during a Watch Party", async () => {
     const { tv, party } = await setupAppWithParty({ role: "host", withChaptersAndIntro: true });
     try {
         await openWatchPartyLobby(tv, party, "create");
@@ -525,12 +526,12 @@ test("HUD Video pane hides Playback column while preserving Picture column focus
         await button(tv, "tracks").click();
         await tv.page.locator('[data-focus="tab-video"]').click();
         const playbackCol = tv.page.locator(".player-menu-column-playback");
-        assert.equal(await playbackCol.evaluate(el => el.classList.contains("player-menu-column-hidden")), true);
-        assert.equal(await playbackCol.getAttribute("aria-hidden"), "true");
-        assert.equal(await playbackCol.evaluate(el => el instanceof HTMLElement && el.inert), true);
-        assert.equal(await playbackCol.evaluate(el => getComputedStyle(el).opacity), "0");
-        assert.equal(await tv.page.locator('[data-focus="video-speed"]').getAttribute("data-focus-skip"), "true");
-        assert.equal(await tv.page.locator('[data-focus="auto-next"]').getAttribute("data-focus-skip"), "true");
+        assert.equal(await playbackCol.getAttribute("aria-hidden"), null);
+        assert.equal(await playbackCol.evaluate(el => el instanceof HTMLElement && el.inert), false);
+        assert.equal(await playbackCol.evaluate(el => getComputedStyle(el).opacity), "1");
+        assert.equal(await tv.page.locator('[data-focus="video-speed"]').count(), 0, "the room sets the speed");
+        assert.equal(await tv.page.locator('[data-focus="auto-next"]').count(), 0, "the room sets what plays next");
+        assert.equal(await tv.page.locator('[data-focus="video-sleep"]').count(), 1, "the viewer's own sleep timer stays");
 
         const boxes = await tv.page.evaluate(() => {
             const pic = document.querySelector<HTMLElement>(".player-menu-column-picture")?.getBoundingClientRect();
@@ -541,7 +542,7 @@ test("HUD Video pane hides Playback column while preserving Picture column focus
         await tv.remote(DOWN);
         assert.equal(await tv.focused(), "video-aspect");
         await tv.remote(RIGHT);
-        assert.equal(await tv.focused(), "video-aspect", "Playback column cannot steal Right focus");
+        assert.equal(await tv.focused(), "video-sleep", "Right reaches the Sleep Timer row");
         assert.deepEqual(tv.console, []);
     } finally {
         await tv.page.context().close();

@@ -46,6 +46,7 @@ import { LoadingSpinnerTimer, SPINNER_SHOW_DELAY_MS } from "./loadingSpinner.ts"
 import { mountSeekThumbnail } from "./seekThumbnailView.ts";
 import { mountSubtitles } from "./subtitleView.ts";
 import { withEndTime } from "./endTime.ts";
+import type { StartupSettingsCache } from "./startupSettings.ts";
 import { fillHUDPane, fillVideoPane, videoPickerFor } from "./hudPanes.ts";
 import { chapterTitle, currentChapter, statLabel } from "./playerHUD.ts";
 import { chapterTickFractions, markerBands } from "./scrubberMarkers.ts";
@@ -261,6 +262,17 @@ function infoRow(label: string, value: string): HTMLElement {
     const row = el("p", "player-info-row");
     row.append(el("span", "player-info-label", label), el("span", "player-info-value", value));
     return row;
+}
+
+/** PlayerNextUpScreen.finishedHeadline (silo-apple 199deab1): "You've finished Andor" after a finale or a movie, else the screen's own line. */
+function finishedHeadline(title: string | undefined, otherwise: MessageKey): string {
+    return title === undefined ? translate(otherwise) : translate("upNext.finishedTitle", { title });
+}
+
+/** PlayerNextUpScreen.episodeFinishedMessage on tvOS (silo-apple 199deab1): after a movie only On Deck is offered, and nothing without it. */
+function finishedMessage(episode: boolean, hasDeck: boolean): string {
+    if (!episode) return hasDeck ? translate("upNext.pickFromOnDeck") : "";
+    return translate(hasDeck ? "upNext.noNextOnDeck" : "upNext.noNext");
 }
 
 export function clockText(seconds: number): string {
@@ -928,12 +940,14 @@ export function mountPlayerScreen(
         const subtitlePick = name === "Subtitles" && !id.startsWith("ai-");
         // Picker options act for the row that opened them: a subtitle setting, or Video's quality, speed or aspect.
         const picker = name === "Video" ? videoPicker : subtitlePicker;
-        const videoOption = id.startsWith("subtitle-picker:") && picker !== undefined && (picker.field === "quality" || picker.field === "speed" || picker.field === "aspect");
+        const videoOption = id.startsWith("subtitle-picker:") && picker !== undefined && (picker.field === "quality" || picker.field === "speed" || picker.field === "aspect" || picker.field === "sleep");
+        // The sleep timer is the viewer's own, not the stream's: a track change or report never locks it.
+        const sleepAction = id === "video-sleep" || videoOption && picker?.field === "sleep";
         const qualityAction = id === "video-quality" || videoOption && picker?.field === "quality";
         const lockedByReport = tracks.reporting === true && !subtitlePick && (name === "Audio" || qualityAction || id.startsWith("ai-"));
         // A direct-play subtitle switch keeps the subtitle rows choosable: the controller applies a choice made meanwhile when it settles.
         const subtitleSwitch = tracks.change.state === "changing" && tracks.change.kind === "subtitle" && subtitlePick && (id === OFF || tracks.subtitles.some(track => track.id === id));
-        const blocked = !aiPanel && (button.dataset.unavailable === "true" || tracks.change.state === "changing" && !subtitleSwitch || lockedByReport || (id === "auto-next" && hud?.busy === true) || (aiAction && tracks.ai?.busy === true) || aiDimmed || (toolBusy && id.startsWith("subtitle-") && !videoOption && id !== `subtitle-result:${downloading ?? ""}`) || (subtitlePick && tracks.subtitles.some((track) => track.id === id && track.unavailable === true)) || (id.startsWith("secondary:") && tracks.secondary?.choices.some((track) => `secondary:${track.id}` === id && track.unavailable === true) === true) || (id.startsWith("ai-result:") && tracks.ai?.results.some((result) => `ai-result:${result.id}` === id && result.unavailable === true) === true));
+        const blocked = !aiPanel && !sleepAction && (button.dataset.unavailable === "true" || tracks.change.state === "changing" && !subtitleSwitch || lockedByReport || (id === "auto-next" && hud?.busy === true) || (aiAction && tracks.ai?.busy === true) || aiDimmed || (toolBusy && id.startsWith("subtitle-") && !videoOption && id !== `subtitle-result:${downloading ?? ""}`) || (subtitlePick && tracks.subtitles.some((track) => track.id === id && track.unavailable === true)) || (id.startsWith("secondary:") && tracks.secondary?.choices.some((track) => `secondary:${track.id}` === id && track.unavailable === true) === true) || (id.startsWith("ai-result:") && tracks.ai?.results.some((result) => `ai-result:${result.id}` === id && result.unavailable === true) === true));
         button.setAttribute("aria-disabled", String(blocked));
     };
     const drawMenu = (tracks: TrackView): void => {
@@ -1430,9 +1444,9 @@ export function mountPlayerScreen(
                 retry.hidden = true;
                 showAutoPlay(loading || failed || candidate === undefined || (view.phase !== "playing" && view.phase !== "paused") ? undefined : view.hud?.autoNext, shuffle);
                 nextSpinner.hidden = !loading;
-                nextTitle(loading ? undefined : candidate, loading ? translate(shuffle ? "upNext.picking" : "upNext.finding") : translate("upNext.almostFinished"));
+                nextTitle(loading ? undefined : candidate, loading ? translate(shuffle ? "upNext.picking" : "upNext.finding") : finishedHeadline(prompt?.finishedTitle, "upNext.almostFinished"));
                 failureTitle.classList.toggle("player-next-working", loading);
-                failureText.textContent = loading ? "" : failed ? translate("upNext.lookupFailed") : candidate === undefined ? translate("upNext.noNext") : "";
+                failureText.textContent = loading ? "" : failed ? translate("upNext.lookupFailed") : candidate === undefined ? (shuffle ? translate("upNext.noNext") : finishedMessage(prompt?.episode === true, cards.length > 0)) : "";
                 ring.set(loading || failed || candidate === undefined ? undefined : seconds, prompt?.countdownTotal);
                 ensureUpNextFocus(next.hidden ? keep : next);
                 spinnerTimer.reset();
@@ -1452,9 +1466,9 @@ export function mountPlayerScreen(
             // a failure while the session ended says the progress was not recorded (Apple's playback.invalidSample), since nothing was looked up.
             const working = view.state === "finalizing" || view.state === "resolving";
             nextSpinner.hidden = !working;
-            nextTitle(working ? undefined : candidate, working ? translate(view.shuffle === true ? "upNext.picking" : "upNext.finding") : translate("upNext.endOfPlayback"));
+            nextTitle(working ? undefined : candidate, working ? translate(view.shuffle === true ? "upNext.picking" : "upNext.finding") : finishedHeadline(view.finishedTitle, "upNext.endOfPlayback"));
             failureTitle.classList.toggle("player-next-working", working);
-            failureText.textContent = working ? "" : view.state === "failed" ? translate(view.failure === "session" ? "errors.apple.playback.invalidSample" : "upNext.lookupFailedAlone") : view.next?.title ?? translate(view.shuffle === true ? "upNext.shuffleDone" : "upNext.noNext");
+            failureText.textContent = working ? "" : view.state === "failed" ? translate(view.failure === "session" ? "errors.apple.playback.invalidSample" : "upNext.lookupFailedAlone") : view.next?.title ?? (view.shuffle === true ? translate("upNext.shuffleDone") : finishedMessage(view.episode === true, cards.length > 0));
             if (view.countdown !== undefined) failureText.textContent = "";
             ring.set(view.countdown, AUTOPLAY_COUNTDOWN_SECONDS);
             ensureUpNextFocus(!next.hidden ? next : !retry.hidden ? retry : back);
@@ -2046,7 +2060,7 @@ export function mountPlayerScreen(
                 controls.subtitleTool({ kind: "search-retry" });
             } else if (id?.startsWith("subtitle-result:")) {
                 controls.subtitleTool({ kind: "search-download", key: id.slice("subtitle-result:".length) });
-            } else if (id === "video-quality" || id === "video-speed" || id === "video-aspect") {
+            } else if (id === "video-quality" || id === "video-speed" || id === "video-aspect" || id === "video-sleep") {
                 const next = view.phase === "playing" || view.phase === "paused" ? videoPickerFor(view.hud, view.tracks, id.slice("video-".length)) : undefined;
                 if (next !== undefined) videoPicker = { ...next, origin: { pane: "video", focusId: id } };
             } else if (id === "subtitle-delay") {
@@ -2079,6 +2093,7 @@ export function mountPlayerScreen(
                 const value = id.slice("subtitle-picker:".length);
                 const field = picker.field;
                 if (field === "speed" || field === "aspect") controls.setVideo(field, value);
+                else if (field === "sleep") controls.setSleepTimer(Number(value));
                 else if (field === "quality") controls.selectQuality(value);
                 else {
                     const action = pickerAction(field, value);
@@ -2132,8 +2147,8 @@ export function mountPlayerScreen(
         }, OVERLAY_MS);
     };
 
-    /** Options reopens the last tab, which starts on Info. Hidden Down opens Video, as `openSettingsHUD`. */
-    const openMenu = (entry: "remembered" | "video"): void => {
+    /** Options reopens the last tab, which starts on Info. Hidden Down opens Info and makes it the remembered tab, as `openInfoHUD` (silo-apple 8b41df2e). */
+    const openMenu = (entry: "remembered" | "info"): void => {
         if (view.phase !== "playing" && view.phase !== "paused") {
             return;
         }
@@ -2141,10 +2156,7 @@ export function mountPlayerScreen(
         if (view.tracks.audio.state === "failed") controls.retryTrackInfo();
         menuOpen = true;
         render();
-        if (entry === "video") {
-            const video = tabNames.indexOf("Video");
-            if (video >= 0 && tabs[video]?.hidden !== true) column = video;
-        }
+        if (entry === "info") column = tabNames.indexOf("Info");
         if (!focusList(column)) {
             if (!focusList(0)) focusList(1);
         }
@@ -2349,7 +2361,7 @@ export function mountPlayerScreen(
                 render();
                 return;
             }
-            if (key === "down") { openMenu("video"); return; }
+            if (key === "down") { openMenu("info"); return; }
             if (key === "left" || key === "right") {
                 // PlayerView.swift:208-216: holding Left/Right with controls hidden enters hold-seek without revealing controls; a short tap still skips.
                 if (!event.repeat) armHold(key, true);
@@ -2527,7 +2539,7 @@ export function mountPlayerScreen(
     /** An open picker keeps the title and options it was built with; built again from its field it reads in the language now shown, on the same origin, and its option ids keep the focus. */
     const rebuiltPicker = (open: Extract<SubtitlePane, { kind: "picker" }>): Extract<SubtitlePane, { kind: "picker" }> => {
         if (view.phase !== "playing" && view.phase !== "paused") return open;
-        const video = open.field === "quality" || open.field === "speed" || open.field === "aspect";
+        const video = open.field === "quality" || open.field === "speed" || open.field === "aspect" || open.field === "sleep";
         const fresh = video ? videoPickerFor(view.hud, view.tracks, open.field) : pickerFor(view.tracks, open.field);
         return fresh === undefined ? open : { ...fresh, origin: open.origin };
     };
@@ -2609,12 +2621,16 @@ export function startPlayback(
     settingsFlusher?: PlayerSettingsFlusher,
     stillWatchingThreshold?: () => number,
     watchParty?: { readonly hub: WatchPartyHub },
+    startupSettings?: StartupSettingsCache,
 ): PlayerScreen {
     const clock = platform.clock ?? systemClock;
     let screen: PlayerScreen | undefined;
     let stopDiagnostics: (() => void) | undefined;
     let unbindWatchParty: (() => void) | undefined;
+    let finished = false;
     const finish = (): void => {
+        if (finished) return;
+        finished = true;
         unbindWatchParty?.();
         unbindWatchParty = undefined;
         stopDiagnostics?.();
@@ -2656,14 +2672,17 @@ export function startPlayback(
         device: { model: platform.model, appVersion: platform.appVersion },
         exits: {
             onBack: () => {
+                if (finished) return;
                 finish();
                 exits.onBack();
             },
             onEnd: (reason) => {
+                if (finished) return;
                 finish();
                 exits.onEnd(reason);
             },
             onError: (error) => {
+                if (finished) return;
                 observeError(error);
                 finish();
                 exits.onError(error);
@@ -2673,6 +2692,7 @@ export function startPlayback(
         ...(storage === undefined ? {} : { publicStorage: storage }),
         ...(resolutionCap === undefined ? {} : { resolutionCap }),
         ...(settingsFlusher === undefined ? {} : { settingsFlusher }),
+        ...(startupSettings === undefined ? {} : { startupSettings }),
         ...(stillWatchingThreshold === undefined ? {} : { stillWatchingThreshold }),
         controlSocket: platform.controlSocket ?? browserSocket,
     });
