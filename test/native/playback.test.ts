@@ -23,6 +23,9 @@ import { operations } from "../../src/api/operations.ts";
 import { setAppLanguage } from "../../src/i18n/language.ts";
 import { registerSourceCatalogs } from "./support/catalogs.ts";
 import { connected, type Harness, signIn } from "./support/harness.ts";
+import { PlayerSettingsFlusher, sessionPlayerSettingsTransport } from "../../src/player/playerSettingsFlusher.ts";
+import { StartupSettingsCache } from "../../src/player/startupSettings.ts";
+import { endCreditsStart } from "../../src/player/controller.ts";
 
 const MOVIE: PlayRequest = { contentId: "movie-1", fileId: "42", title: "Movie", startSeconds: 12.5 };
 
@@ -1158,7 +1161,7 @@ interface Rig {
     readonly views: PlaybackView[];
 }
 
-async function rig(profileId = "p-owner", origin?: string, probeScopeOrSpoilers?: unknown, resolutionCap?: PlaybackDeps["resolutionCap"], stillWatchingThreshold?: () => number): Promise<Rig> {
+async function rig(profileId = "p-owner", origin?: string, probeScopeOrSpoilers?: unknown, resolutionCap?: PlaybackDeps["resolutionCap"], stillWatchingThreshold?: () => number, extra?: (h: Harness) => Partial<PlaybackDeps>): Promise<Rig> {
     const spoilers = typeof probeScopeOrSpoilers === "function" ? probeScopeOrSpoilers as () => EpisodeSpoilerSettings : undefined;
     const probeScope = typeof probeScopeOrSpoilers === "function" ? undefined : probeScopeOrSpoilers;
     const clock = new ManualClock();
@@ -1190,6 +1193,7 @@ async function rig(profileId = "p-owner", origin?: string, probeScopeOrSpoilers?
         ...(spoilers === undefined ? {} : { spoilers }),
         ...(resolutionCap === undefined ? {} : { resolutionCap }),
         ...(stillWatchingThreshold === undefined ? {} : { stillWatchingThreshold }),
+        ...extra?.(h),
     });
     const views: PlaybackView[] = [];
     controller.subscribe((view) => views.push(view));
@@ -2948,7 +2952,9 @@ test("turning Auto-play on over an On Deck title starts no countdown and plays n
     r.avplay.listener?.onstreamcompleted();
     await r.h.clock.advance(0);
     for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
-    assert.equal(completion(r).next?.contentId, "movie:m0002");
+    // silo-apple 199deab1: On Deck stays in its own row and is never the Up Next pick.
+    assert.equal(completion(r).next, undefined);
+    assert.deepEqual(completion(r).deck?.map(item => item.contentId), ["movie:m0002"]);
     assert.equal(completion(r).countdown, undefined);
     r.controller.toggleAutoNext();
     await r.h.clock.advance(0);
@@ -3266,7 +3272,10 @@ for (const preEnd of [false, true]) {
         const ready = last(r.views);
         if (preEnd) assert.ok("upNext" in ready);
         else assert.equal(completion(r).state, "ready");
-        r.controller.playNext();
+        // silo-apple 199deab1: the choice is the On Deck card itself, not an Up Next pick taken from On Deck.
+        const choice = preEnd ? (ready.phase === "playing" ? ready.upNext?.deck[0] : undefined) : completion(r).deck?.[0];
+        assert.equal(choice?.contentId, "movie:m0002");
+        r.controller.playNext(choice);
         await r.h.clock.advance(0);
         assert.equal(bodies(r.h, "/start").length, 2);
         held.release();
@@ -3376,7 +3385,9 @@ test("a movie with On Deck items offers Show Up Next from the start, without ope
     const opened = last(r.views);
     assert.ok(opened.phase === "playing");
     assert.equal(opened.upNext?.loading, undefined, "the first-frame read had already settled");
-    assert.equal(opened.upNext?.next?.contentId, opened.upNext?.deck[0]?.contentId, "a film offers its first On Deck item");
+    // silo-apple 199deab1: a film offers On Deck in its own row, never its first item as Up Next.
+    assert.equal(opened.upNext?.next, undefined, "a film offers no Up Next pick");
+    assert.equal(opened.upNext?.status, "More To Watch", "the prompt before the end credits offers more to watch");
     assert.ok((opened.upNext?.deck.length ?? 0) > 0);
     assert.equal(opened.upNext?.deck.some(item => item.contentId === "movie:m0001"), false, "the playing film is not in its own deck");
     r.controller.destroy();
@@ -3438,7 +3449,7 @@ test("a film's failed first-frame On Deck read is read again when the prompt win
     const prompt = last(r.views);
     assert.ok(prompt.phase === "playing");
     assert.ok((prompt.upNext?.deck.length ?? 0) > 0, "On Deck appears");
-    assert.equal(prompt.upNext?.next?.contentId, prompt.upNext?.deck[0]?.contentId);
+    assert.equal(prompt.upNext?.next, undefined, "On Deck stays in its own row (silo-apple 199deab1)");
     r.controller.destroy();
 });
 
@@ -3700,7 +3711,11 @@ test("playback ticks do not repeat the Up Next catalog read", async () => {
 test("a seek during Up Next discovery does not leave the manual panel loading", async () => {
     const r = await autoplayRig(false);
     // Discovery starts at the first frame (as Apple's lookup starts once the item loads): hold its watch read after the start's own reads.
-    const hold = await playMovieWith(r, EPISODE, () => r.h.fake.hold("/watch/" + encodeURIComponent(EPISODE.contentId)));
+    // The Info pane's chapters read also waits for the first frame (silo-apple e7a40904) on the same path, so it is let through first.
+    const hold = await playMovieWith(r, EPISODE, () => {
+        r.h.fake.hold(`/watch/${encodeURIComponent(EPISODE.contentId)}?file_id=${EPISODE.fileId}`).release();
+        return r.h.fake.hold("/watch/" + encodeURIComponent(EPISODE.contentId));
+    });
     const view = last(r.views);
     assert.ok(view.phase === "playing");
     r.controller.showUpNext();
@@ -3734,7 +3749,9 @@ test("a failed On Deck read is not cached as nothing and a later read recovers",
     assert.ok(recovered.phase === "playing");
     assert.equal(recovered.upNext?.failed, undefined);
     assert.notEqual(recovered.upNext?.status, "Nothing to watch next");
-    assert.equal(recovered.upNext?.next?.contentId, "episode:s1e12");
+    // silo-apple 199deab1: the recovered On Deck fills its own row; it is not offered as Up Next.
+    assert.equal(recovered.upNext?.next, undefined);
+    assert.equal(recovered.upNext?.deck[0]?.contentId, "episode:s1e12");
     assert.equal(recovered.episodes, true, "a film whose manual retry succeeds keeps the button");
     r.controller.destroy();
 });
@@ -3752,8 +3769,8 @@ test("an episode whose next-episode lookup fails still shows Up Next as failed",
     r.controller.destroy();
 });
 
-// The same episode with nothing next is run twice: On Deck answering proves the next-episode lookup succeeded (only then is the
-// first On Deck item offered), so the second run isolates the failed On Deck read. PlayerViewModel.loadNextUpOnDeckItems
+// The same episode with nothing next is run twice: On Deck answering proves the next-episode lookup succeeded (On Deck fills its own
+// row, never the Up Next pick, silo-apple 199deab1), so the second run isolates the failed On Deck read. PlayerViewModel.loadNextUpOnDeckItems
 // (silo-apple main 71a3beb9) empties the deck on failure and sets no lookup error, so Up Next reads upNext.noNext (#744).
 for (const deck of ["answers", "fails"] as const) test(`an episode with no next episode whose On Deck read ${deck} ${deck === "fails" ? "shows nothing next, as on Apple TV" : "offers On Deck"}`, async () => {
     const r = await autoplayRig(false);
@@ -3776,7 +3793,9 @@ for (const deck of ["answers", "fails"] as const) test(`an episode with no next 
     assert.ok(view.phase === "playing");
     if (deck === "answers") {
         assert.equal(view.upNext?.failed, undefined, "the next-episode lookup succeeded");
-        assert.ok(view.upNext?.next !== undefined && view.upNext.next.contentId === view.upNext.deck[0]?.contentId, "with nothing next, the first On Deck item is offered");
+        assert.equal(view.upNext?.next, undefined, "with nothing next, no On Deck item is offered as Up Next");
+        assert.ok((view.upNext?.deck.length ?? 0) > 0, "On Deck stays in its own row");
+        assert.equal(view.upNext?.episode, true, "the card knows an episode ended, so it says no next episode is available");
     } else {
         assert.equal(view.upNext?.next, undefined, "no next episode");
         assert.equal(view.upNext?.failed, undefined, "a failed On Deck read is not a failed lookup");
@@ -4274,10 +4293,18 @@ test("movies retain up to twelve distinct On Deck cards and never autoplay anoth
     r.catalog.fileIds.set("movie:m0001", "42");
     r.server.items.set("movie:m0001", ["42"]);
     await playMovie(r, { ...MOVIE, contentId: "movie:m0001" });
+    const playing = last(r.views);
+    assert.ok(playing.phase === "playing" && playing.durationSeconds !== undefined);
+    // The movie runs to its end, so the card may say it finished (a stream that drops short of the end does not).
+    r.avplay.tick(playing.durationSeconds * 1000);
     r.avplay.listener?.onstreamcompleted();
     await r.h.clock.advance(15000);
     const done = completion(r);
-    assert.equal(done.status, "upNext.heading");
+    // silo-apple 199deab1: after a movie the card says it finished; On Deck stays in its own row.
+    assert.equal(done.status, "upNext.headingFinished");
+    assert.equal(done.finishedTitle, MOVIE.title);
+    assert.equal(done.episode, undefined);
+    assert.equal(done.next, undefined);
     assert.equal(done.deck?.length, 12);
     assert.equal(done.deck?.[0]?.contentId, "movie:m0002");
     assert.equal(done.countdown, undefined);
@@ -4345,23 +4372,31 @@ test("autoplay cancellation, disabled preference, suspension and authority chang
     }
 });
 
-test("an exhausted series offers the first On Deck title and does not count down into it", async () => {
+// PlayerNextUpFinishedTests.testFinaleNamesTheSeriesAndOnDeckStaysInItsRow (silo-apple 199deab1).
+test("an exhausted series says the viewer finished it, keeps On Deck in its row and does not count down into it", async () => {
     const r = await autoplayRig(true);
     for (const id of ["episode:s1e13", "episode:s1e21", "episode:s1e22", "episode:s1e23"]) r.catalog.removed.add(id);
     r.catalog.progress.set("movie:m0001", 600);
     r.catalog.playbackWatched.add("movie:m0001");
-    await playMovie(r, EPISODE);
+    await playMovie(r, { ...EPISODE, seriesTitle: "Harbor Lights" });
     r.avplay.listener?.onstreamcompleted();
     await r.h.clock.advance(15000);
     const done = completion(r);
-    assert.equal(done.status, "upNext.heading");
-    assert.equal(done.next?.contentId, "movie:m0001");
-    assert.equal(done.next?.fileId, "f-movie:m0001");
-    assert.equal(done.next?.episode, undefined);
-    assert.equal(done.next?.startSeconds, 600);
+    assert.equal(done.status, "upNext.headingFinished");
+    assert.equal(done.finishedTitle, "Harbor Lights", "a finale names its series");
+    assert.equal(done.episode, true);
+    assert.equal(done.next, undefined, "On Deck is never offered as Up Next");
+    const card = done.deck?.[0];
+    assert.equal(card?.contentId, "movie:m0001");
+    assert.equal(card?.fileId, "f-movie:m0001");
+    assert.equal(card?.episode, undefined);
+    assert.equal(card?.startSeconds, 600);
     assert.equal(done.countdown, undefined);
-    assert.equal(bodies(r.h, "/start").length, 1, "On Deck waits for Play next");
+    assert.equal(bodies(r.h, "/start").length, 1, "On Deck waits for a choice");
     r.controller.playNext();
+    await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 1, "Play Next Up has nothing to play");
+    r.controller.playNext(card);
     await r.h.clock.advance(0);
     assert.equal(bodies(r.h, "/start")[1]?.file_id, "f-movie:m0001");
     r.controller.destroy();
@@ -4376,9 +4411,10 @@ test("autoplay stops at the series end and never starts after failed resolution"
         r.avplay.listener?.onstreamcompleted();
         await r.h.clock.advance(15000);
         if (mode === "end") {
-            // Old series end left `next` undefined. On Deck is offered and does not start.
-            assert.equal(completion(r).next?.contentId, "movie:m0001");
-            assert.equal(completion(r).status, "upNext.heading");
+            // The series end leaves `next` undefined; On Deck stays in its own row and does not start (silo-apple 199deab1).
+            assert.equal(completion(r).next, undefined);
+            assert.equal(completion(r).deck?.[0]?.contentId, "movie:m0001");
+            assert.equal(completion(r).status, "upNext.headingFinished");
         } else {
             assert.equal(completion(r).next, undefined);
         }
@@ -7951,4 +7987,214 @@ test("teardown during a hung start seek bounds wait at startup deadline without 
     assert.equal(lock2.deferredCloseGen, undefined);
     assert.equal(r2.h.clock.scheduled, 0);
     r2.controller.destroy();
+});
+
+// --- silo-apple e7a40904: startup settings freshness and deferred startup metadata ---
+
+/** A rig whose controller shares the app's flusher and startup settings cache, as browse hands them to every Play. */
+async function cachedRig(withHdr = false): Promise<Rig & { cache: StartupSettingsCache; flusher: PlayerSettingsFlusher }> {
+    let cache: StartupSettingsCache | undefined;
+    let flusher: PlayerSettingsFlusher | undefined;
+    const r = await rig("p-owner", undefined, withHdr ? hdrPanel(true) : undefined, undefined, undefined, h => {
+        flusher = new PlayerSettingsFlusher(sessionPlayerSettingsTransport(h.core.session), h.clock);
+        cache = new StartupSettingsCache(h.clock, () => "scope", flusher);
+        return { settingsFlusher: flusher, startupSettings: cache };
+    });
+    assert.ok(cache !== undefined && flusher !== undefined);
+    if (!withHdr) new FakeSettings(r.h.fake);
+    return { ...r, cache, flusher };
+}
+/** Settings reads each start sends before it asks for its plan (later reads belong to subtitles and Settings, not startup). */
+const settingsReads = (r: Rig): number => {
+    let reads = 0;
+    let startup = false;
+    for (const q of r.h.fake.requests) {
+        if (q.path === "/playback/capabilities") startup = true;
+        else if (q.path === "/playback/start") startup = false;
+        else if (startup && q.path.startsWith("/settings")) reads++;
+    }
+    return reads;
+};
+
+test("a repeat Play within five minutes reuses the full startup settings read, and a stale one reads again (silo-apple e7a40904)", async () => {
+    const r = await cachedRig();
+    await playMovie(r);
+    const first = settingsReads(r);
+    assert.ok(first >= 3, "the first Play reads the settings capabilities, contract and values");
+    const firstView = last(r.views);
+    assert.ok(firstView.phase === "playing");
+    await playMovie(r);
+    assert.equal(settingsReads(r), first, "the repeat Play sends no settings read before its start");
+    const repeat = last(r.views);
+    assert.ok(repeat.phase === "playing");
+    assert.deepEqual(repeat.seekIntervals, firstView.seekIntervals, "the cached read applies the same seek intervals");
+    assert.equal(only(bodies(r.h, "/playback/start").slice(1)).quality_preference, bodies(r.h, "/playback/start")[0]?.quality_preference, "and the same playback defaults");
+    await r.h.clock.advance(300_000);
+    await playMovie(r);
+    assert.equal(settingsReads(r), first * 2, "five minutes on, the Play reads every setting again");
+    r.controller.destroy();
+});
+
+test("a startup read with an unanswered request is not reused, and a player setting written meanwhile retires the cache", async () => {
+    const r = await cachedRig(true);
+    const settings = new FakeSettings(r.h.fake);
+    settings.hdrRows = true;
+    r.h.fake.script(operations.effectiveSettings([HDR_KEY]).path, problem(403, "forbidden", "Setting unavailable"));
+    await playMovie(r);
+    const first = settingsReads(r);
+    await playMovie(r);
+    assert.equal(settingsReads(r), first * 2, "the HDR read failed, so the next Play cannot skip its own");
+    assert.equal(r.cache.fresh() !== undefined, true, "the complete second read is cached");
+    r.flusher.enqueue(SEEK_BACK_KEY, 15);
+    assert.equal(r.cache.fresh(), undefined, "a queued player setting retires it");
+    r.controller.destroy();
+});
+
+test("the Info pane's catalog detail and chapters wait for the plan's first frame (silo-apple e7a40904)", async () => {
+    const r = await rig();
+    const detail = (): number => r.h.fake.requests.filter(q => q.path === operations.getCatalogItem(MOVIE.contentId).path).length;
+    // The file's track read shares the chapters' path and still goes out with the plan.
+    const fileReads = (): number => r.h.fake.requests.filter(q => q.path === `/watch/${encodeURIComponent(MOVIE.contentId)}?file_id=${MOVIE.fileId}`).length;
+    r.controller.play(MOVIE);
+    await r.h.clock.advance(0);
+    assert.ok(r.h.fake.requests.some(q => q.path === "/playback/start"), "the plan is adopted");
+    assert.equal(detail(), 0, "nothing competes with the stream's first segments before its first frame");
+    const beforeFrame = fileReads();
+    r.avplay.finishPrepare();
+    await r.h.clock.advance(0);
+    if (r.avplay.calls[r.avplay.calls.length - 1]?.startsWith("seekTo") === true) {
+        r.avplay.finishSeek();
+        await r.h.clock.advance(0);
+    }
+    assert.equal(r.avplay.state, "PLAYING");
+    assert.equal(detail(), 1, "the first frame reads the detail once");
+    assert.equal(fileReads(), beforeFrame + 1, "and the chapters once");
+    r.controller.destroy();
+});
+
+test("endCreditsStart counts credits only in the file's tail, as PlayerMarkerTimeline does", () => {
+    const credits = (startSeconds: number): { kind: "credits"; startSeconds: number; endSeconds: number } => ({ kind: "credits", startSeconds, endSeconds: startSeconds + 60 });
+    // An episode's tail is the last 450 s or 40%; anything else's is the last 900 s or 25%.
+    assert.equal(endCreditsStart([credits(2_200)], 2_600, true), 2_200);
+    assert.equal(endCreditsStart([credits(2_100)], 2_600, true), undefined, "credits before the episode's tail never finish it");
+    assert.equal(endCreditsStart([credits(6_300)], 7_200, false), 6_300);
+    assert.equal(endCreditsStart([credits(6_200)], 7_200, false), undefined, "credits before the film's tail never finish it");
+    assert.equal(endCreditsStart([credits(700), credits(950)], 1_000, true), 950, "the latest credits in the tail");
+    assert.equal(endCreditsStart([credits(2_200)], undefined, true), undefined);
+    assert.equal(endCreditsStart([{ kind: "intro", startSeconds: 2_300, endSeconds: 2_400 }], 2_600, true), undefined);
+});
+
+// --- silo-apple 199deab1: say what finished instead of offering On Deck as Up Next ---
+
+test("a movie that stops short of its end does not claim the viewer finished it", async () => {
+    const r = await autoplayRig(true);
+    r.catalog.fileIds.set("movie:m0001", "42");
+    r.server.items.set("movie:m0001", ["42"]);
+    await playMovie(r, { ...MOVIE, contentId: "movie:m0001" });
+    r.avplay.tick(1_200_000);
+    r.avplay.listener?.onstreamcompleted();
+    await r.h.clock.advance(15000);
+    const done = completion(r);
+    assert.equal(done.state, "ready");
+    assert.equal(done.status, "upNext.headingFinished");
+    assert.equal(done.finishedTitle, undefined, "Keep Watching resumes the unfinished movie instead");
+    assert.equal(done.offersKeepWatching, true);
+    r.controller.destroy();
+});
+
+test("the prompt before the end names what finished only once the item reaches its end credits", async () => {
+    const r = await autoplayRig(false, 60);
+    r.catalog.fileIds.set("movie:m0001", "42");
+    r.server.items.set("movie:m0001", ["42"]);
+    await playMovie(r, { ...MOVIE, contentId: "movie:m0001" });
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.durationSeconds !== undefined);
+    r.avplay.tick((view.durationSeconds - 50) * 1000);
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    const prompt = last(r.views);
+    assert.ok(prompt.phase === "playing" && prompt.upNext !== undefined);
+    assert.equal(prompt.upNext.next, undefined, "On Deck is never the Up Next pick");
+    assert.equal(prompt.upNext.finishedTitle, undefined, "a film with no credits marker is still playing, not finished");
+    assert.equal(prompt.upNext.status, "More To Watch");
+    r.controller.destroy();
+});
+
+// --- silo-apple 8b41df2e: the player's Sleep Timer ---
+
+const sleepRemaining = (r: Rig): number | undefined => {
+    const view = last(r.views);
+    return view.phase === "playing" || view.phase === "paused" ? view.hud?.sleepTimer : undefined;
+};
+
+test("a Sleep Timer duration starts it over, the HUD counts it down, and Off cancels it", async () => {
+    const r = await rig();
+    await playMovie(r);
+    assert.equal(sleepRemaining(r), undefined, "Off until picked");
+    r.controller.setSleepTimer(15);
+    assert.equal(sleepRemaining(r), 900);
+    await r.h.clock.advance(1000);
+    assert.equal(sleepRemaining(r), 899, "the row reads the time left");
+    r.controller.setSleepTimer(5);
+    assert.equal(sleepRemaining(r), 300, "another duration starts it over");
+    r.controller.setSleepTimer(0);
+    assert.equal(sleepRemaining(r), undefined, "Off cancels it");
+    await r.h.clock.advance(400_000);
+    assert.equal(r.avplay.state, "PLAYING", "a cancelled timer pauses nothing");
+    r.controller.destroy();
+});
+
+test("the Sleep Timer running out pauses playback as a Pause press does", async () => {
+    const r = await rig();
+    await playMovie(r);
+    r.controller.setSleepTimer(5);
+    await r.h.clock.advance(300_000);
+    assert.equal(r.avplay.state, "PAUSED");
+    assert.equal(last(r.views).phase, "paused");
+    assert.equal(sleepRemaining(r), undefined, "the timer is Off again");
+    r.controller.destroy();
+});
+
+test("the Sleep Timer running out during the Up Next countdown stops it, and Play Now still works", async () => {
+    const r = await autoplayRig(true);
+    await playMovie(r, EPISODE);
+    r.controller.setSleepTimer(5);
+    // The episode ends a few seconds before the timer runs out.
+    await r.h.clock.advance(295_000);
+    r.avplay.listener?.onstreamcompleted();
+    await r.h.clock.advance(0);
+    assert.equal(completion(r).next?.contentId, "episode:s1e13");
+    assert.notEqual(completion(r).countdown, undefined, "the next episode counts down");
+    await r.h.clock.advance(6_000);
+    assert.equal(completion(r).countdown, undefined, "the timer stopped the countdown");
+    await r.h.clock.advance(30_000);
+    assert.equal(bodies(r.h, "/start").length, 1, "nothing starts while the viewer sleeps");
+    r.controller.playNext();
+    await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 2, "Play Now still starts the next episode");
+    r.controller.destroy();
+});
+
+test("the Sleep Timer running out while the next item loads keeps it paused when it starts", async () => {
+    const r = await autoplayRig(true);
+    await playMovie(r, EPISODE);
+    r.controller.setSleepTimer(5);
+    const view = last(r.views);
+    assert.ok(view.phase === "playing" && view.durationSeconds !== undefined);
+    await r.h.clock.advance(298_000);
+    r.avplay.tick(view.durationSeconds * 1000);
+    r.avplay.listener?.onstreamcompleted();
+    for (let step = 0; step < 6; step++) await r.h.clock.advance(0);
+    r.controller.playNext();
+    await r.h.clock.advance(0);
+    assert.equal(bodies(r.h, "/start").length, 2, "the next episode is loading");
+    // The timer runs out while the next episode prepares.
+    await r.h.clock.advance(3_000);
+    r.avplay.finishPrepare();
+    await r.h.clock.advance(0);
+    if (r.avplay.calls[r.avplay.calls.length - 1]?.startsWith("seekTo") === true) {
+        r.avplay.finishSeek();
+        await r.h.clock.advance(0);
+    }
+    assert.equal(r.avplay.state, "PAUSED", "the load starts paused instead of playing");
+    r.controller.destroy();
 });

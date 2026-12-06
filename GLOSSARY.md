@@ -79,7 +79,7 @@ _Avoid_: Next Up, autoplay screen
 
 **On Deck**:
 The row of other playable titles drawn from the Profile's Home rows, excluding the current title and its series.
-Up Next shows it alongside a next episode, and uses it as the main pick after a movie or at the end of a series.
+Up Next shows it alongside a next episode; after a movie or at the end of a series it is the only choice, picked by the viewer, never offered as the next item.
 _Avoid_: Next Up, Up Next
 
 **Continue Watching**:

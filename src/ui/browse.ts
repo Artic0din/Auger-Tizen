@@ -86,6 +86,7 @@ import type { BrowseChange, DiscoveryState } from "./libraryDiscovery.ts";
 import { shufflePick } from "../player/nextShuffle.ts";
 import type { AudiobookPlayRequest } from "../player/audiobookController.ts";
 import { PlayerSettingsFlusher, sessionPlayerSettingsTransport } from "../player/playerSettingsFlusher.ts";
+import { StartupSettingsCache } from "../player/startupSettings.ts";
 import { StillWatchingPreference } from "../player/stillWatchingGuard.ts";
 import type { ShuffleCapability } from "../contracts/v2/shuffle.ts";
 import { avatarReference, avatarText } from "./profilePicker.ts";
@@ -158,6 +159,8 @@ export interface Browse {
     resolutionCap(): Pick<ResolutionCap, "quality" | "ready">;
     /** Shared debounced, retried writer for player device settings (#810). */
     playerSettings(): PlayerSettingsFlusher;
+    /** The last full startup settings read, which a repeat Play within 5 minutes reuses (silo-apple e7a40904). */
+    startupSettings(): StartupSettingsCache;
     /** Local Still Watching threshold for the active profile (#796). */
     stillWatchingThreshold(): number;
     /** Active Watch Party hub when enabled/created. */
@@ -285,11 +288,13 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
     // Without allowAudiobooks the stored `nav.show_audiobooks` choice is never read, so no earlier opt-in brings the tab back.
     const showAudiobooks = allowAudiobooks ? new ShowAudiobooks(options.publicStorage, `silo.nav.showAudiobooks:${JSON.stringify([server.server.serverId, session.account?.id ?? "", session.activeProfile.id])}`) : undefined;
     const stillWatching = new StillWatchingPreference(options.publicStorage, `silo.player.stillWatchingThreshold:${JSON.stringify([server.server.serverId, session.account?.id ?? "", session.activeProfile.id])}`);
+    const playerScope = (): string => JSON.stringify([server.server.serverId, session.account?.id ?? "", session.activeProfile?.id ?? ""]);
     const playerSettings = new PlayerSettingsFlusher(sessionPlayerSettingsTransport(session), clock, {
-        scopeId: () => JSON.stringify([server.server.serverId, session.account?.id ?? "", session.activeProfile?.id ?? ""]),
+        scopeId: playerScope,
         signal: () => session.authoritySignal,
         ...(options.publicStorage === undefined ? {} : { storage: options.publicStorage }),
     });
+    const startupSettings = new StartupSettingsCache(clock, playerScope, playerSettings);
     const browsePrefs = new BrowsePrefs(options.publicStorage, `silo.browse:${JSON.stringify([server.server.serverId, session.activeProfile.id])}`);
     const navigation = new NavigationSettings((spec, signal) => session.call({ ...spec, profileScoped: true, signal }), () => {
         if (torn) return;
@@ -1081,6 +1086,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         translations.reset();
         presentation.stop();
         resolutionCap.stop();
+        startupSettings.destroy();
         playerSettings.destroy();
         episodeSpoilers?.stop();
         document.removeEventListener("visibilitychange", themeVisibility);
@@ -3015,6 +3021,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
                 });
                 syncHomeRealtime();
                 notifyHomeOverlayClosed();
+                // Settings writes most of what a Play reads at startup without the player's flusher, so a cached read cannot outlive it.
+                startupSettings.clear();
                 const spoilersAfterSettings = episodeSpoilers?.settings;
                 if (spoilersBeforeSettings?.hidesImages !== spoilersAfterSettings?.hidesImages || spoilersBeforeSettings?.hidesOverviews !== spoilersAfterSettings?.hidesOverviews) shell.repaint();
                 probeWatchParty();
@@ -3167,6 +3175,7 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         spoilers: () => episodeSpoilers?.settings ?? { hidesImages: false, hidesOverviews: false },
         resolutionCap: () => resolutionCap,
         playerSettings: () => playerSettings,
+        startupSettings: () => startupSettings,
         stillWatchingThreshold: () => stillWatching.value,
         watchPartyHub: () => watchPartyHub,
         enterWatchPartyPlayback() {
