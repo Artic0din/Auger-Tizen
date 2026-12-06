@@ -202,7 +202,7 @@ for file in "$DEST"/*.json; do
   [ "$name" = "$SETTINGS_FIXTURE" ] && continue
   [ "$name" = "$SETTINGS_ROWS_FIXTURE" ] && continue
   in_list "$name" "${SELECTED[@]}" && continue
-  if [ "${#KEPT[@]}" -gt 0 ] && in_list "$name" "${KEPT[@]}"; then continue; fi
+  in_list "$name" ${KEPT[@]+"${KEPT[@]}"} && continue
   rm "$file"
   echo "removed stale $name.json (not in SELECTED)"
   removed=$((removed + 1))
