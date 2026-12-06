@@ -5,7 +5,7 @@ import type { BrowseScope, TextSearchScope } from "../api/operations.ts";
 import { isPermittedUrl } from "../api/serverUrl.ts";
 import type { Card, ItemDetail, PlayableFile, UserLibrary } from "../contracts/v2/catalog.ts";
 import type { CatalogSubtitleTrack, SubtitleIntent, SubtitlePreferences } from "../contracts/v2/preplaySubtitles.ts";
-import { displayVersion } from "../contracts/v2/versions.ts";
+import { displayVersion, savedPositionIsInEdition } from "../contracts/v2/versions.ts";
 import type { WatchPartyPlaybackContext } from "../player/watchPartySync.ts";
 
 /** What the player needs to call startPlayback: the item, one file and where to start. */
@@ -209,9 +209,10 @@ export interface PlayChoices {
 }
 
 /**
- * The selected version, else the last played when it is still listed, else the best by Apple's
- * ranking; startPlayback may still switch to another version the profile may play. A selection
- * that is no longer listed plays nothing. Undefined when nothing can be played here.
+ * The selected version, else the last played when it is still listed, else Auto within the cut last
+ * played or the server's recommended cut (`displayVersion`); startPlayback may still switch to another
+ * version the profile may play. A selection that is no longer listed plays nothing. Resume is offered
+ * only when the saved position belongs to the chosen file's cut. Undefined when nothing can be played here.
  */
 export function playChoices(detail: ItemDetail, selectedFileId?: string, preferredQuality?: string): PlayChoices | undefined {
     if (detail.type !== "movie" && detail.type !== "episode") {
@@ -219,7 +220,7 @@ export function playChoices(detail: ItemDetail, selectedFileId?: string, preferr
     }
     const lastFileId = detail.watch?.lastFileId;
     const file = selectedFileId === undefined
-        ? displayVersion(detail.versions, undefined, lastFileId, preferredQuality)
+        ? displayVersion(detail.versions, undefined, lastFileId, preferredQuality, { lastEditionKey: detail.watch?.lastEditionKey, variants: detail.playbackVariants })
         : detail.versions.find((version) => version.fileId === selectedFileId);
     if (file === undefined) {
         return undefined;
@@ -233,7 +234,8 @@ export function playChoices(detail: ItemDetail, selectedFileId?: string, preferr
         ...(selectedFileId === undefined ? {} : { allowAlternateVersions: false as const }),
         ...startTrackHints(file),
     };
-    const start = resumeSeconds(detail.watch?.positionSeconds, duration);
+    // A position saved on another cut means nothing here, so the file starts from the beginning.
+    const start = savedPositionIsInEdition(file, detail.versions, lastFileId, detail.watch?.lastEditionKey) ? resumeSeconds(detail.watch?.positionSeconds, duration) : undefined;
     return {
         resume: start === undefined ? undefined : { ...base, startSeconds: start },
         fromStart: { ...base, startSeconds: 0 },
