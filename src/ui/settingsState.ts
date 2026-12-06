@@ -27,7 +27,10 @@ export class SettingsState {
     subtitleOptions: readonly string[] = [];
     busy = false;
     loaded = false;
-    uiCustomizationMessage: string | undefined = undefined;
+    private uiCustomizationUnsupported = false;
+    get uiCustomizationMessage(): string | undefined {
+        return this.uiCustomizationUnsupported ? translate("settings.general.posterSyncUpgradeTv") : undefined;
+    }
     /** The failure on screen: a catalog key resolved each time it is read, so a language file that lands later translates it, or a plain line. */
     private errorKey: MessageKey | undefined;
     private errorText: string | undefined;
@@ -76,7 +79,7 @@ export class SettingsState {
         if (!this.active || this.busy || this.clock.now() < this.retryAt) return;
         this.busy = true;
         this.loaded = false;
-        this.uiCustomizationMessage = undefined;
+        this.uiCustomizationUnsupported = false;
         this.definitions = [];
         this.explicit.clear();
         this.device.clear();
@@ -99,7 +102,7 @@ export class SettingsState {
             // UICustomizationPreferences.swift:156-157, 405-417: require revision >= 5, batched/atomic/client support, and tv family.
             const supportsUiCustomization = capability.manifestRevision >= 5 && capability.supportsBatchedEffective && capability.supportsAtomicShortcuts && capability.scopes.includes("profile_client") && capability.clientFamilies.includes("tv");
             this.definitions = profileSettings(contract, capability).filter(def => def.key !== CARD_PRESENTATION_KEY || (supportsUiCustomization && def.client));
-            this.uiCustomizationMessage = this.definitions.some(def => def.key === CARD_PRESENTATION_KEY) ? undefined : "Update this Silo server to use synced interface settings.";
+            this.uiCustomizationUnsupported = !this.definitions.some(def => def.key === CARD_PRESENTATION_KEY);
             this.manifestRevision = contract.revision;
             this.batchedEffective = capability.supportsBatchedEffective;
             const keys: SettingsKey[] = [...SETTINGS_KEYS, SUBTITLE_LANGUAGE_KEY, SUBTITLE_MODE_KEY, SHOW_FORCED_KEY].filter(key => this.definitions.some(def => def.key === key));
@@ -300,7 +303,7 @@ export class SettingsState {
         this.subtitleOptions = [];
         this.retryEdit = undefined;
         this.loaded = false;
-        this.uiCustomizationMessage = undefined;
+        this.uiCustomizationUnsupported = false;
         this.error = undefined;
     }
 
