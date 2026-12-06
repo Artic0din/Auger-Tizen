@@ -169,6 +169,21 @@ test("fresh effective audio seeds selectors, while Auto keeps visit intent", asy
     state.stop(); r.owner.stop();
 });
 
+// silo-apple PlaybackSessionBridge.startAudioTrackIndex at d06d51e58b2ac1616a19f704de9b0baf11119030:
+// the start names audio only for the viewer's own pick, so the server resolves saved preferences itself.
+test("Play omits the server-resolved audio track and names only an explicit pick", async () => {
+    const r = preferenceServer();
+    const detail = decodeItemDetail({ ...fixture("get_catalog_item_ok"), versions: [{ file_id: "f", duration: 100, effective_audio_track_index: 1, audio_tracks: [{ default: false, language: "en" }, { default: true, language: "ja" }] }] });
+    const state = new DetailsState(detail, r.session, () => undefined, async () => undefined);
+    assert.equal(state.audioTrackId(), "file:f:audio:1", "the selector shows the server's track");
+    assert.equal(state.audioTrackId(true), undefined, "the start leaves the server's own track to the server");
+    state.selectAudio(1);
+    assert.equal(state.audioTrackId(true), "file:f:audio:1", "a pick of the same track is still the viewer's");
+    state.selectAudio(undefined);
+    assert.equal(state.audioTrackId(true), undefined, "Auto names nothing");
+    state.stop(); r.owner.stop();
+});
+
 test("preplay audio persistence keeps opaque keys and the full signature", () => {
     const detail = decodeItemDetail({ ...fixture("get_catalog_item_ok"), versions: [{ file_id: "f", duration: 100, audio_tracks: [{ default: true, title: "English", embedded_title: "Surround", layout: "5.1", channels: 6, language: "en", codec: "eac3" }] }] });
     const track = detail.versions[0]?.audio?.[0];
