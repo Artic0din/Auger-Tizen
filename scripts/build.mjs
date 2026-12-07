@@ -2,10 +2,11 @@
 // classic-script bundle of src/main.ts for Tizen 8.0's Chromium 108 engine.
 import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
-import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeCatalogFiles } from "./catalog-files.ts";
+import { checkCycles } from "./check-cycles.mjs";
 
 const DEFAULT_VERSION = "0.0.1";
 const WIDGET_VERSION = /(<widget\b[^>]*\bversion=")([^"]+)(")/;
@@ -53,7 +54,8 @@ if (version !== configVersion) {
     writeFileSync(join(stageDir, "config.xml"), config.replace(WIDGET_VERSION, `$1${version}$3`));
 }
 
-await build({
+const result = await build({
+    absWorkingDir: root,
     entryPoints: [join(root, "src", "main.ts")],
     outfile: join(stageDir, "js", "main.js"),
     bundle: true,
@@ -62,8 +64,11 @@ await build({
     // app/fonts is copied beside js/; the stylesheet's relative URL must stay as written.
     external: ["../fonts/*"],
     define: { APP_VERSION: JSON.stringify(version) },
+    metafile: true,
     logLevel: "info"
 });
+
+checkCycles(result.metafile, undefined, { rootDir: root, srcDir: realpathSync(join(root, "src")) });
 
 // English is in main.js; every other language is its own file, loaded when it is the language shown.
 writeCatalogFiles(join(stageDir, "catalog"));

@@ -29,6 +29,7 @@ Hardware, AVPlay, Chromium 108, and Samsung remote facts that cannot be inferred
   4. `outer-edge`: reaching the prefetch margin near the end of a paged grid/rail requests the next page.
   5. `featured-card`: 150 ms dwell on Home/For You cards enriches marquee metadata.
   6. `marquee-rest`: 1500 ms dwell triggers opt-in description translation.
+- **`.browse-row` scroll-key contract:** `FocusHost` saves and restores horizontal scroll offsets by `[data-section]` when present and otherwise by `.browse-row` DOM index (`src/ui/browseFocus.ts`). Reserve `.browse-row` exclusively for horizontally scrollable rails — giving a conditional control strip (such as `.details-episode-parts`) `.browse-row` shifts every downstream rail index and snaps scrolled rails back to `0`.
 - **Chromium 108 gaps:**
   - Lacks `float: inline-end` (Chromium 118+), logical gradients/masks, and `color-mix()` (use `:root[dir="rtl"]` overrides; register RTL server text in the `unicode-bidi: plaintext` list at the top of `src/ui/browse.css`).
   - `Intl.Segmenter` lacks Unicode 15.1 Indic conjuncts (keep `unicode-segmenter` dependency for initials).

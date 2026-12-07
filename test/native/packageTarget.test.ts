@@ -85,6 +85,7 @@ test("build stamps staged config.xml and APP_VERSION from an exact release tag w
         mkdirSync(join(workDir, "scripts"), { recursive: true });
         cpSync(join(repoRoot, "scripts", "build.mjs"), join(workDir, "scripts", "build.mjs"));
         cpSync(join(repoRoot, "scripts", "catalog-files.ts"), join(workDir, "scripts", "catalog-files.ts"));
+        cpSync(join(repoRoot, "scripts", "check-cycles.mjs"), join(workDir, "scripts", "check-cycles.mjs"));
         symlinkSync(join(repoRoot, "src"), join(workDir, "src"));
         symlinkSync(nodeModulesDir, join(workDir, "node_modules"));
         const buildScript = join(workDir, "scripts", "build.mjs");

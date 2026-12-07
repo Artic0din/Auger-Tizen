@@ -18,7 +18,9 @@ keys="$(array_names SETTINGS_KEYS)"
 sets="$(array_names SETTINGS_OPTION_SETS)"
 rows_keys="$(array_names SETTINGS_ROWS_KEYS)"
 rows_sets="$(array_names SETTINGS_ROWS_OPTION_SETS)"
-[ -n "$selected" ] && [ -n "$keys" ] && [ -n "$sets" ] || fail "could not read the script's arrays"
+if [ -z "$selected" ] || [ -z "$keys" ] || [ -z "$sets" ]; then
+  fail "could not read the script's arrays"
+fi
 
 client="$tmp/client"
 dest="$client/src/contracts/v2/fixtures"

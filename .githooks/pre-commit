@@ -10,6 +10,9 @@ if git diff --cached --quiet -- '*.ts' '*.js' '*.mjs' '*.json'; then
   : # Nothing staged that the type check reads.
 elif [ -x node_modules/.bin/tsc ]; then
   npm run --silent typecheck
+elif [ "${SKIP_PRECOMMIT_TYPECHECK:-0}" = "1" ]; then
+  echo "pre-commit: skipped typecheck (SKIP_PRECOMMIT_TYPECHECK=1)." >&2
 else
-  echo "pre-commit: skipped the type check because node_modules is missing; run npm ci." >&2
+  echo "pre-commit: node_modules/.bin/tsc is missing; run npm ci (or set SKIP_PRECOMMIT_TYPECHECK=1 to bypass)." >&2
+  exit 1
 fi

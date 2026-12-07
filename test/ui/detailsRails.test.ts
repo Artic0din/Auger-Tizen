@@ -481,6 +481,7 @@ railTest("the hero's episode tabs sit above the action row, and focus on a tab s
     const tabs = tv.page.locator(".details-episode-parts .browse-button");
     await tabs.first().waitFor();
     assert.deepEqual(await tabs.allInnerTexts(), ["E1", "E2"]);
+    assert.equal(await tv.page.locator(".details-episode-parts.browse-row").count(), 0, "conditional hero part tabs must not carry .browse-row or they shift FocusHost rail scroll indices");
     assert.deepEqual(await tabs.evaluateAll(nodes => nodes.map(node => [node.getAttribute("aria-label"), node.getAttribute("aria-pressed")])), [["Episode 1, Aliens of London", "true"], ["Episode 2, World War Three", "false"]]);
     const overview = tv.page.locator(".details-overview-with-parts");
     assert.equal(await overview.innerText(), "Aliens of London · First part.");
