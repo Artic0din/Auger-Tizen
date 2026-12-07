@@ -5,7 +5,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-spec = importlib.util.spec_from_file_location("check_doc_links", Path(__file__).resolve().parent / "check-doc-links.py")
+spec = importlib.util.spec_from_file_location(
+    "check_doc_links", Path(__file__).resolve().parent / "check-doc-links.py"
+)
 checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
 
@@ -34,7 +36,9 @@ class CheckDocLinksTest(unittest.TestCase):
             )
             self.assertEqual([], checker.check_root(root))
 
-    def test_missing_file_reference_escape_and_anchor_fail_without_leaking_queries(self):
+    def test_missing_file_reference_escape_and_anchor_fail_without_leaking_queries(
+        self,
+    ):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "a.md").write_text(

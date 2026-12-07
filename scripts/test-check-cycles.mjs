@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkCycles, findCycleGroups } from "./check-cycles.mjs";
+import { checkCycles, findCycleEdges } from "./check-cycles.mjs";
 
 function metafileOf(edges) {
     const inputs = {};
@@ -16,24 +16,49 @@ test("acyclic src graph passes with an empty baseline", () => {
         "src/a.ts": ["src/b.ts"],
         "src/b.ts": [],
     });
-    assert.deepEqual(findCycleGroups(metafile), []);
+    assert.deepEqual(findCycleEdges(metafile), []);
     assert.doesNotThrow(() => checkCycles(metafile, []));
 });
 
-test("detects a new multi-file cycle and names its files", () => {
+test("detects a new multi-file cycle and names its edges", () => {
     const metafile = metafileOf({
         "src/ui/episodeLabel.ts": ["src/ui/episodeCaption.ts"],
         "src/ui/episodeCaption.ts": ["src/ui/cardPresentation.ts"],
         "src/ui/cardPresentation.ts": ["src/ui/episodeLabel.ts"],
     });
-    assert.deepEqual(findCycleGroups(metafile), [[
-        "src/ui/cardPresentation.ts",
-        "src/ui/episodeCaption.ts",
-        "src/ui/episodeLabel.ts",
-    ]]);
+    assert.deepEqual(findCycleEdges(metafile), [
+        "src/ui/cardPresentation.ts -> src/ui/episodeLabel.ts",
+        "src/ui/episodeCaption.ts -> src/ui/cardPresentation.ts",
+        "src/ui/episodeLabel.ts -> src/ui/episodeCaption.ts",
+    ]);
     assert.throws(
         () => checkCycles(metafile, []),
-        /New runtime import cycle\(s\) in src\/:[\s\S]*src\/ui\/episodeLabel\.ts/,
+        /New runtime import cycle edge\(s\) in src\/:[\s\S]*src\/ui\/episodeLabel\.ts -> src\/ui\/episodeCaption\.ts/,
+    );
+});
+
+test("detects a new cycle edge added inside an unchanged baseline component", () => {
+    const baseline = [
+        "src/a.ts -> src/b.ts",
+        "src/a.ts -> src/c.ts",
+        "src/b.ts -> src/a.ts",
+        "src/c.ts -> src/a.ts",
+    ];
+    const unchanged = metafileOf({
+        "src/a.ts": ["src/b.ts", "src/c.ts"],
+        "src/b.ts": ["src/a.ts"],
+        "src/c.ts": ["src/a.ts"],
+    });
+    assert.doesNotThrow(() => checkCycles(unchanged, baseline));
+
+    const extraInternalCycle = metafileOf({
+        "src/a.ts": ["src/b.ts", "src/c.ts"],
+        "src/b.ts": ["src/a.ts", "src/c.ts"],
+        "src/c.ts": ["src/a.ts"],
+    });
+    assert.throws(
+        () => checkCycles(extraInternalCycle, baseline),
+        /New runtime import cycle edge\(s\) in src\/:[\s\S]*src\/b\.ts -> src\/c\.ts/,
     );
 });
 
@@ -41,20 +66,23 @@ test("detects a direct self-loop", () => {
     const metafile = metafileOf({
         "src/self.ts": ["src/self.ts"],
     });
-    assert.deepEqual(findCycleGroups(metafile), [["src/self.ts"]]);
-    assert.throws(() => checkCycles(metafile, []), /src\/self\.ts/);
+    assert.deepEqual(findCycleEdges(metafile), ["src/self.ts -> src/self.ts"]);
+    assert.throws(() => checkCycles(metafile, []), /src\/self\.ts -> src\/self\.ts/);
 });
 
-test("accepts an exact baseline match and fails when a baselined cycle is resolved or shrunk", () => {
-    const baseline = [["src/a.ts", "src/b.ts", "src/c.ts"]];
-    const cyclic = metafileOf({ "src/a.ts": ["src/b.ts"], "src/b.ts": ["src/c.ts"], "src/c.ts": ["src/a.ts"] });
-    assert.doesNotThrow(() => checkCycles(cyclic, baseline));
-
-    const shrunk = metafileOf({ "src/a.ts": ["src/b.ts"], "src/b.ts": ["src/a.ts"], "src/c.ts": [] });
-    assert.throws(() => checkCycles(shrunk, baseline), /Update BASELINE_CYCLE_GROUPS/);
-
-    const fixed = metafileOf({ "src/a.ts": ["src/b.ts"], "src/b.ts": ["src/c.ts"], "src/c.ts": [] });
-    assert.throws(() => checkCycles(fixed, baseline), /Update BASELINE_CYCLE_GROUPS/);
+test("fails when a baselined cycle edge is resolved so the baseline ratchets down", () => {
+    const baseline = [
+        "src/a.ts -> src/b.ts",
+        "src/a.ts -> src/c.ts",
+        "src/b.ts -> src/a.ts",
+        "src/c.ts -> src/a.ts",
+    ];
+    const shrunk = metafileOf({
+        "src/a.ts": ["src/b.ts", "src/c.ts"],
+        "src/b.ts": ["src/a.ts"],
+        "src/c.ts": [],
+    });
+    assert.throws(() => checkCycles(shrunk, baseline), /Resolved runtime cycle edge\(s\)/);
 });
 
 test("fails closed when esbuild metafile inputs are missing", () => {
@@ -68,6 +96,6 @@ test("ignores non-src inputs such as node_modules", () => {
         "node_modules/pkg/b.js": ["node_modules/pkg/a.js"],
         "src/main.ts": ["node_modules/pkg/a.js"],
     });
-    assert.deepEqual(findCycleGroups(metafile), []);
+    assert.deepEqual(findCycleEdges(metafile), []);
     assert.doesNotThrow(() => checkCycles(metafile, []));
 });

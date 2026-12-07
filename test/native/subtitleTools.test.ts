@@ -206,7 +206,7 @@ test("a language search can be cancelled and a failure can be retried without a 
     h.fake.script(SEARCH, problem(503, "unavailable", "Providers unavailable"));
     await search.pick("fr");
     assert.equal(search.view.phase, "failed");
-    assert.match(search.view.message, /Providers unavailable/);
+    assert.equal(search.view.message, "Subtitle search could not finish");
     assert.equal(search.view.canRetry, true);
     search.destroy();
 });
@@ -251,7 +251,7 @@ test("an uncertain download is not sent again and a refusal can be retried", asy
     await refused.refresh();
     await refused.pick("en");
     await refused.download(hit.provider + ":" + hit.id);
-    assert.match(refused.view.message, /no longer offered/);
+    assert.equal(refused.view.message, "Subtitle search could not finish");
     assert.equal(refused.view.canRetry, true);
     search.destroy();
     refused.destroy();

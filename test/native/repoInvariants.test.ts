@@ -375,6 +375,33 @@ test("i18n catalog lookups never cast or dynamically construct MessageKey values
     assert.deepEqual([...castHits, ...dynamicCallHits], [], "dynamic keys break scripts/sync-translations.ts static key trimming");
 });
 
+test("TV UI never reads server problem detail or title for on-screen copy", () => {
+    // Problem schema and wire types may mention the fields; runtime UI/player code must not.
+    const allow = new Set([
+        "src/contracts/v2/wire.ts",
+        "src/api/errors.ts",
+    ]);
+    const propertyHits = findViolations(srcFiles, /\.problem\??\.(?:detail|title)\b/, true, allow);
+    const destructureHits = findViolations(
+        srcFiles,
+        /\{[^}\n]*\b(?:detail|title)\b[^}\n]*\}\s*=\s*[^\n]*\.problem\b/,
+        true,
+        allow,
+    );
+    assert.deepEqual(
+        [...propertyHits, ...destructureHits],
+        [],
+        "map failures through errorState / local catalog keys; never echo problem.detail or problem.title on the TV",
+    );
+});
+
+test("src/ never uses inline import() type or value references", () => {
+    // Keep string/template contents so the path opener is visible. Require a literal
+    // specifier so a property/type method named `import` is not mistaken for `import()`.
+    const hits = findViolations(srcFiles, /(?<![\w.$])import\s*\(\s*["'`]/, false);
+    assert.deepEqual(hits, [], "put imports at the top of the module instead of inline import(\"…\") types or dynamic import()");
+});
+
 test("TV UI never uses positive tabIndex for browser focus order", () => {
     const srcTabIndex = findViolations(srcFiles, /\btabIndex\s*=\s*[1-9]/, true);
     const srcSetAttr = findViolations(srcFiles, /\bsetAttribute\s*\(\s*["']tabindex["']\s*,\s*["'][1-9]/i, false);

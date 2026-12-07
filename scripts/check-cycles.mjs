@@ -1,44 +1,66 @@
-// Fail the build when a new runtime import cycle enters src/, and ratchet down
-// the existing baseline as legacy cycles are removed.
+// Fail the build when a new runtime import cycle enters src/ (including new edges
+// inside legacy cyclic components), and ratchet down the baseline as edges are removed.
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 /**
- * Existing strongly connected components (size > 1) in src/ as of v0.32.0.
- * New cycles must never be added here; remove entries once a cycle is broken.
+ * Existing directed import edges inside strongly connected components in src/ as of v0.32.1.
+ * New cycle edges must never be added here; remove entries as legacy cycles are broken.
  */
-export const BASELINE_CYCLE_GROUPS = [
-    [
-        "src/player/watchPartyCatchup.ts",
-        "src/player/watchPartySync.ts",
-    ],
-    [
-        "src/ui/browseRoutes.ts",
-        "src/ui/libraryDiscoveryViews.ts",
-        "src/ui/personalLists.ts",
-        "src/ui/recommendationsView.ts",
-        "src/ui/watchParty.ts",
-        "src/ui/watchPartyApi.ts",
-        "src/ui/watchPartyHub.ts",
-        "src/ui/watchPartyLobby.ts",
-        "src/ui/watchPartyPicker.ts",
-    ],
+export const BASELINE_CYCLE_EDGES = [
+    "src/player/watchPartyCatchup.ts -> src/player/watchPartySync.ts",
+    "src/player/watchPartySync.ts -> src/player/watchPartyCatchup.ts",
+    "src/ui/browseRoutes.ts -> src/ui/libraryDiscoveryViews.ts",
+    "src/ui/browseRoutes.ts -> src/ui/personalLists.ts",
+    "src/ui/browseRoutes.ts -> src/ui/recommendationsView.ts",
+    "src/ui/browseRoutes.ts -> src/ui/watchParty.ts",
+    "src/ui/libraryDiscoveryViews.ts -> src/ui/browseRoutes.ts",
+    "src/ui/personalLists.ts -> src/ui/browseRoutes.ts",
+    "src/ui/recommendationsView.ts -> src/ui/browseRoutes.ts",
+    "src/ui/watchParty.ts -> src/ui/watchPartyHub.ts",
+    "src/ui/watchParty.ts -> src/ui/watchPartyLobby.ts",
+    "src/ui/watchParty.ts -> src/ui/watchPartyPicker.ts",
+    "src/ui/watchPartyApi.ts -> src/ui/browseRoutes.ts",
+    "src/ui/watchPartyHub.ts -> src/ui/browseRoutes.ts",
+    "src/ui/watchPartyHub.ts -> src/ui/watchPartyApi.ts",
+    "src/ui/watchPartyLobby.ts -> src/ui/watchPartyHub.ts",
+    "src/ui/watchPartyPicker.ts -> src/ui/browseRoutes.ts",
+    "src/ui/watchPartyPicker.ts -> src/ui/watchPartyHub.ts",
 ];
 
+const asciiOrder = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+function normalizeSrcPath(file, options) {
+    if (typeof file !== "string") return undefined;
+    if (options?.srcDir && options?.rootDir) {
+        const abs = resolve(options.rootDir, file);
+        const rel = relative(options.srcDir, abs);
+        if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return undefined;
+        return `src/${rel.split(sep).join("/")}`;
+    }
+    return file.startsWith("src/") ? file : undefined;
+}
+
 /**
- * Return every strongly connected component in `src/` with size > 1 (plus any self-loop),
- * sorted deterministically by file path.
+ * Return every directed `from -> to` runtime import edge in `src/` that participates in
+ * a strongly connected component (size > 1, or a self-loop), sorted deterministically.
  */
-export function findCycleGroups(metafile) {
+export function findCycleEdges(metafile, options) {
     if (!metafile || typeof metafile !== "object" || !metafile.inputs || typeof metafile.inputs !== "object") {
         throw new Error("Missing esbuild metafile inputs; enable metafile: true to check import cycles.");
     }
     const inputs = metafile.inputs;
     const adj = new Map();
     for (const [file, info] of Object.entries(inputs)) {
-        if (!file.startsWith("src/")) continue;
-        const targets = (info.imports ?? [])
-            .map((entry) => entry.path)
-            .filter((target) => typeof target === "string" && target.startsWith("src/"));
-        adj.set(file, targets);
+        const from = normalizeSrcPath(file, options);
+        if (from === undefined) continue;
+        const targets = [
+            ...new Set(
+                (info.imports ?? [])
+                    .map((entry) => normalizeSrcPath(entry.path, options))
+                    .filter((target) => target !== undefined),
+            ),
+        ].sort(asciiOrder);
+        adj.set(from, targets);
     }
 
     let nextIndex = 0;
@@ -46,7 +68,7 @@ export function findCycleGroups(metafile) {
     const lowlink = new Map();
     const onStack = new Set();
     const stack = [];
-    const groups = [];
+    const sccs = [];
 
     function visit(node) {
         index.set(node, nextIndex);
@@ -75,47 +97,46 @@ export function findCycleGroups(metafile) {
             }
             const hasSelfLoop = component.length === 1 && (adj.get(node) ?? []).includes(node);
             if (component.length > 1 || hasSelfLoop) {
-                groups.push(component.sort());
+                sccs.push(new Set(component));
             }
         }
     }
 
-    for (const node of [...adj.keys()].sort()) {
+    for (const node of [...adj.keys()].sort(asciiOrder)) {
         if (!index.has(node)) visit(node);
     }
-    return groups.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+
+    const edges = [];
+    for (const component of sccs) {
+        for (const from of component) {
+            for (const to of adj.get(from) ?? []) {
+                if (component.has(to)) {
+                    edges.push(`${from} -> ${to}`);
+                }
+            }
+        }
+    }
+    return edges.sort(asciiOrder);
 }
 
 /**
- * Verify `src/` has no runtime import cycles outside `baseline`, and fail if a
- * baselined cycle group has been eliminated or shrunk so the allowlist ratchets down.
+ * Verify `src/` has no cyclic runtime import edges outside `baseline`, and fail if a
+ * baselined edge has been eliminated so the allowlist ratchets down.
  */
-export function checkCycles(metafile, baseline = BASELINE_CYCLE_GROUPS) {
-    const actual = findCycleGroups(metafile);
-    const keyOf = (group) => [...group].sort().join(" <-> ");
-    const actualKeys = new Set(actual.map(keyOf));
-    const baselineKeys = new Set(baseline.map(keyOf));
-    const baselineSets = baseline.map((group) => new Set(group));
+export function checkCycles(metafile, baseline = BASELINE_CYCLE_EDGES, options) {
+    const actual = findCycleEdges(metafile, options);
+    const actualSet = new Set(actual);
+    const baselineSet = new Set(baseline);
 
-    const added = actual.filter((group) => !baselineKeys.has(keyOf(group)));
-    const removed = baseline.filter((group) => !actualKeys.has(keyOf(group)));
+    const added = actual.filter((edge) => !baselineSet.has(edge));
+    const removed = baseline.filter((edge) => !actualSet.has(edge));
 
-    const isSubsetOfBaseline = (group) => baselineSets.some((base) => group.every((file) => base.has(file)));
-    const genuinelyNew = added.filter((group) => !isSubsetOfBaseline(group));
-    const shrunk = added.filter((group) => isSubsetOfBaseline(group));
-
-    if (genuinelyNew.length > 0) {
-        const list = genuinelyNew.map((group) => `  - ${group.join(" <-> ")}`).join("\n");
-        throw new Error(`New runtime import cycle(s) in src/:\n${list}`);
+    if (added.length > 0) {
+        const list = added.map((edge) => `  - ${edge}`).join("\n");
+        throw new Error(`New runtime import cycle edge(s) in src/:\n${list}`);
     }
-    if (removed.length > 0 || shrunk.length > 0) {
-        const parts = [];
-        if (removed.length > 0) {
-            parts.push(`Resolved or shrunk baseline group(s):\n${removed.map((group) => `  - ${group.join(" <-> ")}`).join("\n")}`);
-        }
-        if (shrunk.length > 0) {
-            parts.push(`Remaining subset(s):\n${shrunk.map((group) => `  - ${group.join(" <-> ")}`).join("\n")}`);
-        }
-        throw new Error(`Update BASELINE_CYCLE_GROUPS in scripts/check-cycles.mjs:\n${parts.join("\n")}`);
+    if (removed.length > 0) {
+        const list = removed.map((edge) => `  - ${edge}`).join("\n");
+        throw new Error(`Resolved runtime cycle edge(s) still in BASELINE_CYCLE_EDGES (remove them):\n${list}`);
     }
 }

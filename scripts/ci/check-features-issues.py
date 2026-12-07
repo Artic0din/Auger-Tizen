@@ -18,6 +18,15 @@ from pathlib import Path
 ISSUE_RANGE = re.compile(r"(?<![A-Za-z0-9/])#(\d+)\s*[–-]\s*#?(\d+)\b")
 ISSUE_REF = re.compile(r"(?<![A-Za-z0-9/])#(\d+)\b")
 ROW_STATUS = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([✅🟡🚧🧪➖])\s*\|")
+# Same closing keywords GitHub recognizes in a pull request body for same-repo issues.
+CLOSING_ISSUE = re.compile(
+    r"(?im)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b"
+)
+
+
+def closing_issue_numbers(text: str) -> set[int]:
+    """Issue numbers a pull request body will close on merge into the default branch."""
+    return {int(match.group(1)) for match in CLOSING_ISSUE.finditer(text)}
 
 
 def load_open_issues(issues_json: str | None) -> list[dict]:
@@ -26,7 +35,13 @@ def load_open_issues(issues_json: str | None) -> list[dict]:
         start = raw.find("[")
         return json.loads(raw[start:] if start >= 0 else raw)
     result = subprocess.run(
-        ["gh", "api", "--paginate", "--slurp", "repos/{owner}/{repo}/issues?state=open&per_page=100"],
+        [
+            "gh",
+            "api",
+            "--paginate",
+            "--slurp",
+            "repos/{owner}/{repo}/issues?state=open&per_page=100",
+        ],
         check=True,
         capture_output=True,
         text=True,
@@ -58,7 +73,9 @@ def extract_issue_numbers(line: str) -> list[int]:
     return numbers
 
 
-def check_features_md(features_path: Path, open_issues: list[dict]) -> tuple[list[str], list[str]]:
+def check_features_md(
+    features_path: Path, open_issues: list[dict]
+) -> tuple[list[str], list[str]]:
     open_numbers = {int(issue["number"]) for issue in open_issues}
     parity_open = {
         int(issue["number"])
@@ -76,25 +93,51 @@ def check_features_md(features_path: Path, open_issues: list[dict]) -> tuple[lis
             continue
         referenced_in_features.update(refs)
         row_match = ROW_STATUS.match(line)
-        is_summary_tracking = "tracked as open issues" in line or "umbrella issue" in line or "open feature and gap issues" in line
+        is_summary_tracking = (
+            "tracked as open issues" in line
+            or "umbrella issue" in line
+            or "open feature and gap issues" in line
+        )
         if row_match or is_summary_tracking:
             status = row_match.group(2) if row_match else "summary"
             for num in refs:
                 if num not in open_numbers:
-                    stale_refs.append(f"{features_path.name}:{lineno} ({status}) references closed issue #{num}")
+                    stale_refs.append(
+                        f"{features_path.name}:{lineno} ({status}) references closed issue #{num}"
+                    )
 
     untracked_parity = sorted(parity_open - referenced_in_features)
-    warnings = [f"Open parity issue #{num} is not referenced in {features_path.name}" for num in untracked_parity]
+    warnings = [
+        f"Open parity issue #{num} is not referenced in {features_path.name}"
+        for num in untracked_parity
+    ]
     return stale_refs, warnings
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check FEATURES.md issue references against open GitHub issues.")
+    parser = argparse.ArgumentParser(
+        description="Check FEATURES.md issue references against open GitHub issues."
+    )
     parser.add_argument("--features", default="FEATURES.md", help="Path to FEATURES.md")
-    parser.add_argument("--issues-json", default=None, help="Optional JSON file of open issues")
+    parser.add_argument(
+        "--issues-json", default=None, help="Optional JSON file of open issues"
+    )
+    parser.add_argument(
+        "--closing-body-file",
+        default=None,
+        help="Pull request body whose Closes/Fixes/Resolves #N lines are treated as already closed",
+    )
     args = parser.parse_args(argv)
 
     open_issues = load_open_issues(args.issues_json)
+    closing: set[int] = set()
+    if args.closing_body_file:
+        closing = closing_issue_numbers(
+            Path(args.closing_body_file).read_text(encoding="utf-8")
+        )
+        open_issues = [
+            issue for issue in open_issues if int(issue["number"]) not in closing
+        ]
     stale_refs, warnings = check_features_md(Path(args.features), open_issues)
 
     for warning in warnings:
@@ -104,7 +147,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if stale_refs:
         return 1
-    print(f"check-features-issues: ok ({len(open_issues)} open issues checked, {len(warnings)} warnings)")
+    print(
+        f"check-features-issues: ok ({len(open_issues)} open issues checked, {len(warnings)} warnings)"
+    )
     return 0
 
 

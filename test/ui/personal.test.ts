@@ -569,7 +569,7 @@ test("watchlist, favorites and history are continuous Apple pages", async () => 
         catalog.pageReplies.push(problem(503, "service_unavailable", "Unavailable"), problem(503, "service_unavailable", "Unavailable"));
         await tv.page.locator('[data-focus="watchlist"]').click();
         await tv.page.getByRole("heading", { name: "Something went wrong", exact: true }).waitFor();
-        await tv.page.getByText("Unavailable", { exact: true }).waitFor();
+        await tv.page.getByText("The server ran into a problem. Try again in a moment.", { exact: true }).waitFor();
         assert.equal(await tv.page.locator('[data-focus="retry"]').innerText(), "Try Again");
         for (const id of catalog.titles.keys()) catalog.excluded.add(id);
         await tv.page.locator('[data-focus="for_you"]').focus(); await tv.remote(40);

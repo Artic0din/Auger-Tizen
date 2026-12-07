@@ -67,7 +67,7 @@ export interface PickerSearchState {
 
 const emptySearch = (): PickerSearchState => ({ query: "", completedQuery: "", feedKey: {}, results: [], total: 0, nextCursor: undefined, searching: false, hasSearched: false, error: undefined });
 
-/** A notice is the server's own text, or a catalog message read when it is drawn, so a language file that lands later relabels it. */
+/** A notice is fixed local wording or a catalog message read when it is drawn, so a language file that lands later relabels it. */
 export type Notice = string | { readonly key: MessageKey; readonly args?: MessageArgs };
 export const noticeText = (notice: Notice): string => typeof notice === "string" ? notice : translate(notice.key, notice.args);
 

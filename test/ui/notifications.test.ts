@@ -112,7 +112,7 @@ journey("single read rolls back after navigation and after a non-navigable notic
     assert.equal(await key(tv, id(3)).getAttribute("data-unread"), "false");
     held.release();
     await tv.eventually(async () => await key(tv, id(3)).getAttribute("data-unread") === "true", "unread rollback");
-    assert.match(await tv.page.getByRole("alert").innerText(), /Read refused/);
+    assert.match(await tv.page.getByRole("alert").innerText(), /Something went wrong while talking to the server\./);
     await tv.remote(10009);
     assert.equal(await key(tv, "notifications").textContent(), "Notifications3");
     await enter(tv, page([row(1, "episode.available", { series_id: "series:s1", episode_id: "episode:s1e11" }), row(2, "request.fulfilled", { library_id: "12" }), row(4, "episode.available", { episode_id: "episode:s1e11" })]));
@@ -202,7 +202,7 @@ journey("a late open count cannot resurrect the bulk action; a refused bulk writ
     tv.fake.script("/notifications/read-all", problem(422, "write_refused", "Read refused"), { status: 204 });
     await enter(tv, page([row(1, "future")]));
     await tv.page.keyboard.press("Enter");
-    await tv.page.getByText("Read refused", { exact: true }).waitFor();
+    await tv.page.getByText("Something went wrong while talking to the server.", { exact: true }).waitFor();
     assert.equal(await tv.focused(), "mark-all");
     assert.equal(await key(tv, id(1)).getAttribute("data-unread"), "true");
     await tv.page.keyboard.press("Enter");

@@ -64,12 +64,17 @@ def latest_checks(rollup: list[dict]) -> dict[str, str]:
 
 def kody_outage(pr: dict) -> bool:
     """True when Kody's latest comment reports a provider outage strictly after Kody's latest run started."""
-    comments = [c for c in pr.get("comments") or [] if (c.get("author") or {}).get("login") == KODY_AUTHOR]
+    comments = [
+        c
+        for c in pr.get("comments") or []
+        if (c.get("author") or {}).get("login") == KODY_AUTHOR
+    ]
     if not comments:
         return False
     latest = max(comments, key=lambda c: c.get("createdAt") or "")
     runs = [
-        started for c in pr["statusCheckRollup"]
+        started
+        for c in pr["statusCheckRollup"]
         if (c.get("name") or c.get("context")) == KODY_CHECK
         for started in [c.get("startedAt") or c.get("createdAt") or ""]
         if started and not started.startswith("0001-")
@@ -95,8 +100,14 @@ def verdict(pr: dict, threads: list[dict], allow_kody_outage: bool = False) -> s
     missing = [name for name in REQUIRED_CHECKS if name not in checks]
     if missing:
         return f"check not reported: {', '.join(missing)}"
-    failing = [f"{name}={outcome}" for name, outcome in sorted(checks.items()) if outcome not in PASSING]
-    bypass = allow_kody_outage and failing == [f"{KODY_CHECK}=FAILURE"] and kody_outage(pr)
+    failing = [
+        f"{name}={outcome}"
+        for name, outcome in sorted(checks.items())
+        if outcome not in PASSING
+    ]
+    bypass = (
+        allow_kody_outage and failing == [f"{KODY_CHECK}=FAILURE"] and kody_outage(pr)
+    )
     if failing and not bypass:
         return f"check not passing: {', '.join(failing)}"
     head = pr["headRefOid"]
@@ -107,11 +118,17 @@ def verdict(pr: dict, threads: list[dict], allow_kody_outage: bool = False) -> s
 
 
 def gh(*arguments: str) -> dict:
-    return json.loads(subprocess.run(["gh", *arguments], capture_output=True, text=True, check=True).stdout)
+    return json.loads(
+        subprocess.run(
+            ["gh", *arguments], capture_output=True, text=True, check=True
+        ).stdout
+    )
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(usage=__doc__.strip().splitlines()[2].removeprefix("Usage: "))
+    parser = argparse.ArgumentParser(
+        usage=__doc__.strip().splitlines()[2].removeprefix("Usage: ")
+    )
     parser.add_argument("--allow-kody-outage", action="store_true")
     parser.add_argument("number")
     arguments = parser.parse_args(sys.argv[1:])  # Exits with status 2 on bad arguments.
@@ -119,19 +136,42 @@ def main() -> int:
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
     number = arguments.number
-    pr = gh("pr", "view", number, "-R", REPOSITORY,
-            "--json", "state,mergeable,headRefOid,statusCheckRollup,comments")
+    pr = gh(
+        "pr",
+        "view",
+        number,
+        "-R",
+        REPOSITORY,
+        "--json",
+        "state,mergeable,headRefOid,statusCheckRollup,comments",
+    )
     owner, name = REPOSITORY.split("/")
-    page = gh("api", "graphql", "-f", f"query={THREADS}", "-F", f"owner={owner}", "-F", f"name={name}",
-              "-F", f"number={number}")["data"]["repository"]["pullRequest"]
+    page = gh(
+        "api",
+        "graphql",
+        "-f",
+        f"query={THREADS}",
+        "-F",
+        f"owner={owner}",
+        "-F",
+        f"name={name}",
+        "-F",
+        f"number={number}",
+    )["data"]["repository"]["pullRequest"]
     if page["headRefOid"] != pr["headRefOid"]:
         print(f"#{number} was pushed to while being checked; run again")
         return 1
-    if "comments" in page and isinstance(page["comments"], dict) and "nodes" in page["comments"]:
+    if (
+        "comments" in page
+        and isinstance(page["comments"], dict)
+        and "nodes" in page["comments"]
+    ):
         pr = {**pr, "comments": page["comments"]["nodes"]}
     page = page["reviewThreads"]
     if page["totalCount"] > len(page["nodes"]):
-        print(f"#{number} has {page['totalCount']} review threads; check the ones past 100 by hand")
+        print(
+            f"#{number} has {page['totalCount']} review threads; check the ones past 100 by hand"
+        )
         return 1
     result = verdict(pr, page["nodes"], arguments.allow_kody_outage)
     print(f"#{number} {result}")

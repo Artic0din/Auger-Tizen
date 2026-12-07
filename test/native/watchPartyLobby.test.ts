@@ -135,11 +135,11 @@ test("a vote room, a guest and a closed lobby stage nothing", async () => {
     assert.deepEqual(calls, []);
 });
 
-test("a refused stage shows the server's reason, leaves the room as it was and drops the preview", async () => {
+test("a refused stage shows local conflict copy, leaves the room as it was and drops the preview", async () => {
     const { hub } = lobby({ stageSelection: async () => { throw problem(409, "That title is not available."); } });
     await hub.create("host_pick");
     assert.equal(await hub.stage(movie()), false);
-    assert.equal(noticeText(hub.state.error ?? ""), "That title is not available.");
+    assert.equal(noticeText(hub.state.error ?? ""), "Something went wrong while talking to the server.");
     assert.equal(hub.state.room?.selectedContentId, undefined);
     assert.equal(hub.state.selected, undefined);
     assert.equal(hub.state.busy, false);
@@ -173,7 +173,7 @@ test("Start for everyone starts playback once and opens the player on the file t
     assert.deepEqual([plays[0]?.contentId, plays[0]?.fileId, plays[0]?.startSeconds], ["movie:m0004", "42", 12.5]);
 });
 
-test("Start waits for a chosen title, a host and a lobby, and a refused start stays in the lobby with the reason", async () => {
+test("Start waits for a chosen title, a host and a lobby, and a refused start stays in the lobby with local copy", async () => {
     let starts = 0;
     const startPlayback = async () => { starts++; throw problem(409, "Everyone needs the title."); };
     const empty = lobby({ startPlayback });
@@ -187,7 +187,7 @@ test("Start waits for a chosen title, a host and a lobby, and a refused start st
     await refused.hub.create("host_pick");
     assert.equal(await refused.hub.start(), false);
     assert.equal(starts, 1);
-    assert.equal(noticeText(refused.hub.state.error ?? ""), "Everyone needs the title.");
+    assert.equal(noticeText(refused.hub.state.error ?? ""), "Something went wrong while talking to the server.");
     assert.equal(refused.hub.state.room?.phase, "lobby");
     assert.deepEqual(refused.plays, []);
 });
@@ -275,7 +275,7 @@ test("a lost start that was not read back because the party was ending is read o
     const ending = hub.endParty();
     fail();
     await Promise.all([starting, ending]);
-    assert.equal(noticeText(hub.state.error ?? ""), "Try again in a moment.", "the failure shows while the room is still being read");
+    assert.equal(noticeText(hub.state.error ?? ""), "The server ran into a problem. Try again in a moment.", "the failure shows while the room is still being read");
     assert.equal(reads, 1, "the room is read once, after the close failed");
     await hub.endParty();
     assert.equal(closes, 2, "End can be tried again without waiting for the read");
@@ -536,7 +536,7 @@ test("End party closes the room, leaves the room screen and says the party ended
     await refused.hub.endParty();
     assert.notEqual(refused.hub.state.room, undefined);
     assert.equal(refused.hub.state.busy, false);
-    assert.match(noticeText(refused.hub.state.error ?? ""), /Try later\./);
+    assert.equal(noticeText(refused.hub.state.error ?? ""), "The server ran into a problem. Try again in a moment.");
 });
 
 test("a guest has no End party; leaving just exits the room screen and calls nothing", async () => {
@@ -720,7 +720,7 @@ test("a failed picker read says so and can be tried again", async () => {
     const { hub } = lobby({ picker: async () => { if (fail) throw problem(503, "Down."); return { members: [], continueTogether: [], watchlistUnion: [] }; } });
     await hub.create("host_pick");
     await hub.openPicker();
-    assert.equal(hub.state.shelvesError, "Down.");
+    assert.equal(hub.state.shelvesError, "The server ran into a problem. Try again in a moment.");
     fail = false;
     await hub.openPicker();
     assert.equal(hub.state.shelvesError, undefined);
@@ -752,7 +752,7 @@ test("a failed episode read says so and keeps the page open for another try", as
     const { hub } = lobby({ seasons: async () => { throw problem(503, "Down."); } });
     await hub.create("host_pick");
     await hub.openEpisodes(decodeCard({ content_id: "series:s1", type: "series", title: "Harbor Lights" }, "card"));
-    assert.equal(hub.state.browseError, "Down.");
+    assert.equal(hub.state.browseError, "The server ran into a problem. Try again in a moment.");
     assert.equal(hub.state.browseLoading, false);
     assert.equal(hub.state.page.kind, "episodes");
 });

@@ -2,7 +2,7 @@
 // classic-script bundle of src/main.ts for Tizen 8.0's Chromium 108 engine.
 import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
-import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeCatalogFiles } from "./catalog-files.ts";
@@ -68,7 +68,7 @@ const result = await build({
     logLevel: "info"
 });
 
-checkCycles(result.metafile);
+checkCycles(result.metafile, undefined, { rootDir: root, srcDir: realpathSync(join(root, "src")) });
 
 // English is in main.js; every other language is its own file, loaded when it is the language shown.
 writeCatalogFiles(join(stageDir, "catalog"));

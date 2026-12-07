@@ -3,6 +3,7 @@ import type { RequestSpec } from "../api/http.ts";
 import { ApiError } from "../api/errors.ts";
 import { holdsCollections, type Card, type HomeSection, type UserLibrary } from "../contracts/v2/catalog.ts";
 import type { CatalogFilters, CatalogQueryRequest, LibraryCollections, MediaScope } from "../contracts/v2/discovery.ts";
+import type { FocusTarget } from "./browseFocus.ts";
 import { scopeOf } from "./browseModel.ts";
 import { DEFAULT_FILTER, type BrowseFilter, type Facet } from "./libraryBrowse.ts";
 import type { SectionSnapshot } from "./sectionCatalogState.ts";
@@ -10,7 +11,7 @@ import type { SectionSnapshot } from "./sectionCatalogState.ts";
 /** TVLibraryPill: the three destinations the top-bar cascade offers (TVLibraryPillRow.swift:7-10). */
 export type LibraryMode = "Recommended" | "Browse" | "Collections";
 export type BrowsePanel = { readonly kind: "sort" } | { readonly kind: "filter"; draft: BrowseFilter; facet: Facet | undefined; lastFacet: Facet | undefined };
-export interface BrowseChange { readonly filter?: BrowseFilter; readonly panel?: BrowsePanel | undefined; readonly preserve?: boolean; readonly focus?: import("./browseFocus.ts").FocusTarget }
+export interface BrowseChange { readonly filter?: BrowseFilter; readonly panel?: BrowsePanel | undefined; readonly preserve?: boolean; readonly focus?: FocusTarget }
 export interface DiscoveryData {
     readonly sections: readonly HomeSection[];
     /** A narrowed shelf could not be fully refilled (TVLibraryBrowseView.scopeIncomplete). */
