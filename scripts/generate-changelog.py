@@ -31,6 +31,7 @@ import argparse
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
+import html
 import importlib.util
 import json
 import os
@@ -526,9 +527,26 @@ CONVENTIONAL_PREFIX = re.compile(
 )
 # Samsung-facing notes must not name the parity target (PR template).
 APPLE_TV_JARGON = re.compile(
-    r"\b(?:Apple\s*TV|tvOS|silo-apple|Silo\s+Apple|match(?:es|ing)?\s+Apple)\b",
+    r"\b(?:Apple\s*TVs?|tvOS|silo-apple|Silo\s+Apple|match(?:es|ed|ing)?\s+Apple)\b",
     re.IGNORECASE,
 )
+MD_EMPHASIS = re.compile(r"[*_`]+")
+
+
+def plain_release_text(text: str) -> str:
+    """Collapse Markdown emphasis and HTML entities so jargon checks see rendered words."""
+    visible = MARKDOWN_LINK_TARGET.sub("]", text)
+    visible = html.unescape(visible)
+    return MD_EMPHASIS.sub("", visible)
+
+
+def apple_tv_jargon_error(item: str) -> Optional[str]:
+    if APPLE_TV_JARGON.search(plain_release_text(item)):
+        return (
+            f"Rewrite `## Release Notes` for Samsung TV users without Apple TV / tvOS / "
+            f'"match Apple" phrasing: {item}'
+        )
+    return None
 
 
 def release_notes_section(body: str) -> Optional[str]:
@@ -780,11 +798,9 @@ def check_pr_release_notes(
             errors.append(
                 f"Rewrite `## Release Notes` in plain user language without Conventional Commit prefixes: {item}"
             )
-        if APPLE_TV_JARGON.search(visible):
-            errors.append(
-                f"Rewrite `## Release Notes` for Samsung TV users without Apple TV / tvOS / "
-                f'"match Apple" phrasing: {item}'
-            )
+        jargon = apple_tv_jargon_error(item)
+        if jargon is not None:
+            errors.append(jargon)
     return errors
 
 
@@ -865,6 +881,14 @@ def build_user_notes(
     sections = tuple(
         (section, tuple(items)) for section, items in bullets.items() if items
     )
+    published = [
+        *highlights,
+        *(item for _, items in sections for item in items),
+    ]
+    for item in published:
+        jargon = apple_tv_jargon_error(item)
+        if jargon is not None:
+            raise release.ReleaseError(jargon)
     return UserReleaseNotes(version, date, tuple(highlights), sections)
 
 

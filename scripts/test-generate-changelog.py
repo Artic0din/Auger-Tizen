@@ -806,6 +806,36 @@ class CheckPrReleaseNotesTest(unittest.TestCase):
                 ),
             )
         )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body("## Release Notes\n\n### New\n\n- Works on Apple TVs."),
+            )
+        )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body(
+                    "## Release Notes\n\n### New\n\n- Home has matched Apple's live refresh."
+                ),
+            )
+        )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body(
+                    "## Release Notes\n\n### New\n\n- Home now matches **Apple** TV refresh."
+                ),
+            )
+        )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body(
+                    "## Release Notes\n\n### New\n\n- Home now matches Apple&#32;TV refresh."
+                ),
+            )
+        )
         self.assertEqual(
             [],
             changelog.check_pr_release_notes(
