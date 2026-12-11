@@ -15,10 +15,10 @@ export const requestOperations = {
     request: (id: string) => get(`/${encodeURIComponent(id)}`, decodeMediaRequest),
     create: (title: RequestTitle): RequestSpec<unknown> => {
         media(title);
-        return { method: "POST", path: "/requests", retry: "never", body: { media_type: title.mediaType, tmdb_id: title.tmdbId, title: title.title }, decode: decodeMediaRequest };
+        return { method: "POST", path: "/requests", retry: "never", replayAfterRefresh: false, body: { media_type: title.mediaType, tmdb_id: title.tmdbId, title: title.title }, decode: decodeMediaRequest };
     },
-    cancel: (id: string): RequestSpec<unknown> => ({ method: "POST", path: `/requests/${encodeURIComponent(id)}/cancel`, retry: "never", body: {}, decode: decodeMediaRequest }),
+    cancel: (id: string): RequestSpec<unknown> => ({ method: "POST", path: `/requests/${encodeURIComponent(id)}/cancel`, retry: "never", replayAfterRefresh: false, body: {}, decode: decodeMediaRequest }),
     /** DELETE /requests/{id}: 204 and no body. non_retryable, same as create and cancel. */
-    remove: (id: string): RequestSpec<undefined> => ({ method: "DELETE", path: `/requests/${encodeURIComponent(id)}`, retry: "never", decode: () => undefined }),
-    follow: (title: RequestTitle, following: boolean): RequestSpec<unknown> => ({ method: following ? "PUT" : "DELETE", path: `/requests/follows/${media(title)}`, retry: "never", decode: following ? decodeRequestState : () => undefined }),
+    remove: (id: string): RequestSpec<undefined> => ({ method: "DELETE", path: `/requests/${encodeURIComponent(id)}`, retry: "never", replayAfterRefresh: false, decode: () => undefined }),
+    follow: (title: RequestTitle, following: boolean): RequestSpec<unknown> => ({ method: following ? "PUT" : "DELETE", path: `/requests/follows/${media(title)}`, retry: "never", replayAfterRefresh: false, decode: following ? decodeRequestState : () => undefined }),
 };

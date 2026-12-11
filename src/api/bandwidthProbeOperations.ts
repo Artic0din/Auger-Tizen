@@ -21,6 +21,7 @@ export const bandwidthProbeOperations = {
         method: "DELETE",
         path: "/playback/connection/learned-limit",
         retry: "never",
+        replayAfterRefresh: false,
         decode: () => undefined,
     }),
     /**
@@ -32,6 +33,7 @@ export const bandwidthProbeOperations = {
         method: "POST",
         path: "/playback/bandwidth-probe/results",
         retry: "never",
+        replayAfterRefresh: false,
         body: probeReportJson(body),
         decode: () => undefined,
     }),

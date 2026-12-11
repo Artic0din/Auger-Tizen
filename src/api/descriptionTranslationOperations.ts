@@ -10,6 +10,7 @@ export const descriptionTranslationOperations = {
         method: "POST",
         path: `/catalog/items/${encodeURIComponent(contentId)}/translate-description`,
         retry: "never",
+        replayAfterRefresh: false,
         body: { target_language: targetLanguage },
         decode: (value) => decodeDescriptionTranslationJob(value, contentId),
     }),

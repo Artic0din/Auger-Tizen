@@ -24,10 +24,10 @@ export const profileSectionOperations = {
         method: "GET", path: `/profile/sections${scopeQuery(scope)}`, retry: "safe", decode: decodeSectionOverrides,
     }),
     replaceProfileSectionOverrides: (overrides: readonly SectionOverride[], scope: ProfileSectionsScope = HOME_SCOPE): RequestSpec<undefined> => ({
-        method: "PUT", path: `/profile/sections${scopeQuery(scope)}`, retry: "never", body: encodeSectionOverrides(overrides), decode: () => undefined,
+        method: "PUT", path: `/profile/sections${scopeQuery(scope)}`, retry: "never", replayAfterRefresh: false, body: encodeSectionOverrides(overrides), decode: () => undefined,
     }),
     resetProfileSectionOverrides: (scope: ProfileSectionsScope = HOME_SCOPE): RequestSpec<undefined> => ({
-        method: "DELETE", path: `/profile/sections${scopeQuery(scope)}`, retry: "never", decode: () => undefined,
+        method: "DELETE", path: `/profile/sections${scopeQuery(scope)}`, retry: "never", replayAfterRefresh: false, decode: () => undefined,
     }),
     listSectionRecipes: (): RequestSpec<RecipeCatalog> => ({
         method: "GET", path: "/sections/recipes", retry: "safe", decode: decodeRecipeCatalog,

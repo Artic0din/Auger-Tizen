@@ -27,7 +27,7 @@ export const subtitlePreferenceOperations = {
         return Object.keys(expected).every(key => (received[key] ?? "") === expected[key]);
     },
     write: (key: string, pick: SubtitlePreferencePick | undefined): RequestSpec<undefined> => ({
-        method: pick === undefined ? "DELETE" : "PUT", path: `/subtitle-prefs/${encodeURIComponent(key)}`, retry: "never",
+        method: pick === undefined ? "DELETE" : "PUT", path: `/subtitle-prefs/${encodeURIComponent(key)}`, retry: "never", replayAfterRefresh: false,
         ...(pick === undefined ? {} : { body: pick === "off" ? { subtitle_track_index: -1, subtitle_language: "", external_subtitle_path: "", subtitle_mode: "off" } : { subtitle_track_index: pick.track.selectionIndex ?? -1, subtitle_language: pick.track.language ?? "", external_subtitle_path: pick.track.externalPath, subtitle_mode: "always", track_signature: signature(pick.track) } }), decode: () => undefined,
     }),
 };

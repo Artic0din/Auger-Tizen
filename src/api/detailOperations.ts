@@ -18,7 +18,7 @@ export type PersonalAction = "watchlist" | "favorites" | "watched";
 export type HomeDismissal = { readonly surface: "continue_watching"; readonly progressUpdatedAt: string } | { readonly surface: "next_up"; readonly seriesId: string };
 
 export const detailOperations = {
-    refreshTrailers: (id: string): RequestSpec<ReturnType<typeof decodeTrailerRefresh>> => ({ method: "POST", path: `/catalog/items/${encodeURIComponent(id)}/trailers/refresh`, retry: "never", decode: decodeTrailerRefresh }),
+    refreshTrailers: (id: string): RequestSpec<ReturnType<typeof decodeTrailerRefresh>> => ({ method: "POST", path: `/catalog/items/${encodeURIComponent(id)}/trailers/refresh`, retry: "never", replayAfterRefresh: false, decode: decodeTrailerRefresh }),
     people: (query: string, scope: BrowseScope | TextSearchScope | "audiobook" | undefined): RequestSpec<ReturnType<typeof decodePeople>> => ({ method: "GET", path: `/catalog/people?q=${encodeURIComponent(query)}${scope === undefined ? "" : `&media_scope=${scope}`}&limit=20`, retry: "safe", decode: decodePeople }),
     resumePosition: (id: string, fileId: string): RequestSpec<ReturnType<typeof decodeResumePosition>> => ({
         method: "GET", path: `/watch/${encodeURIComponent(id)}?file_id=${encodeURIComponent(fileId)}`, retry: "safe",
@@ -29,7 +29,7 @@ export const detailOperations = {
         if (person.id !== id) throw new WireError("person.id", "the requested person");
         return person;
     } }),
-    refreshPerson: (id: string): RequestSpec<undefined> => ({ method: "POST", path: `/catalog/people/${encodeURIComponent(id)}/refresh`, retry: "never", decode: value => {
+    refreshPerson: (id: string): RequestSpec<undefined> => ({ method: "POST", path: `/catalog/people/${encodeURIComponent(id)}/refresh`, retry: "never", replayAfterRefresh: false, decode: value => {
         const receipt = object(value, "person_refresh");
         if (string(receipt, "status", "person_refresh") !== "queued" || string(receipt, "person_id", "person_refresh") !== id) throw new WireError("person_refresh", "a queued receipt for this person");
         return undefined;
@@ -46,9 +46,10 @@ export const detailOperations = {
         path: `/home/dismissals/${dismissal.surface}/${encodeURIComponent(id)}`,
         body: dismissal.surface === "continue_watching" ? { progress_updated_at: dismissal.progressUpdatedAt } : { series_id: dismissal.seriesId },
         retry: "never",
+        replayAfterRefresh: false,
         decode: () => undefined,
     }),
     /** Marks or clears Not interested on a movie or series; the server refuses episodes and seasons with 422 (silo-apple `setNotInterested`). */
-    setNotInterested: (id: string, marked: boolean): RequestSpec<undefined> => ({ method: marked ? "PUT" : "DELETE", path: `/not-interested/${encodeURIComponent(id)}`, retry: "never", decode: () => undefined }),
-    setPersonal: (kind: PersonalAction, id: string, enabled: boolean): RequestSpec<undefined> => ({ method: enabled ? kind === "watched" ? "POST" : "PUT" : "DELETE", path: `/${kind}/${encodeURIComponent(id)}`, retry: "never", decode: () => undefined }),
+    setNotInterested: (id: string, marked: boolean): RequestSpec<undefined> => ({ method: marked ? "PUT" : "DELETE", path: `/not-interested/${encodeURIComponent(id)}`, retry: "never", replayAfterRefresh: false, decode: () => undefined }),
+    setPersonal: (kind: PersonalAction, id: string, enabled: boolean): RequestSpec<undefined> => ({ method: enabled ? kind === "watched" ? "POST" : "PUT" : "DELETE", path: `/${kind}/${encodeURIComponent(id)}`, retry: "never", replayAfterRefresh: false, decode: () => undefined }),
 };

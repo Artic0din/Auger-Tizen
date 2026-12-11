@@ -63,6 +63,12 @@ export interface RequestSpec<T> {
     readonly clientFamily?: "tv";
     /** Watch Together room proof, sent as X-Room-Token. */
     readonly roomToken?: string;
+    /**
+     * Whether `NativeSession.call` may resend after a 401 refresh.
+     * Omitted means GET may replay and every other method must not.
+     * Non-retryable mutations set false explicitly; domain-identity playback writes set true.
+     */
+    readonly replayAfterRefresh?: boolean;
 }
 
 export const DEFAULT_TIMEOUT_MS = 15000;
