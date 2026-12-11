@@ -587,11 +587,25 @@ test("subtitle search never assigns raw English sentences to message or status",
 
 test("src CSS never uses Chromium 108-unsupported color-mix, float:inline-end, or text-wrap:pretty", () => {
     // Comments may name the ban; live rules must not use the tokens (Tizen 8 / Chromium 108).
+    const banned = /color-mix\s*\(|float\s*:\s*inline-end\b|text-wrap\s*:\s*pretty\b/gi;
+    // Self-checks use a non-/g copy so assert.match is not tripped by lastIndex.
+    const bannedOnce = /color-mix\s*\(|float\s*:\s*inline-end\b|text-wrap\s*:\s*pretty\b/i;
+    // Self-check escape decoding: escaped banned tokens must still match after cssLiveForBanScan.
+    assert.match(cssLiveForBanScan(".a{color:colo\\72-mix(red,blue)}"), bannedOnce);
+    assert.match(cssLiveForBanScan(".a{color:colo\\72 -mix(red,blue)}"), bannedOnce);
+    assert.match(cssLiveForBanScan(".a{color:colo\\72\n-mix(red,blue)}"), bannedOnce);
+    assert.match(cssLiveForBanScan(".a{color:colo\\\nr-mix(red,blue)}"), bannedOnce);
+    assert.match(cssLiveForBanScan(".a{float:inline\\2d end}"), bannedOnce);
+    assert.match(cssLiveForBanScan(".a{float:inline\\-end}"), bannedOnce);
+    assert.match(cssLiveForBanScan(".a{text-wrap:pretty}"), bannedOnce);
+    // Self-check string blanking: banned tokens inside quotes (incl. escaped quotes) must not match.
+    assert.doesNotMatch(cssLiveForBanScan('.a{content:"color-mix("}'), bannedOnce);
+    assert.doesNotMatch(cssLiveForBanScan(".a{content:'float:inline-end'}"), bannedOnce);
+    assert.doesNotMatch(cssLiveForBanScan('.a{content:"say \\"color-mix(\\""}'), bannedOnce);
     const cssFiles = [
         ...walkFiles(join(ROOT, "src"), ".css"),
         ...walkFiles(join(ROOT, "app"), ".css"),
     ];
-    const banned = /color-mix\s*\(|float\s*:\s*inline-end\b|text-wrap\s*:\s*pretty\b/gi;
     const hits: string[] = [];
     for (const file of cssFiles) {
         const rel = relative(ROOT, file).replaceAll("\\", "/");
