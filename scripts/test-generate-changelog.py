@@ -659,6 +659,18 @@ class UserReleaseNotesTest(unittest.TestCase):
             ),
         )
 
+    def test_publish_rejects_apple_tv_jargon_in_user_notes(self):
+        # check_pr_release_notes covers PR CI; this gate covers publish-time aggregation.
+        with self.assertRaises(changelog.release.ReleaseError):
+            user_notes(
+                "feat(home): live refresh (#5)",
+                bodies={
+                    5: pr_body(
+                        "## Release Notes\n\n### New\n\n- Home now matches Apple TV refresh."
+                    )
+                },
+            )
+
 
 class CheckPrReleaseNotesTest(unittest.TestCase):
     def test_non_releasing_prs_pass_without_release_notes(self):
