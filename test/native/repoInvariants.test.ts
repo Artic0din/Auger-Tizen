@@ -449,23 +449,25 @@ test("non-retryable mutation RequestSpecs set replayAfterRefresh explicitly", ()
 });
 
 test("subtitle search never assigns raw English sentences to message or status", () => {
-    // Known English sentinels are mapped through `shown()`; new free-form English bypasses translation.
-    const allowed = new Set([
-        "Searching providers… This can take up to half a minute.",
-        "The subtitle was saved but couldn't be turned on now. It will be available the next time you play this video.",
-        "Not set up on this server",
-        "Adding subtitle…",
-    ]);
+    // Assignments must go through named sentinels (mapped in shown()); string/template literals on the
+    // RHS bypass that path whether or not the regex used to match only quoted English.
     const stripped = stripSource(readFileSync(join(ROOT, "src", "player", "subtitleSearch.ts"), "utf8"), false);
     const hits: string[] = [];
-    for (const match of stripped.matchAll(/\bthis\.(?:message|status)\s*=\s*("([^"\\]|\\.)*"|'([^'\\]|\\.)*')/g)) {
-        const literal = match[1]!;
-        const value = JSON.parse(literal.includes('"') ? literal : `"${literal.slice(1, -1)}"`) as string;
-        if (value === "" || !/\s/.test(value)) continue;
-        if (allowed.has(value)) continue;
-        hits.push(`src/player/subtitleSearch.ts:${lineNumberAt(stripped, match.index)}`);
+    for (const match of stripped.matchAll(/\bthis\.(?:message|status)\s*=\s*([^;]+)/g)) {
+        const rhs = match[1]!;
+        for (const lit of rhs.matchAll(/`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g)) {
+            const raw = lit[0]!;
+            if (raw.startsWith("`")) {
+                hits.push(`src/player/subtitleSearch.ts:${lineNumberAt(stripped, match.index)}`);
+                break;
+            }
+            const value = JSON.parse(raw.includes('"') ? raw : `"${raw.slice(1, -1)}"`) as string;
+            if (value === "") continue;
+            hits.push(`src/player/subtitleSearch.ts:${lineNumberAt(stripped, match.index)}`);
+            break;
+        }
     }
-    assert.deepEqual(hits, [], "assign a sentinel and map it in shown() via a subtitleSearch.* catalog key");
+    assert.deepEqual(hits, [], "assign a named sentinel (or \"\") and map it in shown() via a subtitleSearch.* catalog key; do not put string or template literals on this.message/this.status");
 });
 
 test("TV UI never uses positive tabIndex for browser focus order", () => {

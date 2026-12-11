@@ -133,8 +133,11 @@ test("a failed language catalog is an error with a retry, not an empty list", as
     assert.equal(search.view.phase, "failed");
     assert.equal(search.view.canRetry, true);
     assert.equal(search.view.suggested.length + search.view.other.length, 0);
-    assert.equal(search.view.message, "Subtitle search could not finish");
-    assert.doesNotMatch(search.view.message, /Couldn't load subtitle languages/i);
+    setAppLanguage("en", SHIPPED_LANGUAGES, ["en-AU"]);
+    try {
+        assert.equal(search.view.message, "Subtitle search could not finish");
+        assert.doesNotMatch(search.view.message, /Couldn't load subtitle languages/i);
+    } finally { setAppLanguage(null); }
     setAppLanguage("de", SHIPPED_LANGUAGES, ["en-AU"]);
     try {
         assert.notEqual(search.view.message, "Subtitle search could not finish");
@@ -246,8 +249,11 @@ test("an uncertain download is not sent again and a refusal can be retried", asy
     await search.pick("en");
     h.fake.dropNextAnswer(DOWNLOAD);
     await search.download(hit.provider + ":" + hit.id);
-    assert.equal(search.view.message, "Silo couldn't confirm the download. If it was saved, it will be available the next time you play this video.");
-    assert.doesNotMatch(search.view.message, /Auger couldn't confirm/i);
+    setAppLanguage("en", SHIPPED_LANGUAGES, ["en-AU"]);
+    try {
+        assert.equal(search.view.message, "Silo couldn't confirm the download. If it was saved, it will be available the next time you play this video.");
+        assert.doesNotMatch(search.view.message, /Auger couldn't confirm/i);
+    } finally { setAppLanguage(null); }
     await search.download(hit.provider + ":" + hit.id);
     assert.equal(h.fake.requests.filter(request => request.path === DOWNLOAD).length, 1);
     h.fake.script(DOWNLOAD, problem(422, "validation_failed", "That subtitle is no longer offered."));
@@ -257,7 +263,10 @@ test("an uncertain download is not sent again and a refusal can be retried", asy
     await refused.refresh();
     await refused.pick("en");
     await refused.download(hit.provider + ":" + hit.id);
-    assert.equal(refused.view.message, "Subtitle search could not finish");
+    setAppLanguage("en", SHIPPED_LANGUAGES, ["en-AU"]);
+    try {
+        assert.equal(refused.view.message, "Subtitle search could not finish");
+    } finally { setAppLanguage(null); }
     assert.equal(refused.view.canRetry, true);
     search.destroy();
     refused.destroy();
