@@ -206,30 +206,88 @@ function lineNumberAt(text: string, offset: number): number {
     return line;
 }
 
-/** Strip CSS block comments while preserving newlines so line numbers stay accurate. */
-function stripCssComments(source: string): string {
-    let out = "";
+/**
+ * Live CSS text for Chromium 108 ban scans: block comments and quoted string interiors become
+ * spaces (newlines kept), and CSS escapes decode to their characters so `colo\72-mix` still fails.
+ */
+function cssLiveForBanScan(source: string): string {
+    const out: string[] = [];
     let i = 0;
+    const pushBlank = (ch: string): void => {
+        out.push(ch === "\n" ? "\n" : " ");
+    };
+    const decodeEscape = (): void => {
+        // Consume `\` and either 1–6 hex digits (optional trailing whitespace) or one char.
+        // Emit only the decoded character so identifiers stay contiguous for ban matching;
+        // newlines elsewhere are preserved, so reported line numbers stay accurate.
+        i++;
+        if (i >= source.length) return;
+        const hexStart = i;
+        while (i < source.length && i - hexStart < 6 && /[0-9a-fA-F]/.test(source[i]!)) i++;
+        if (i > hexStart) {
+            out.push(String.fromCodePoint(Number.parseInt(source.slice(hexStart, i), 16)));
+            if (i < source.length && /[ \t\f\v]/.test(source[i]!)) i++;
+            return;
+        }
+        const ch = source[i]!;
+        if (ch === "\n" || ch === "\r") {
+            // Line continuation: drop the escaped newline from the token stream.
+            i++;
+            if (ch === "\r" && source[i] === "\n") i++;
+            return;
+        }
+        out.push(ch);
+        i++;
+    };
     while (i < source.length) {
         if (source[i] === "/" && source[i + 1] === "*") {
-            out += "  ";
+            out.push(" ", " ");
             i += 2;
             while (i < source.length) {
                 const ch = source[i]!;
                 if (ch === "*" && source[i + 1] === "/") {
-                    out += "  ";
+                    out.push(" ", " ");
                     i += 2;
                     break;
                 }
-                out += ch === "\n" ? "\n" : " ";
+                pushBlank(ch);
                 i++;
             }
             continue;
         }
-        out += source[i]!;
+        if (source[i] === "\"" || source[i] === "'") {
+            const quote = source[i]!;
+            out.push(quote);
+            i++;
+            while (i < source.length) {
+                const ch = source[i]!;
+                if (ch === "\\") {
+                    pushBlank(ch);
+                    i++;
+                    if (i < source.length) {
+                        pushBlank(source[i]!);
+                        i++;
+                    }
+                    continue;
+                }
+                if (ch === quote) {
+                    out.push(quote);
+                    i++;
+                    break;
+                }
+                pushBlank(ch);
+                i++;
+            }
+            continue;
+        }
+        if (source[i] === "\\") {
+            decodeEscape();
+            continue;
+        }
+        out.push(source[i]!);
         i++;
     }
-    return out;
+    return out.join("");
 }
 
 /**
@@ -533,7 +591,7 @@ test("src CSS never uses Chromium 108-unsupported color-mix, float:inline-end, o
     const hits: string[] = [];
     for (const file of cssFiles) {
         const rel = relative(ROOT, file).replaceAll("\\", "/");
-        const stripped = stripCssComments(readFileSync(file, "utf8"));
+        const stripped = cssLiveForBanScan(readFileSync(file, "utf8"));
         const re = new RegExp(banned.source, banned.flags.includes("g") ? banned.flags : `${banned.flags}g`);
         const seen = new Set<number>();
         for (const match of stripped.matchAll(re)) {
