@@ -67,8 +67,8 @@ export type AuthorizedSpec<T> = Omit<RequestSpec<T>, "bearer" | "profile"> & {
     readonly profileScoped: boolean;
     /**
      * Resend once after a 401 and a successful refresh.
-     * Non-retryable mutations set `false` on the operation `RequestSpec` itself; call sites that
-     * spread the operation inherit it. Override only when a wrapper must force GET-only replay.
+     * Omitted means GET may replay and other methods must not. Operation builders set the flag
+     * explicitly on non-retryable mutations so spreads inherit the policy.
      */
     readonly replayAfterRefresh?: boolean;
 };
@@ -265,7 +265,10 @@ export class NativeSession {
                     const outcome = await this.refreshAfterRejection(credential);
                     throwUnlessRefreshed(outcome);
                     ensureCurrent();
-                    if (spec.replayAfterRefresh !== false) {
+                    // Mutations default off so ad-hoc POST/PUT/DELETE specs cannot double-apply
+                    // after refresh; GET defaults on. Domain-identity playback writes set true.
+                    const mayReplay = spec.replayAfterRefresh ?? spec.method === "GET";
+                    if (mayReplay) {
                         replayed = true;
                         continue;
                     }

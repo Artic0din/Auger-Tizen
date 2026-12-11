@@ -208,7 +208,7 @@ test("concurrent 401s share one refresh, and each request is replayed once with 
     assert.notEqual(replayed[0], probes[0]?.headers.authorization);
 });
 
-test("a non-retryable mutation that omits replayAfterRefresh is resent after a 401 refresh (the past mistake)", async () => {
+test("a mutation that omits replayAfterRefresh is not resent after a 401 refresh", async () => {
     const h = await connected();
     await signIn(h);
     h.fake.expireAccessTokens();
@@ -220,9 +220,9 @@ test("a non-retryable mutation that omits replayAfterRefresh is resent after a 4
         decode: (body) => body,
         profileScoped: true,
     };
-    await assert.rejects(h.core.session.call(bare), (error: unknown) => error instanceof ApiError && error.status === 404);
+    await assert.rejects(h.core.session.call(bare), (error: unknown) => error instanceof ApiError && error.status === 401);
     assert.equal(h.fake.paths().filter((path) => path === "POST /auth/refresh").length, 1);
-    assert.equal(h.fake.requests.filter((request) => request.method === "POST" && request.path === "/profiles").length, 2, "default replay resent the create after refresh");
+    assert.equal(h.fake.requests.filter((request) => request.method === "POST" && request.path === "/profiles").length, 1, "mutations default to no replay after refresh");
 });
 
 test("createProfile's baked-in replayAfterRefresh:false is not resent after a 401 refresh", async () => {
@@ -235,6 +235,27 @@ test("createProfile's baked-in replayAfterRefresh:false is not resent after a 40
     );
     assert.equal(h.fake.paths().filter((path) => path === "POST /auth/refresh").length, 1);
     assert.equal(h.fake.requests.filter((request) => request.method === "POST" && request.path === "/profiles").length, 1, "createProfile must not replay after refresh");
+});
+
+test("domain-identity startPlayback with replayAfterRefresh:true is resent once after a 401 refresh", async () => {
+    const h = await connected();
+    await signIn(h);
+    h.fake.expireAccessTokens();
+    const body = {
+        content_id: "movie:m0001",
+        playback_attempt_id: "attempt-garden",
+        client: { name: "auger", version: "0.0.0" },
+    };
+    await assert.rejects(
+        h.core.session.call({ ...operations.startPlayback(body as never), profileScoped: true }),
+        (error: unknown) => error instanceof ApiError,
+    );
+    assert.equal(h.fake.paths().filter((path) => path === "POST /auth/refresh").length, 1);
+    assert.equal(
+        h.fake.requests.filter((request) => request.method === "POST" && request.path === "/playback/start").length,
+        2,
+        "domain-identity playback may replay an identical body once after refresh",
+    );
 });
 
 test("a refreshed pair is rotated into storage and survives a restart", async () => {

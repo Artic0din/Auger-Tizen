@@ -64,10 +64,9 @@ export interface RequestSpec<T> {
     /** Watch Together room proof, sent as X-Room-Token. */
     readonly roomToken?: string;
     /**
-     * When false, `NativeSession.call` must not resend after a 401 refresh.
-     * Non-retryable mutations set this on the operation so call sites that spread the
-     * spec cannot forget it. Domain-identity playback writes leave it unset so an
-     * identical body may still be resent once.
+     * Whether `NativeSession.call` may resend after a 401 refresh.
+     * Omitted means GET may replay and every other method must not.
+     * Non-retryable mutations set false explicitly; domain-identity playback writes set true.
      */
     readonly replayAfterRefresh?: boolean;
 }

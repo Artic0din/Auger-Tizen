@@ -402,10 +402,9 @@ test("src/ never uses inline import() type or value references", () => {
     assert.deepEqual(hits, [], "put imports at the top of the module instead of inline import(\"…\") types or dynamic import()");
 });
 
-test("non-retryable mutation RequestSpecs bake replayAfterRefresh: false (except domain-identity playback)", () => {
-    // Domain-identity playback writes may resend an identical body after a 401 refresh.
-    // Keep string literals: blanking them would hide `retry: "never"` and `replayAfterRefresh: false`.
-    const domainIdentityName = /\b(?:startPlayback|replanPlayback|updatePlaybackProgress|stopPlayback)\s*:/;
+test("non-retryable mutation RequestSpecs set replayAfterRefresh explicitly", () => {
+    // Keep string literals: blanking them would hide `retry: "never"` and `replayAfterRefresh`.
+    // Every non-GET retry:"never" block must choose true (domain-identity) or false (side-effecting).
     const apiFiles = walkFiles(join(ROOT, "src", "api"), ".ts").filter(file => !file.endsWith(`${sep}http.ts`));
     const hits: string[] = [];
     for (const file of apiFiles) {
@@ -438,16 +437,14 @@ test("non-retryable mutation RequestSpecs bake replayAfterRefresh: false (except
             const block = stripped.slice(brace, end + 1);
             if (/\bmethod\s*:\s*["']GET["']/.test(block)) continue;
             if (!/\bmethod\s*:/.test(block)) continue;
-            if (/\breplayAfterRefresh\s*:\s*false\b/.test(block)) continue;
-            const before = stripped.slice(Math.max(0, brace - 280), brace);
-            if (domainIdentityName.test(before)) continue;
+            if (/\breplayAfterRefresh\s*:\s*(?:true|false)\b/.test(block)) continue;
             hits.push(`${rel}:${lineNumberAt(stripped, offset)}`);
         }
     }
     assert.deepEqual(
         hits,
         [],
-        "set replayAfterRefresh: false on non-retryable mutation RequestSpecs so session.call spreads inherit it; leave domain-identity playback writes unset",
+        "set replayAfterRefresh: false (or true for domain-identity playback) on every non-retryable mutation RequestSpec; session.call defaults mutations to no replay",
     );
 });
 
