@@ -6,7 +6,7 @@ import { isPermittedUrl } from "../api/serverUrl.ts";
 import type { Card, ItemDetail, PlayableFile, UserLibrary } from "../contracts/v2/catalog.ts";
 import type { CatalogSubtitleTrack, SubtitleIntent, SubtitlePreferences } from "../contracts/v2/preplaySubtitles.ts";
 import { displayVersion, savedPositionIsInEdition } from "../contracts/v2/versions.ts";
-import { labelsByAirDate } from "./episodeLabel.ts";
+import { episodeCode, labelsByAirDate } from "./episodeLabel.ts";
 import type { WatchPartyPlaybackContext } from "../player/watchPartySync.ts";
 
 /** What the player needs to call startPlayback: the item, one file and where to start. */
@@ -356,9 +356,10 @@ export function seriesLineFor(routes: readonly Route[], current: Route, episodeI
     return { ...(title === undefined ? {} : { seriesTitle: title }), ...(seasonNumber === undefined ? {} : { seasonNumber }), ...(episodeNumber === undefined ? {} : { episodeNumber }), ...(dated === undefined ? {} : { episodeLabels: dated, ...(airDate === undefined ? {} : { airDate }) }) };
 }
 
+/** Short season/episode label for detail kickers and Play titles; owned by episodeLabel.ts. */
 export function episodeLabel(seasonNumber: number | undefined, episodeNumber: number | undefined): string | undefined {
     if (seasonNumber === undefined || episodeNumber === undefined) {
         return undefined;
     }
-    return seasonNumber === 0 ? `Special ${episodeNumber}` : `S${seasonNumber}:E${episodeNumber}`;
+    return episodeCode(seasonNumber, episodeNumber, "colon");
 }

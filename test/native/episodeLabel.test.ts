@@ -8,7 +8,7 @@ import { type Card, type Episode, decodeCard, decodeEpisodes, decodeItemDetail, 
 import { WireError } from "../../src/contracts/v2/wire.ts";
 import { nextEpisode, onDeckPlays } from "../../src/player/nextEpisode.ts";
 import { episodeTag } from "../../src/player/playerScreen.ts";
-import { playChoices } from "../../src/ui/browseModel.ts";
+import { episodeLabel, playChoices } from "../../src/ui/browseModel.ts";
 import { homeCaption, marqueeMeta } from "../../src/ui/cardPresentation.ts";
 import { episodeAirDate } from "../../src/ui/episodeCaption.ts";
 import { datedSeriesName, episodeCode, episodeParts, episodeText, foldsEpisode, isMultiEpisode, isNamedByDate, partsDiffer, railTitle, rangeCountText, rowFor, tabbedPart, tabbedParts } from "../../src/ui/episodeLabel.ts";
@@ -64,6 +64,10 @@ test("a multi-episode video names its whole range in every code style", () => {
     assert.equal(episodeCode(1, 4, "dotted", 4), "S1·E4", "an end no later than the start is one episode");
     assert.equal(episodeCode(1, 4, "colon"), "S1:E4");
     assert.equal(episodeCode(0, 2, "spoken"), "Specials, Episode 2");
+    assert.equal(episodeLabel(1, 4), episodeCode(1, 4, "colon"));
+    assert.equal(episodeLabel(0, 2), episodeCode(0, 2, "colon"));
+    assert.equal(episodeLabel(undefined, 2), undefined);
+    assert.equal(episodeLabel(1, undefined), undefined);
 });
 
 test("rows: range, count, parts and the row that plays a folded episode", () => {

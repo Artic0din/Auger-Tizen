@@ -585,6 +585,15 @@ test("subtitle search never assigns raw English sentences to message or status",
     );
 });
 
+test("src/ never hardcodes English Special N or S#:E# episode labels", () => {
+    // Short codes belong in episodeLabel.ts via episodeCode + catalog keys (player.eyebrow.episode).
+    const hits = [
+        ...findViolations(srcFiles, /`Special \$\{/, false),
+        ...findViolations(srcFiles, /`S\$\{[^`]*\}:E\$\{/, false),
+    ];
+    assert.deepEqual(hits, [], "format short episode labels through episodeCode in episodeLabel.ts, not English template literals");
+});
+
 test("src CSS never uses Chromium 108-unsupported color-mix, float:inline-end, or text-wrap:pretty", () => {
     // Comments may name the ban; live rules must not use the tokens (Tizen 8 / Chromium 108).
     const banned = /color-mix\s*\(|float\s*:\s*inline-end\b|text-wrap\s*:\s*pretty\b/gi;
