@@ -1,5 +1,4 @@
-// Native /api/v2 playback bodies (docs/playback-api.md) around protocol v3 planning
-// (docs/architecture/playback-protocol-v3.md), at the server commit in ./SOURCE.
+// Native /api/v2 playback bodies around protocol v3 planning, at the server commit in ./SOURCE.
 // Request bodies are typed in full; responses decode only the members the player reads.
 // Plan identities are opaque: they are stored and echoed byte-for-byte, never parsed.
 

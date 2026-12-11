@@ -7,7 +7,7 @@ import type { FetchLike } from "./api/http.ts";
 import type { DiagnosticsScreen } from "./diagnostics.ts";
 import { physicalKey, type RemoteKey } from "./ui/keys.ts";
 
-/** Opt-in for continuous timing samples. Off until the S95C overhead comparison in docs/evidence/navigation-sampling.md passes. */
+/** Opt-in for continuous timing samples. Off until an S95C overhead comparison passes. */
 export const NAV_SAMPLING_KEY = "auger.diagnostics.navSampling";
 
 export type NavigationScreen = DiagnosticsScreen | "settings";

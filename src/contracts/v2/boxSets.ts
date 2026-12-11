@@ -1,4 +1,4 @@
-// Movie box sets (silo-server docs/catalog-api.md, "Movie box sets").
+// Movie box sets (silo-server catalog API, "Movie box sets").
 // Handwritten from the server structs; unknown members are ignored.
 // Display strings match Silo-Server/silo-apple BoxSetModels.swift at ffa6e51.
 

@@ -6,7 +6,7 @@
 // `AppLanguage.displayedTag` for the same reason), so a screen is drawn once in the language it will keep.
 // The stored choice sets the language the app shows (src/i18n/language.ts), which every request names in
 // Accept-Language and the text of the screens that have moved onto the catalog. Tizen has no per-app system
-// language (Apple also writes `AppleLanguages`) (see docs/settings.md).
+// language (Apple also writes `AppleLanguages`).
 import { ApiError } from "../api/errors.ts";
 import type { RequestSpec } from "../api/http.ts";
 import { settingsOperations } from "../api/settingsOperations.ts";

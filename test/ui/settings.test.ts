@@ -1846,8 +1846,8 @@ test("Playback shows HDR after the Streaming rows and never shows or writes Dolb
     } finally { await tv.page.context().close(); }
 });
 
-// Apple's STREAMING pane also lists these rows (TVPlaybackSettingsView.swift:206-248, silo-apple e958f584). AVPlay has no control for any of them
-// (docs/settings.md), so Samsung hides them, as Apple hides TrueHD Atmos and DTS:X when its build cannot render them.
+// Apple's STREAMING pane also lists these rows (TVPlaybackSettingsView.swift:206-248, silo-apple e958f584). AVPlay has no control for any of them,
+// so Samsung hides them, as Apple hides TrueHD Atmos and DTS:X when its build cannot render them.
 test("Playback offers no Streaming row AVPlay cannot honour, even when the server offers the key", async () => {
     const { tv, settings } = await setup();
     settings.hdrRows = true;

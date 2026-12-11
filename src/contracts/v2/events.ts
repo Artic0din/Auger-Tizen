@@ -1,7 +1,7 @@
 // Silo /api/v2 realtime events socket contract (`silo.events.v2`): single-use ticket minting,
 // WebSocket handshake construction, and defensive server frame decoding for Home updates.
 // Contract source: silo-server `866af59946dee43e8f793e206049f7a622ea8056` (`internal/apiv2/events_socket.go`,
-// `internal/api/handlers/events_socket_v2.go`, `internal/events/types.go`, `docs/realtime-api.md`).
+// `internal/api/handlers/events_socket_v2.go`, `internal/events/types.go`).
 
 import { integer, nonEmptyString, object, string, WireError } from "./wire.ts";
 

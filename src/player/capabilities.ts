@@ -49,7 +49,7 @@ function field(value: unknown, key: string): unknown {
  * The call is one boolean and does not name a format. Product info, AVPlay stream properties,
  * AVPlay track info and both system-info APIs do not either, and the year video specifications
  * do not list HDR10+ or HLG for every model on Tizen 8.0 or later. A true result reports HDR10
- * only. HLG stays false. Dolby Vision stays false. See docs/settings.md.
+ * only. HLG stays false. Dolby Vision stays false.
  */
 export function probeHdrPanel(scope: unknown = globalThis): HdrPanel {
     return hdrPanelFor(probeHdr(scope));
