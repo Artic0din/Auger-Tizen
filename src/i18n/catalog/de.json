@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "Der Untertitel wurde gespeichert, konnte aber gerade nicht aktiviert werden. Er ist verfügbar, wenn du dieses Video das nächste Mal abspielst.",
  "subtitleSearch.title": "Untertitel suchen",
  "subtitleSearch.tryAgain": "Erneut versuchen",
+ "subtitleSearch.unconfirmed": "Silo konnte den Download nicht bestätigen. Wenn er gespeichert wurde, ist er verfügbar, wenn du dieses Video das nächste Mal abspielst.",
  "subtitleSearch.untitled": "Release ohne Titel",
  "subtitleSearch.waitForDownload": "Bitte warte, bis der Download abgeschlossen ist",
  "tab.home": "Startseite",

@@ -25,20 +25,22 @@ export interface SubtitleSearchView {
 
 const SEARCHING = "Searching providers… This can take up to half a minute.";
 export const STORED = "The subtitle was saved but couldn't be turned on now. It will be available the next time you play this video.";
-const UNCONFIRMED = "Auger couldn't confirm the download. If it was saved, it will be available the next time you play this video.";
+const UNCONFIRMED = "__download_unconfirmed__";
 const UNAVAILABLE = "Not set up on this server";
 const ADDING = "Adding subtitle…";
 const NO_RESULTS = "__no_results__";
 const SEARCH_FAILED = "__search_failed__";
 const DOWNLOAD_FAILED = "__download_failed__";
-/** The lines Apple reads from the catalog stay sentinel ids in this state and are worded when the view is read, so a later language file rewords them. */
+const LANGUAGES_FAILED = "__languages_failed__";
+/** Sentinel ids stay in this state and are worded when the view is read, so a later language file rewords them. */
 function shown(text: string, language?: string): string {
     if (text === UNAVAILABLE) return translate("subtitleSearch.notSetUpShort");
     if (text === ADDING) return translate("subtitleSearch.adding");
     if (text === STORED) return translate("subtitleSearch.stored");
+    if (text === UNCONFIRMED) return translate("subtitleSearch.unconfirmed");
     if (text === SEARCHING) return `${translate("subtitleSearch.searching")} ${translate("subtitleSearch.searchingNote")}`;
     if (text === NO_RESULTS) return language !== undefined ? translate("subtitleSearch.noResults", { language }) : translate("subtitleSearch.noResultsAnyLanguage");
-    if (text === SEARCH_FAILED || text === DOWNLOAD_FAILED) return translate("subtitleSearch.failedTitle");
+    if (text === SEARCH_FAILED || text === DOWNLOAD_FAILED || text === LANGUAGES_FAILED) return translate("subtitleSearch.failedTitle");
     return text;
 }
 
@@ -272,7 +274,7 @@ export class SubtitleSearch {
             this.other = [];
             this.phase = "failed";
             this.status = "";
-            this.message = "Couldn't load subtitle languages. Try again.";
+            this.message = LANGUAGES_FAILED;
             this.canRetry = true;
             this.changed();
             return;

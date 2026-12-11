@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "Underteksten blev gemt, men kunne ikke slås til nu. Den er tilgængelig, næste gang du afspiller denne video.",
  "subtitleSearch.title": "Søg efter undertekster",
  "subtitleSearch.tryAgain": "Prøv igen",
+ "subtitleSearch.unconfirmed": "Silo kunne ikke bekræfte downloadet. Hvis det blev gemt, er det tilgængeligt, næste gang du afspiller denne video.",
  "subtitleSearch.untitled": "Udgivelse uden titel",
  "subtitleSearch.waitForDownload": "Vent, til downloaden er færdig",
  "tab.home": "Hjem",

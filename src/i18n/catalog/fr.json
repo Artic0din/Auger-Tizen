@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "Le sous-titre a été enregistré, mais n’a pas pu être activé maintenant. Il sera disponible la prochaine fois que vous lirez cette vidéo.",
  "subtitleSearch.title": "Rechercher des sous-titres",
  "subtitleSearch.tryAgain": "Réessayer",
+ "subtitleSearch.unconfirmed": "Silo n’a pas pu confirmer le téléchargement. S’il a été enregistré, il sera disponible la prochaine fois que vous lirez cette vidéo.",
  "subtitleSearch.untitled": "Version sans titre",
  "subtitleSearch.waitForDownload": "Patientez jusqu’à la fin du téléchargement",
  "tab.home": "Accueil",

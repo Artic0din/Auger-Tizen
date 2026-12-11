@@ -448,6 +448,55 @@ test("non-retryable mutation RequestSpecs set replayAfterRefresh explicitly", ()
     );
 });
 
+test("subtitle search never assigns raw English sentences to message or status", () => {
+    // Message/status must use named sentinels mapped in shown(). Ban non-empty string/template
+    // literals on the RHS, and ban UPPER_SNAKE aliases whose string value is not mapped there.
+    const stripped = stripSource(readFileSync(join(ROOT, "src", "player", "subtitleSearch.ts"), "utf8"), false);
+    const mapped = new Set<string>();
+    for (const match of stripped.matchAll(/\btext\s*===\s*([A-Z][A-Z0-9_]*)\b/g)) {
+        mapped.add(match[1]!);
+    }
+    const stringConsts = new Map<string, string>();
+    for (const match of stripped.matchAll(/\b(?:export\s+)?const\s+([A-Z][A-Z0-9_]*)\s*=\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g)) {
+        const name = match[1]!;
+        const raw = match[2]!;
+        stringConsts.set(name, JSON.parse(raw.includes('"') ? raw : `"${raw.slice(1, -1)}"`) as string);
+    }
+    const hits: string[] = [];
+    for (const [name, value] of stringConsts) {
+        if (!/\s/.test(value)) continue;
+        if (!mapped.has(name)) {
+            hits.push(`src/player/subtitleSearch.ts:unmapped:${name}`);
+        }
+    }
+    for (const match of stripped.matchAll(/\bthis\.(?:message|status)\s*=\s*([^;]+)/g)) {
+        const rhs = match[1]!;
+        const loc = `src/player/subtitleSearch.ts:${lineNumberAt(stripped, match.index)}`;
+        for (const lit of rhs.matchAll(/`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g)) {
+            const raw = lit[0]!;
+            if (raw.startsWith("`")) {
+                hits.push(loc);
+                break;
+            }
+            const value = JSON.parse(raw.includes('"') ? raw : `"${raw.slice(1, -1)}"`) as string;
+            if (value === "") continue;
+            hits.push(loc);
+            break;
+        }
+        for (const id of rhs.matchAll(/(?<![\w.])([A-Z][A-Z0-9_]*)\b/g)) {
+            const name = id[1]!;
+            const value = stringConsts.get(name);
+            if (value === undefined) continue;
+            if (!mapped.has(name)) hits.push(loc);
+        }
+    }
+    assert.deepEqual(
+        hits,
+        [],
+        "assign a named sentinel (or \"\") mapped in shown() via a subtitleSearch.* catalog key; do not put string/template literals or unmapped English aliases on this.message/this.status",
+    );
+});
+
 test("TV UI never uses positive tabIndex for browser focus order", () => {
     const srcTabIndex = findViolations(srcFiles, /\btabIndex\s*=\s*[1-9]/, true);
     const srcSetAttr = findViolations(srcFiles, /\bsetAttribute\s*\(\s*["']tabindex["']\s*,\s*["'][1-9]/i, false);

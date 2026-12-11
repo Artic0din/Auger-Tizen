@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "자막을 저장했지만 지금은 켜지 못했어요. 다음에 이 동영상을 재생할 때 사용할 수 있어요.",
  "subtitleSearch.title": "자막 검색",
  "subtitleSearch.tryAgain": "다시 시도",
+ "subtitleSearch.unconfirmed": "Silo에서 다운로드를 확인할 수 없어요. 저장되었다면 다음에 이 동영상을 재생할 때 사용할 수 있어요.",
  "subtitleSearch.untitled": "제목 없는 릴리스",
  "subtitleSearch.waitForDownload": "다운로드가 끝날 때까지 기다려 주세요",
  "tab.home": "홈",

@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "字幕は保存されましたが、今はオンにできませんでした。次回このビデオを再生するときに利用できます。",
  "subtitleSearch.title": "字幕を検索",
  "subtitleSearch.tryAgain": "再試行",
+ "subtitleSearch.unconfirmed": "Siloはダウンロードを確認できませんでした。保存されていれば、次回このビデオを再生するときに利用できます。",
  "subtitleSearch.untitled": "タイトルのないリリース",
  "subtitleSearch.waitForDownload": "ダウンロードが完了するまでお待ちください",
  "tab.home": "ホーム",

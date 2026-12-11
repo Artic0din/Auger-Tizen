@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "Underteksten ble lagret, men kunne ikke slås på nå. Den blir tilgjengelig neste gang du spiller av denne videoen.",
  "subtitleSearch.title": "Søk etter undertekster",
  "subtitleSearch.tryAgain": "Prøv igjen",
+ "subtitleSearch.unconfirmed": "Silo kunne ikke bekrefte nedlastingen. Hvis den ble lagret, blir den tilgjengelig neste gang du spiller av denne videoen.",
  "subtitleSearch.untitled": "Utgivelse uten tittel",
  "subtitleSearch.waitForDownload": "Vent til nedlastingen er ferdig",
  "tab.home": "Hjem",
