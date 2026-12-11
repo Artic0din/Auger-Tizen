@@ -6,6 +6,8 @@ import { test } from "node:test";
 import type { RequestSpec } from "../../src/api/http.ts";
 import { type Card, type Episode, decodeCard, decodeEpisodes, decodeItemDetail, decodeWatchDetail } from "../../src/contracts/v2/catalog.ts";
 import { WireError } from "../../src/contracts/v2/wire.ts";
+import { SHIPPED_LANGUAGES, setAppLanguage } from "../../src/i18n/language.ts";
+import { registerCatalog } from "../../src/i18n/translate.ts";
 import { nextEpisode, onDeckPlays } from "../../src/player/nextEpisode.ts";
 import { episodeTag } from "../../src/player/playerScreen.ts";
 import { episodeLabel, playChoices } from "../../src/ui/browseModel.ts";
@@ -15,6 +17,8 @@ import { datedSeriesName, episodeCode, episodeParts, episodeText, foldsEpisode, 
 import { choiceFromCard, choiceFromEpisode, lobbyItemFromDetail } from "../../src/ui/watchPartyChoice.ts";
 
 const DATE = episodeAirDate("2026-11-20")!;
+const catalog = (tag: string): Record<string, string> =>
+    JSON.parse(readFileSync(new URL(`../../src/i18n/catalog/${tag}.json`, import.meta.url), "utf8")) as Record<string, string>;
 const fixture = (name: string): Record<string, unknown> => JSON.parse(readFileSync(new URL(`../../src/contracts/v2/fixtures/${name}.json`, import.meta.url), "utf8")) as Record<string, unknown>;
 
 function episode(extra: Record<string, unknown> = {}): Episode {
@@ -68,6 +72,15 @@ test("a multi-episode video names its whole range in every code style", () => {
     assert.equal(episodeLabel(0, 2), episodeCode(0, 2, "colon"));
     assert.equal(episodeLabel(undefined, 2), undefined);
     assert.equal(episodeLabel(1, undefined), undefined);
+    // German uses S#:F# for the colon eyebrow; English string assembly would still look like S#:E#.
+    registerCatalog("de", catalog("de"));
+    setAppLanguage("de", SHIPPED_LANGUAGES, ["en-AU"]);
+    try {
+        assert.equal(episodeLabel(1, 4), "S1:F4");
+        assert.equal(episodeLabel(1, 4), episodeCode(1, 4, "colon"));
+    } finally {
+        setAppLanguage(null);
+    }
 });
 
 test("rows: range, count, parts and the row that plays a folded episode", () => {
