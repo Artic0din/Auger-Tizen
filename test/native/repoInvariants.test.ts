@@ -448,6 +448,26 @@ test("non-retryable mutation RequestSpecs set replayAfterRefresh explicitly", ()
     );
 });
 
+test("subtitle search never assigns raw English sentences to message or status", () => {
+    // Known English sentinels are mapped through `shown()`; new free-form English bypasses translation.
+    const allowed = new Set([
+        "Searching providers… This can take up to half a minute.",
+        "The subtitle was saved but couldn't be turned on now. It will be available the next time you play this video.",
+        "Not set up on this server",
+        "Adding subtitle…",
+    ]);
+    const stripped = stripSource(readFileSync(join(ROOT, "src", "player", "subtitleSearch.ts"), "utf8"), false);
+    const hits: string[] = [];
+    for (const match of stripped.matchAll(/\bthis\.(?:message|status)\s*=\s*("([^"\\]|\\.)*"|'([^'\\]|\\.)*')/g)) {
+        const literal = match[1]!;
+        const value = JSON.parse(literal.includes('"') ? literal : `"${literal.slice(1, -1)}"`) as string;
+        if (value === "" || !/\s/.test(value)) continue;
+        if (allowed.has(value)) continue;
+        hits.push(`src/player/subtitleSearch.ts:${lineNumberAt(stripped, match.index)}`);
+    }
+    assert.deepEqual(hits, [], "assign a sentinel and map it in shown() via a subtitleSearch.* catalog key");
+});
+
 test("TV UI never uses positive tabIndex for browser focus order", () => {
     const srcTabIndex = findViolations(srcFiles, /\btabIndex\s*=\s*[1-9]/, true);
     const srcSetAttr = findViolations(srcFiles, /\bsetAttribute\s*\(\s*["']tabindex["']\s*,\s*["'][1-9]/i, false);

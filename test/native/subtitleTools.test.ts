@@ -133,7 +133,12 @@ test("a failed language catalog is an error with a retry, not an empty list", as
     assert.equal(search.view.phase, "failed");
     assert.equal(search.view.canRetry, true);
     assert.equal(search.view.suggested.length + search.view.other.length, 0);
-    assert.match(search.view.message, /language/i);
+    assert.equal(search.view.message, "Subtitle search could not finish");
+    assert.doesNotMatch(search.view.message, /Couldn't load subtitle languages/i);
+    setAppLanguage("de", SHIPPED_LANGUAGES, ["en-AU"]);
+    try {
+        assert.notEqual(search.view.message, "Subtitle search could not finish");
+    } finally { setAppLanguage(null); }
     h.fake.script("/settings/contract", { status: 200, body: { option_sets: { playback_subtitle_languages: { options: [{ value: "en", label: "English" }, { value: "fr", label: "French" }] } } } });
     await search.retry();
     assert.equal(search.view.phase, "languages");
@@ -241,7 +246,8 @@ test("an uncertain download is not sent again and a refusal can be retried", asy
     await search.pick("en");
     h.fake.dropNextAnswer(DOWNLOAD);
     await search.download(hit.provider + ":" + hit.id);
-    assert.match(search.view.message, /couldn't confirm/i);
+    assert.equal(search.view.message, "Silo couldn't confirm the download. If it was saved, it will be available the next time you play this video.");
+    assert.doesNotMatch(search.view.message, /Auger couldn't confirm/i);
     await search.download(hit.provider + ":" + hit.id);
     assert.equal(h.fake.requests.filter(request => request.path === DOWNLOAD).length, 1);
     h.fake.script(DOWNLOAD, problem(422, "validation_failed", "That subtitle is no longer offered."));
