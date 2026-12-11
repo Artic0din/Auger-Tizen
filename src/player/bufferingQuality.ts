@@ -1,6 +1,6 @@
 // Lowers quality when playback keeps buffering. A port of silo-apple's BufferingQualityController
 // (iosApp/iosApp/Screens/Player, revision 97ecec1), whose spec is silo-server's
-// docs/design/2026-10-17-buffering-quality.md. test/native/bufferingQuality.test.ts replays the
+// buffering-quality design. test/native/bufferingQuality.test.ts replays the
 // published conformance vectors against it.
 //
 // The player feeds it plan adoptions, media events and the viewer's answers, and acts on what

@@ -107,7 +107,7 @@ export function overlayPicker(list: HTMLElement, pane: Extract<SubtitlePane, { k
 /**
  * `SubtitleAppearanceDialog` (TVPlayerInfoHUD.swift:1125-1446, silo-apple 3289bedb): 720px floating dialog over the dimmed
  * Subtitles pane with eyebrow, title, 46px close button, Apple's row order, toggles, and 18px color swatches.
- * "Use device settings" is omitted because Samsung TVs have no system caption appearance API (docs/settings.md).
+ * "Use device settings" is omitted because Samsung TVs have no system caption appearance API.
  */
 export function overlayAppearance(list: HTMLElement, tracks: TrackView): void {
     const display = tracks.subtitleTools?.display;

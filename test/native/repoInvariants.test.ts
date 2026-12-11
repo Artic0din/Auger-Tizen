@@ -1,6 +1,6 @@
 // Static repository invariants that replace prose-only rules in AGENTS.md and docs/.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -534,6 +534,33 @@ test("SETTINGS_KEYS excludes every setting AVPlay cannot honour", () => {
     ];
     const defined = new Set<string>(SETTINGS_KEYS);
     assert.deepEqual(excluded.filter(key => defined.has(key)), [], "AVPlay-excluded settings must never enter SETTINGS_KEYS");
+});
+
+test("bare docs/*.md paths in src/ and test/ TypeScript must exist in this repository", () => {
+    const files = [
+        ...walkFiles(join(ROOT, "src"), ".ts"),
+        ...walkFiles(join(ROOT, "test"), ".ts"),
+    ];
+    const pattern = /\bdocs\/[A-Za-z0-9_./-]+\.md\b/g;
+    const missing: string[] = [];
+    for (const file of files) {
+        const rel = relative(ROOT, file).replaceAll("\\", "/");
+        const source = readFileSync(file, "utf8");
+        const seen = new Set<string>();
+        for (const match of source.matchAll(pattern)) {
+            const docPath = match[0]!;
+            if (seen.has(docPath)) continue;
+            seen.add(docPath);
+            if (!existsSync(join(ROOT, docPath))) {
+                missing.push(`${rel}:${lineNumberAt(source, match.index)}:${docPath}`);
+            }
+        }
+    }
+    assert.deepEqual(
+        missing,
+        [],
+        "bare docs/*.md citations must resolve under the Auger tree; delete the citation or point at a real local doc (cross-repo docs are not bare docs/ paths)",
+    );
 });
 
 test("src/api/ never embeds /history or /api/ path literals", () => {

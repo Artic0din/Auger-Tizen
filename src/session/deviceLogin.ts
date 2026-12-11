@@ -1,5 +1,4 @@
-// TV sign-in with an eight-digit code (device authorization, docs/architecture/device-login.md
-// on the server). One attempt runs at a time; starting again or cancelling aborts the old one,
+// TV sign-in with an eight-digit code (device authorization on the server). One attempt runs at a time; starting again or cancelling aborts the old one,
 // and an answer that arrives for an abandoned attempt never signs anyone in.
 //
 // - Polls wait the start answer's `interval`, then each pending answer's `poll_after`.

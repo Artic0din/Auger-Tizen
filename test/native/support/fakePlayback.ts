@@ -1,5 +1,5 @@
-// The native playback operations for FakeSilo, following docs/playback-api.md and
-// playback-protocol-v3.md at the pinned commit: installation check, start idempotency on
+// The native playback operations for FakeSilo, following the pinned silo-server playback
+// protocol: installation check, start idempotency on
 // playback_attempt_id plus body, sequenced progress compare-and-set, first-stop-wins receipts,
 // replan idempotency on replan_request_id, stale-plan refusal and 410 for an administrator's end.
 // Bodies start from the vendored fixtures; plans the fixtures do not cover (offset timelines,

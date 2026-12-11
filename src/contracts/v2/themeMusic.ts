@@ -1,4 +1,4 @@
-// Local theme songs: docs/catalog-api.md "Local theme songs, V2" in silo-server, and silo-apple
+// Local theme songs: silo-server catalog API "Local theme songs, V2", and silo-apple
 // APIv2ThemeSongModels.swift. Playback URLs are short-lived credentials: nothing here logs or keeps them.
 import { WireError, boolean, nonEmptyString, object, optionalString, string } from "./wire.ts";
 

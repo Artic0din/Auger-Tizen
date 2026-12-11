@@ -1,7 +1,6 @@
 // GET /api/v2/playback/connection, the members the Connection row and the learned-limit row read.
 // silo-apple APIv2PlaybackModels.swift:246-307 and APIv2Client+Playback.swift:91-98 at 2ef3a171.
 // silo-server internal/apiv2/playback_connection.go names learned_limit {kbps, observed_at, expires_at}.
-// The server design names the same document (docs/design/2026-10-17-buffering-quality.md).
 
 import { integer, instant, object, string, WireError } from "./wire.ts";
 

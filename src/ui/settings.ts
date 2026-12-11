@@ -43,7 +43,7 @@ const CATEGORY_BLURBS = { general: "settings.blurb.generalAppleTv", playback: "s
 const DIAGNOSTICS_DETAIL = "Reports and support";
 const DIAGNOSTICS_BLURB = "Send a redacted bug report directly to GitHub, or share via QR code.";
 const FEATURE_TITLES = { watchParty: "settings.experimental.watchParty" } as const satisfies Record<ExperimentalFeature, MessageKey>;
-/** First sentence of SettingsViewModel.hdrFooterText (136-143), without "without Dolby Vision". The tvOS original-file sentence is omitted; see docs/settings.md. */
+/** First sentence of SettingsViewModel.hdrFooterText (136-143), without "without Dolby Vision". The tvOS original-file sentence is omitted. */
 // After STREAMING, as TVPlaybackSettingsView.swift:248. The Lossless and TrueHD sentences at 251-257 are not on this pane.
 const HDR_FOOTER = "With HDR off, videos the server converts for this device are sent in SDR.";
 const MODE_CHOICES = [["auto", "Auto"], ["always", "Always"], ["off", "Off"]] as const;
