@@ -865,6 +865,24 @@ class CheckPrReleaseNotesTest(unittest.TestCase):
                 ),
             )
         )
+        # Non-releasing / suppressed paths must still surface heading jargon.
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "chore(home): tidy",
+                pr_body(
+                    "## Release Notes\n\n### Apple TV parity\n\n- Home rows refresh quietly while you browse."
+                ),
+            )
+        )
+        self.assertTrue(
+            any(
+                "Apple TV" in error
+                for error in changelog.check_pr_release_notes(
+                    "fix(ci): stop flaky check",
+                    pr_body("## Release Notes\n\n### Apple TV parity\n\nNone"),
+                )
+            )
+        )
 
     def test_semver_bump_matches_release_notes_categories(self):
         self.assertEqual(
