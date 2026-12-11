@@ -524,6 +524,11 @@ CONVENTIONAL_PREFIX = re.compile(
     r"^(?:-\s+)?(?:feat|fix|perf|revert|chore|docs|ci|test|refactor|style|build)(?:\([^)]*\))?!?:\s+",
     re.IGNORECASE,
 )
+# Samsung-facing notes must not name the parity target (PR template).
+APPLE_TV_JARGON = re.compile(
+    r"\b(?:Apple\s*TV|tvOS|silo-apple|Silo\s+Apple|match(?:es|ing)?\s+Apple)\b",
+    re.IGNORECASE,
+)
 
 
 def release_notes_section(body: str) -> Optional[str]:
@@ -774,6 +779,11 @@ def check_pr_release_notes(
         if CONVENTIONAL_PREFIX.match(item):
             errors.append(
                 f"Rewrite `## Release Notes` in plain user language without Conventional Commit prefixes: {item}"
+            )
+        if APPLE_TV_JARGON.search(visible):
+            errors.append(
+                f"Rewrite `## Release Notes` for Samsung TV users without Apple TV / tvOS / "
+                f'"match Apple" phrasing: {item}'
             )
     return errors
 

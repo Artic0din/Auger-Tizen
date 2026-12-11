@@ -790,6 +790,31 @@ class CheckPrReleaseNotesTest(unittest.TestCase):
                 pr_body("## Release Notes\n\n### Fixed\n\n- fix(player): stop crash"),
             )
         )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body(
+                    "## Release Notes\n\n### New\n\n- Home now matches Apple TV live refresh."
+                ),
+            )
+        )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "fix(player): restore chapters",
+                pr_body(
+                    "## Release Notes\n\n### Fixed\n\n- Chapter list aligns with tvOS again."
+                ),
+            )
+        )
+        self.assertEqual(
+            [],
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body(
+                    "## Release Notes\n\n### New\n\n- Home rows refresh quietly while you browse."
+                ),
+            ),
+        )
 
     def test_semver_bump_matches_release_notes_categories(self):
         self.assertEqual(
