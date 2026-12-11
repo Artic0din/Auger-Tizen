@@ -1,7 +1,7 @@
 // Static repository invariants that replace prose-only rules in AGENTS.md and docs/.
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { SETTINGS_KEYS } from "../../src/contracts/v2/settings.ts";
@@ -537,11 +537,24 @@ test("SETTINGS_KEYS excludes every setting AVPlay cannot honour", () => {
 });
 
 test("bare docs/*.md paths in src/ and test/ TypeScript must exist in this repository", () => {
-    const files = [
-        ...walkFiles(join(ROOT, "src"), ".ts"),
-        ...walkFiles(join(ROOT, "test"), ".ts"),
-    ];
-    const pattern = /\bdocs\/[A-Za-z0-9_./-]+\.md\b/g;
+    // Include fixture trees (walkFiles skips them for other invariants). Skip only build deps.
+    const walkTs = (dir: string): string[] => {
+        const found: string[] = [];
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const full = join(dir, entry.name);
+            if (entry.isDirectory()) {
+                if (entry.name === "node_modules" || entry.name === "dist") continue;
+                found.push(...walkTs(full));
+            } else if (entry.name.endsWith(".ts")) {
+                found.push(full);
+            }
+        }
+        return found.sort();
+    };
+    const files = [...walkTs(join(ROOT, "src")), ...walkTs(join(ROOT, "test"))];
+    // Bare docs/*.md only: skip URL/repo-qualified "/docs/" suffixes.
+    const pattern = /(?<![A-Za-z0-9_./-])docs\/[A-Za-z0-9_./-]+\.md\b/g;
+    const rootPrefix = ROOT.endsWith(sep) ? ROOT : `${ROOT}${sep}`;
     const missing: string[] = [];
     for (const file of files) {
         const rel = relative(ROOT, file).replaceAll("\\", "/");
@@ -551,15 +564,23 @@ test("bare docs/*.md paths in src/ and test/ TypeScript must exist in this repos
             const docPath = match[0]!;
             if (seen.has(docPath)) continue;
             seen.add(docPath);
-            if (!existsSync(join(ROOT, docPath))) {
-                missing.push(`${rel}:${lineNumberAt(source, match.index)}:${docPath}`);
+            const resolved = resolve(ROOT, docPath);
+            const underRoot = resolved === ROOT || resolved.startsWith(rootPrefix);
+            let ok = false;
+            if (underRoot && existsSync(resolved)) {
+                try {
+                    ok = statSync(resolved).isFile();
+                } catch {
+                    ok = false;
+                }
             }
+            if (!ok) missing.push(`${rel}:${lineNumberAt(source, match.index)}:${docPath}`);
         }
     }
     assert.deepEqual(
         missing,
         [],
-        "bare docs/*.md citations must resolve under the Auger tree; delete the citation or point at a real local doc (cross-repo docs are not bare docs/ paths)",
+        "bare docs/*.md citations must resolve to a real Markdown file under the Auger tree; delete the citation or point at a real local doc (URLs and cross-repo docs are not bare docs/ paths)",
     );
 });
 
