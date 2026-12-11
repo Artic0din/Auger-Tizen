@@ -659,6 +659,18 @@ class UserReleaseNotesTest(unittest.TestCase):
             ),
         )
 
+    def test_publish_rejects_apple_tv_jargon_in_user_notes(self):
+        # check_pr_release_notes covers PR CI; this gate covers publish-time aggregation.
+        with self.assertRaises(changelog.release.ReleaseError):
+            user_notes(
+                "feat(home): live refresh (#5)",
+                bodies={
+                    5: pr_body(
+                        "## Release Notes\n\n### New\n\n- Home now matches Apple TV refresh."
+                    )
+                },
+            )
+
 
 class CheckPrReleaseNotesTest(unittest.TestCase):
     def test_non_releasing_prs_pass_without_release_notes(self):
@@ -788,6 +800,87 @@ class CheckPrReleaseNotesTest(unittest.TestCase):
             changelog.check_pr_release_notes(
                 "fix(player): stop crash",
                 pr_body("## Release Notes\n\n### Fixed\n\n- fix(player): stop crash"),
+            )
+        )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body(
+                    "## Release Notes\n\n### New\n\n- Home now matches Apple TV live refresh."
+                ),
+            )
+        )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "fix(player): restore chapters",
+                pr_body(
+                    "## Release Notes\n\n### Fixed\n\n- Chapter list aligns with tvOS again."
+                ),
+            )
+        )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body("## Release Notes\n\n### New\n\n- Works on Apple TVs."),
+            )
+        )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body(
+                    "## Release Notes\n\n### New\n\n- Home has matched Apple's live refresh."
+                ),
+            )
+        )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body(
+                    "## Release Notes\n\n### New\n\n- Home now matches **Apple** TV refresh."
+                ),
+            )
+        )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body(
+                    "## Release Notes\n\n### New\n\n- Home now matches Apple&#32;TV refresh."
+                ),
+            )
+        )
+        self.assertEqual(
+            [],
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body(
+                    "## Release Notes\n\n### New\n\n- Home rows refresh quietly while you browse."
+                ),
+            ),
+        )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body(
+                    "## Release Notes\n\n### Apple TV parity\n\n- Home rows refresh quietly while you browse."
+                ),
+            )
+        )
+        # Non-releasing / suppressed paths must still surface heading jargon.
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "chore(home): tidy",
+                pr_body(
+                    "## Release Notes\n\n### Apple TV parity\n\n- Home rows refresh quietly while you browse."
+                ),
+            )
+        )
+        self.assertTrue(
+            any(
+                "Apple TV" in error
+                for error in changelog.check_pr_release_notes(
+                    "fix(ci): stop flaky check",
+                    pr_body("## Release Notes\n\n### Apple TV parity\n\nNone"),
+                )
             )
         )
 

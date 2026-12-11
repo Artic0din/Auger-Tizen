@@ -23,8 +23,9 @@ a reviewer would ask about it.
 
 <!-- This section becomes this PR's entry in the GitHub Release notes (enforced by CI for
 feat, fix, perf, revert, and breaking PRs). Write for people using Auger on a Samsung TV:
-plain language, no internal symbols, no "match Apple TV" phrasing, and no #123 issue or PR
-numbers. Explain what changed, why it matters, and where to find it or what to do next; for
+plain language, no internal symbols, no Apple TV / tvOS / silo-apple / "match Apple" phrasing,
+and no #123 issue or PR numbers. Explain what changed, why it matters, and where to find it
+or what to do next; for
 bundled PRs, cover every user-visible change. Group every bullet under an explicit subheading:
 ### Breaking Changes, ### New (brand-new feature), ### Improved (enhancement to an existing
 feature), ### Security, or ### Fixed (bug fix), with optional ### Highlights. Write "None"
