@@ -857,6 +857,14 @@ class CheckPrReleaseNotesTest(unittest.TestCase):
                 ),
             ),
         )
+        self.assertTrue(
+            changelog.check_pr_release_notes(
+                "feat(home): live refresh",
+                pr_body(
+                    "## Release Notes\n\n### Apple TV parity\n\n- Home rows refresh quietly while you browse."
+                ),
+            )
+        )
 
     def test_semver_bump_matches_release_notes_categories(self):
         self.assertEqual(

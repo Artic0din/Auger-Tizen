@@ -549,6 +549,18 @@ def apple_tv_jargon_error(item: str) -> Optional[str]:
     return None
 
 
+def release_notes_heading_jargon(section: Optional[str]) -> list[str]:
+    """Jargon errors for nested headings inside a Release Notes section body."""
+    if not section:
+        return []
+    errors: list[str] = []
+    for heading in HEADING.finditer(section):
+        jargon = apple_tv_jargon_error(heading.group(2))
+        if jargon is not None:
+            errors.append(jargon)
+    return errors
+
+
 def release_notes_section(body: str) -> Optional[str]:
     headings = list(HEADING.finditer(body))
     for index, heading in enumerate(headings):
@@ -702,21 +714,25 @@ def check_pr_release_notes(
         )
     bump = release.classify_commit(commit)
     entries = entries_for(commit)
-    parsed = parse_release_notes_section(release_notes_section(cleaned))
+    section_text = release_notes_section(cleaned)
+    parsed = parse_release_notes_section(section_text)
+    heading_jargon = release_notes_heading_jargon(section_text)
     if bump == release.BumpLevel.NONE:
         if parsed is not None and not parsed.suppressed:
             return [
                 *drift_errors,
+                *heading_jargon,
                 "Non-releasing PR titles do not publish a release; use `feat`, `fix`, `perf`, "
                 "`revert`, or `!` when shipping user-facing changes, or set `## Release Notes` to `None`.",
             ]
-        return drift_errors
+        return [*drift_errors, *heading_jargon] if heading_jargon else drift_errors
     if not entries:
         if parsed is None or parsed.suppressed:
-            return drift_errors
+            return [*drift_errors, *heading_jargon] if heading_jargon else drift_errors
     if parsed is None:
         return [
             *drift_errors,
+            *heading_jargon,
             "User-facing PRs (feat, fix, perf, revert, or breaking) must include a populated "
             "`## Release Notes` section with explicit category subheadings (`### Breaking Changes`, "
             "`### New`, `### Improved`, `### Security`, or `### Fixed`, plus optional `### Highlights`) "
@@ -731,17 +747,19 @@ def check_pr_release_notes(
         if is_breaking:
             return [
                 *drift_errors,
+                *heading_jargon,
                 "Breaking PRs cannot use `None` in `## Release Notes`; explain what breaks "
                 "and what users need to do.",
             ]
         if not allows_none:
             return [
                 *drift_errors,
+                *heading_jargon,
                 "Only internal-only fixes can use `None` in `## Release Notes`; "
                 "describe the user-facing change in plain language.",
             ]
-        return drift_errors
-    errors: list[str] = [*drift_errors]
+        return [*drift_errors, *heading_jargon] if heading_jargon else drift_errors
+    errors: list[str] = [*drift_errors, *heading_jargon]
     sections = {section for section, section_items in parsed.sectioned if section_items}
     if parsed.unsectioned or not sections:
         errors.append(
