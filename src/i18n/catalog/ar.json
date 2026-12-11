@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "حُفظت الترجمة لكن تعذّر تشغيلها الآن. ستكون متاحة في المرة القادمة التي تشغّل فيها هذا الفيديو.",
  "subtitleSearch.title": "البحث عن الترجمة",
  "subtitleSearch.tryAgain": "إعادة المحاولة",
+ "subtitleSearch.unconfirmed": "تعذّر على Silo تأكيد التنزيل. إذا حُفظ، فسيكون متاحًا في المرة القادمة التي تشغّل فيها هذا الفيديو.",
  "subtitleSearch.untitled": "إصدار بلا عنوان",
  "subtitleSearch.waitForDownload": "يُرجى الانتظار حتى يكتمل التنزيل",
  "tab.home": "الرئيسية",

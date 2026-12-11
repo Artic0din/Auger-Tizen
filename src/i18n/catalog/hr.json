@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "Titl je spremljen, ali ga sada nije bilo moguće uključiti. Bit će dostupan kada sljedeći put reproducirate ovaj videozapis.",
  "subtitleSearch.title": "Pretraži titlove",
  "subtitleSearch.tryAgain": "Pokušaj ponovno",
+ "subtitleSearch.unconfirmed": "Silo nije mogao potvrditi preuzimanje. Ako je spremljeno, bit će dostupno kada sljedeći put reproducirate ovaj videozapis.",
  "subtitleSearch.untitled": "Izdanje bez naslova",
  "subtitleSearch.waitForDownload": "Pričekajte da se preuzimanje dovrši",
  "tab.home": "Početna",

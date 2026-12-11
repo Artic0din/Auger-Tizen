@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "Tekstitys tallennettiin, mutta sitä ei voitu ottaa käyttöön nyt. Se on käytettävissä, kun toistat tämän videon seuraavan kerran.",
  "subtitleSearch.title": "Hae tekstityksiä",
  "subtitleSearch.tryAgain": "Yritä uudelleen",
+ "subtitleSearch.unconfirmed": "Silo ei voinut vahvistaa latausta. Jos se tallennettiin, se on käytettävissä, kun toistat tämän videon seuraavan kerran.",
  "subtitleSearch.untitled": "Nimetön julkaisu",
  "subtitleSearch.waitForDownload": "Odota, että lataus valmistuu",
  "tab.home": "Etusivu",

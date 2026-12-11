@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "Napisy zapisano, ale nie udało się ich teraz włączyć. Będą dostępne przy następnym odtworzeniu tego wideo.",
  "subtitleSearch.title": "Wyszukiwanie napisów",
  "subtitleSearch.tryAgain": "Spróbuj ponownie",
+ "subtitleSearch.unconfirmed": "Silo nie mógł potwierdzić pobrania. Jeśli zostało zapisane, będzie dostępne przy następnym odtworzeniu tego wideo.",
  "subtitleSearch.untitled": "Wydanie bez tytułu",
  "subtitleSearch.waitForDownload": "Poczekaj na zakończenie pobierania",
  "tab.home": "Główna",

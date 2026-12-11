@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "De ondertitel is opgeslagen, maar kan nu niet worden ingeschakeld. Hij is beschikbaar wanneer je deze video weer afspeelt.",
  "subtitleSearch.title": "Ondertitels zoeken",
  "subtitleSearch.tryAgain": "Opnieuw proberen",
+ "subtitleSearch.unconfirmed": "Silo kon de download niet bevestigen. Als die is opgeslagen, is hij beschikbaar wanneer je deze video weer afspeelt.",
  "subtitleSearch.untitled": "Release zonder titel",
  "subtitleSearch.waitForDownload": "Wacht tot de download klaar is",
  "tab.home": "Home",

@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "A legenda foi salva, mas não foi possível ativá-la agora. Ela estará disponível na próxima vez que você reproduzir este vídeo.",
  "subtitleSearch.title": "Buscar legendas",
  "subtitleSearch.tryAgain": "Tentar novamente",
+ "subtitleSearch.unconfirmed": "O Silo não pôde confirmar o download. Se foi salvo, estará disponível na próxima vez que você reproduzir este vídeo.",
  "subtitleSearch.untitled": "Versão sem título",
  "subtitleSearch.waitForDownload": "Aguarde o download terminar",
  "tab.home": "Início",

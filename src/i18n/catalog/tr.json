@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "Altyazı kaydedildi ancak şu anda açılamadı. Bu videoyu bir sonraki oynatışınızda kullanılabilir olacak.",
  "subtitleSearch.title": "Altyazı ara",
  "subtitleSearch.tryAgain": "Yeniden dene",
+ "subtitleSearch.unconfirmed": "Silo indirmeyi onaylayamadı. Kaydedildiyse, bu videoyu bir sonraki oynatışınızda kullanılabilir olacak.",
  "subtitleSearch.untitled": "Başlıksız sürüm",
  "subtitleSearch.waitForDownload": "İndirmenin bitmesini bekleyin",
  "tab.home": "Ana sayfa",

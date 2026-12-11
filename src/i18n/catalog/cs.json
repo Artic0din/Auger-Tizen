@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "Titulky se uložily, ale teď je nebylo možné zapnout. Budou k dispozici při příštím přehrání tohoto videa.",
  "subtitleSearch.title": "Hledat titulky",
  "subtitleSearch.tryAgain": "Zkusit znovu",
+ "subtitleSearch.unconfirmed": "Silo nemohlo potvrdit stažení. Pokud se uložilo, bude k dispozici při příštím přehrání tohoto videa.",
  "subtitleSearch.untitled": "Verze bez názvu",
  "subtitleSearch.waitForDownload": "Počkejte na dokončení stahování",
  "tab.home": "Domů",

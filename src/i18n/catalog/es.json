@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "El subtítulo se guardó, pero no se pudo activar ahora. Estará disponible la próxima vez que reproduzcas este video.",
  "subtitleSearch.title": "Buscar subtítulos",
  "subtitleSearch.tryAgain": "Reintentar",
+ "subtitleSearch.unconfirmed": "Silo no pudo confirmar la descarga. Si se guardó, estará disponible la próxima vez que reproduzcas este video.",
  "subtitleSearch.untitled": "Versión sin título",
  "subtitleSearch.waitForDownload": "Espera a que termine la descarga",
  "tab.home": "Inicio",

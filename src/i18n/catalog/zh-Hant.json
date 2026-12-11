@@ -1346,6 +1346,7 @@
  "subtitleSearch.stored": "字幕已儲存，但目前無法開啟。下次播放這部影片時即可使用。",
  "subtitleSearch.title": "搜尋字幕",
  "subtitleSearch.tryAgain": "重試",
+ "subtitleSearch.unconfirmed": "Silo 無法確認下載。如果已儲存，下次播放這部影片時即可使用。",
  "subtitleSearch.untitled": "未命名版本",
  "subtitleSearch.waitForDownload": "請等待下載完成",
  "tab.home": "首頁",
