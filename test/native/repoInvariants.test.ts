@@ -226,7 +226,11 @@ function cssLiveForBanScan(source: string): string {
         while (i < source.length && i - hexStart < 6 && /[0-9a-fA-F]/.test(source[i]!)) i++;
         if (i > hexStart) {
             out.push(String.fromCodePoint(Number.parseInt(source.slice(hexStart, i), 16)));
-            if (i < source.length && /[ \t\f\v]/.test(source[i]!)) i++;
+            // CSS allows any whitespace (including newline) to terminate a hex escape.
+            if (i < source.length && /\s/.test(source[i]!)) {
+                if (source[i] === "\r" && source[i + 1] === "\n") i += 2;
+                else i++;
+            }
             return;
         }
         const ch = source[i]!;
