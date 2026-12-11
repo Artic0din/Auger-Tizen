@@ -6,6 +6,21 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.32.2] - 2026-12-11
+
+### Fixes
+
+- **Session**: Bake replayAfterRefresh:false into non-retryable mutations ([#1119](https://github.com/Artic0din/Auger-Tizen/pull/1119), [`26e18fc5`](https://github.com/Artic0din/Auger-Tizen/commit/26e18fc5))
+- **Languages**: Route subtitle search failures through catalog keys ([#1121](https://github.com/Artic0din/Auger-Tizen/pull/1121), [`309e18a3`](https://github.com/Artic0din/Auger-Tizen/commit/309e18a3))
+
+### Tests
+
+- **Guards**: Forbid inline import() type references in src/ ([#1110](https://github.com/Artic0din/Auger-Tizen/pull/1110), [`94eea14d`](https://github.com/Artic0din/Auger-Tizen/commit/94eea14d))
+
+### CI
+
+- Add import-cycle guard, shellcheck, hook typecheck fail-closed, and gh token fallback ([#1103](https://github.com/Artic0din/Auger-Tizen/pull/1103), [`9db16340`](https://github.com/Artic0din/Auger-Tizen/commit/9db16340))
+
 ## [0.32.1] - 2026-12-06
 
 ### Fixes
