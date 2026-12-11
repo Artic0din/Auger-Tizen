@@ -31,7 +31,7 @@ Hardware, AVPlay, Chromium 108, and Samsung remote facts that cannot be inferred
   6. `marquee-rest`: 1500 ms dwell triggers opt-in description translation.
 - **`.browse-row` scroll-key contract:** `FocusHost` saves and restores horizontal scroll offsets by `[data-section]` when present and otherwise by `.browse-row` DOM index (`src/ui/browseFocus.ts`). Reserve `.browse-row` exclusively for horizontally scrollable rails — giving a conditional control strip (such as `.details-episode-parts`) `.browse-row` shifts every downstream rail index and snaps scrolled rails back to `0`.
 - **Chromium 108 gaps:**
-  - Lacks `float: inline-end` (Chromium 118+), logical gradients/masks, and `color-mix()` (use `:root[dir="rtl"]` overrides; register RTL server text in the `unicode-bidi: plaintext` list at the top of `src/ui/browse.css`).
+  - Lacks logical gradients/masks (use `:root[dir="rtl"]` overrides; register RTL server text in the `unicode-bidi: plaintext` list at the top of `src/ui/browse.css`). `color-mix()`, `float: inline-end`, and `text-wrap: pretty` are banned in `src/**/*.css` by `repoInvariants`.
   - `Intl.Segmenter` lacks Unicode 15.1 Indic conjuncts (keep `unicode-segmenter` dependency for initials).
   - `Intl.Locale.textInfo` is a property rather than `getTextInfo()`; read `tizen.time.getTimeFormat()` before falling back to region 12/24h cycle; Foundation duration/weekday tables are generated on macOS (`scripts/duration-patterns.swift`, `scripts/weekday-names.swift`).
   - DOM `<img>` `onerror` hides HTTP status (trickplay sheets run one blind manifest renewal on error) and decodable JPEG error bodies fire `load`.

@@ -207,6 +207,94 @@ function lineNumberAt(text: string, offset: number): number {
 }
 
 /**
+ * Live CSS text for Chromium 108 ban scans: block comments and quoted string interiors become
+ * spaces (newlines kept), and CSS escapes decode to their characters so `colo\72-mix` still fails.
+ */
+function cssLiveForBanScan(source: string): string {
+    const out: string[] = [];
+    let i = 0;
+    const pushBlank = (ch: string): void => {
+        out.push(ch === "\n" ? "\n" : " ");
+    };
+    const decodeEscape = (): void => {
+        // Consume `\` and either 1–6 hex digits (optional trailing whitespace) or one char.
+        // Emit only the decoded character so identifiers stay contiguous for ban matching;
+        // newlines elsewhere are preserved, so reported line numbers stay accurate.
+        i++;
+        if (i >= source.length) return;
+        const hexStart = i;
+        while (i < source.length && i - hexStart < 6 && /[0-9a-fA-F]/.test(source[i]!)) i++;
+        if (i > hexStart) {
+            out.push(String.fromCodePoint(Number.parseInt(source.slice(hexStart, i), 16)));
+            // CSS allows any whitespace (including newline) to terminate a hex escape.
+            if (i < source.length && /\s/.test(source[i]!)) {
+                if (source[i] === "\r" && source[i + 1] === "\n") i += 2;
+                else i++;
+            }
+            return;
+        }
+        const ch = source[i]!;
+        if (ch === "\n" || ch === "\r") {
+            // Line continuation: drop the escaped newline from the token stream.
+            i++;
+            if (ch === "\r" && source[i] === "\n") i++;
+            return;
+        }
+        out.push(ch);
+        i++;
+    };
+    while (i < source.length) {
+        if (source[i] === "/" && source[i + 1] === "*") {
+            out.push(" ", " ");
+            i += 2;
+            while (i < source.length) {
+                const ch = source[i]!;
+                if (ch === "*" && source[i + 1] === "/") {
+                    out.push(" ", " ");
+                    i += 2;
+                    break;
+                }
+                pushBlank(ch);
+                i++;
+            }
+            continue;
+        }
+        if (source[i] === "\"" || source[i] === "'") {
+            const quote = source[i]!;
+            out.push(quote);
+            i++;
+            while (i < source.length) {
+                const ch = source[i]!;
+                if (ch === "\\") {
+                    pushBlank(ch);
+                    i++;
+                    if (i < source.length) {
+                        pushBlank(source[i]!);
+                        i++;
+                    }
+                    continue;
+                }
+                if (ch === quote) {
+                    out.push(quote);
+                    i++;
+                    break;
+                }
+                pushBlank(ch);
+                i++;
+            }
+            continue;
+        }
+        if (source[i] === "\\") {
+            decodeEscape();
+            continue;
+        }
+        out.push(source[i]!);
+        i++;
+    }
+    return out.join("");
+}
+
+/**
  * Scan files against a regex and report `path:line` locations without echoing source lines
  * (preventing unrelated literals or tokens on a matching line from appearing in CI logs).
  */
@@ -495,6 +583,44 @@ test("subtitle search never assigns raw English sentences to message or status",
         [],
         "assign a named sentinel (or \"\") mapped in shown() via a subtitleSearch.* catalog key; do not put string/template literals or unmapped English aliases on this.message/this.status",
     );
+});
+
+test("src CSS never uses Chromium 108-unsupported color-mix, float:inline-end, or text-wrap:pretty", () => {
+    // Comments may name the ban; live rules must not use the tokens (Tizen 8 / Chromium 108).
+    const banned = /color-mix\s*\(|float\s*:\s*inline-end\b|text-wrap\s*:\s*pretty\b/gi;
+    // Self-checks use a non-/g copy so assert.match is not tripped by lastIndex.
+    const bannedOnce = /color-mix\s*\(|float\s*:\s*inline-end\b|text-wrap\s*:\s*pretty\b/i;
+    // Self-check escape decoding: escaped banned tokens must still match after cssLiveForBanScan.
+    assert.match(cssLiveForBanScan(".a{color:colo\\72-mix(red,blue)}"), bannedOnce);
+    assert.match(cssLiveForBanScan(".a{color:colo\\72 -mix(red,blue)}"), bannedOnce);
+    assert.match(cssLiveForBanScan(".a{color:colo\\72\n-mix(red,blue)}"), bannedOnce);
+    assert.match(cssLiveForBanScan(".a{color:colo\\\nr-mix(red,blue)}"), bannedOnce);
+    assert.match(cssLiveForBanScan(".a{float:inline\\2d end}"), bannedOnce);
+    assert.match(cssLiveForBanScan(".a{float:inline\\-end}"), bannedOnce);
+    assert.match(cssLiveForBanScan(".a{text-wrap:pretty}"), bannedOnce);
+    // Self-check string blanking: banned tokens inside quotes (incl. escaped quotes) must not match.
+    assert.doesNotMatch(cssLiveForBanScan('.a{content:"color-mix("}'), bannedOnce);
+    assert.doesNotMatch(cssLiveForBanScan(".a{content:'float:inline-end'}"), bannedOnce);
+    assert.doesNotMatch(cssLiveForBanScan('.a{content:"say \\"color-mix(\\""}'), bannedOnce);
+    const cssFiles = [
+        ...walkFiles(join(ROOT, "src"), ".css"),
+        ...walkFiles(join(ROOT, "app"), ".css"),
+    ];
+    const hits: string[] = [];
+    for (const file of cssFiles) {
+        const rel = relative(ROOT, file).replaceAll("\\", "/");
+        const stripped = cssLiveForBanScan(readFileSync(file, "utf8"));
+        const re = new RegExp(banned.source, banned.flags.includes("g") ? banned.flags : `${banned.flags}g`);
+        const seen = new Set<number>();
+        for (const match of stripped.matchAll(re)) {
+            const line = lineNumberAt(stripped, match.index);
+            if (!seen.has(line)) {
+                seen.add(line);
+                hits.push(`${rel}:${line}`);
+            }
+        }
+    }
+    assert.deepEqual(hits, [], "Chromium 108 lacks color-mix(), float:inline-end, and text-wrap:pretty; use fixed colors, physical floats with RTL overrides, or JS wrapping");
 });
 
 test("TV UI never uses positive tabIndex for browser focus order", () => {
