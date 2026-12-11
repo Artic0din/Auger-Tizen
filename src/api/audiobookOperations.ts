@@ -85,7 +85,7 @@ export const audiobookOperations = {
     },
     /**
      * syncProgress: non_retryable. The audiobook's whole-book position is written here and never resent;
-     * a later sample carries a fresh value. Pass `replayAfterRefresh: false` to session.call.
+     * a later sample carries a fresh value. `replayAfterRefresh: false` is set on this spec.
      * Positions cross the wire as whole milliseconds and every write overwrites the stored position, as Apple's does.
      */
     syncProgress: (writes: readonly ProgressWrite[]): RequestSpec<ReturnType<typeof decodeProgressSync>> => {
@@ -94,6 +94,8 @@ export const audiobookOperations = {
         if (ids.some(id => id.trim() === "") || new Set(ids).size !== ids.length) throw new RangeError("Progress batch needs distinct, nonblank item ids");
         return {
             method: "POST", path: "/sync/progress", retry: "never",
+
+            replayAfterRefresh: false,
             body: { items: writes.map(write => ({
                 media_item_id: write.mediaItemId,
                 position_ms: milliseconds(write.positionSeconds, "position"),

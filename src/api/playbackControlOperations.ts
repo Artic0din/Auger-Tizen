@@ -17,6 +17,7 @@ export const playbackControlOperations = {
         method: "POST",
         path: `/playback/sessions/${encodeURIComponent(sessionId)}/control/ws-ticket`,
         retry: "never",
+        replayAfterRefresh: false,
         body: installationId === undefined ? {} : { installation_id: installationId },
         decode: decodePlaybackControlTicket,
     }),

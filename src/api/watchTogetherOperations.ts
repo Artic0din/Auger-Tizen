@@ -107,11 +107,11 @@ export const watchTogetherOperations = {
 
     /** Chooses a title for a party that is already playing, which starts it for everyone. Non-retryable. */
     selectItem: (roomId: string, selection: RoomSelection): RequestSpec<RoomAccess> =>
-        ({ method: "PUT", path: `${roomPath(roomId)}/selection`, retry: "never", body: selectionBody(selection), decode: decodeRoomAccess }),
+        ({ method: "PUT", path: `${roomPath(roomId)}/selection`, retry: "never", replayAfterRefresh: false, body: selectionBody(selection), decode: decodeRoomAccess }),
 
     /** Starts the staged title for everyone. Non-retryable: callers read the room again after a lost answer. */
     startPlayback: (roomId: string): RequestSpec<RoomAccess> =>
-        ({ method: "POST", path: `${roomPath(roomId)}/playback/start`, retry: "never", decode: decodeRoomAccess }),
+        ({ method: "POST", path: `${roomPath(roomId)}/playback/start`, retry: "never", replayAfterRefresh: false, decode: decodeRoomAccess }),
 
     /** Returns everyone to the lobby. */
     stopPlayback: (roomId: string): RequestSpec<RoomAccess> =>
@@ -188,6 +188,6 @@ export const watchTogetherOperations = {
     /** Host only: plays the suggestion for everyone. Non-retryable; a lost answer is read back from the room. */
     promoteSuggestion: (roomId: string, token: string, suggestionId: string): RequestSpec<RoomAccess> => {
         if (suggestionId === "") throw new RangeError("Suggestion id is required");
-        return { method: "POST", path: `${roomPath(roomId)}/suggestions/promote`, retry: "never", roomToken: roomToken(token), body: { suggestion_id: suggestionId }, decode: decodeRoomAccess };
+        return { method: "POST", path: `${roomPath(roomId)}/suggestions/promote`, retry: "never", replayAfterRefresh: false, roomToken: roomToken(token), body: { suggestion_id: suggestionId }, decode: decodeRoomAccess };
     },
 };

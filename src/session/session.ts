@@ -65,7 +65,11 @@ export interface ActiveProfile {
 export type AuthorizedSpec<T> = Omit<RequestSpec<T>, "bearer" | "profile"> & {
     /** Attach X-Profile-Id/X-Profile-Token of the active profile. */
     readonly profileScoped: boolean;
-    /** Resend once after a 401 and a successful refresh. False for non-retryable checks (PIN). */
+    /**
+     * Resend once after a 401 and a successful refresh.
+     * Non-retryable mutations set `false` on the operation `RequestSpec` itself; call sites that
+     * spread the operation inherit it. Override only when a wrapper must force GET-only replay.
+     */
     readonly replayAfterRefresh?: boolean;
 };
 

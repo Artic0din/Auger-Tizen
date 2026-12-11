@@ -24,7 +24,7 @@ export const audioPreferenceOperations = {
         return Object.keys(expected).every(key => received[key] === expected[key]);
     },
     write: (key: string, pick: AudioPreferencePick | undefined): RequestSpec<undefined> => ({
-        method: pick === undefined ? "DELETE" : "PUT", path: `/audio-prefs/${encodeURIComponent(key)}`, retry: "never",
+        method: pick === undefined ? "DELETE" : "PUT", path: `/audio-prefs/${encodeURIComponent(key)}`, retry: "never", replayAfterRefresh: false,
         ...(pick === undefined ? {} : { body: { audio_track_index: pick.ordinal, audio_language: pick.track.language ?? "", track_signature: signature(pick.track) } }), decode: () => undefined,
     }),
 };

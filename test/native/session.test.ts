@@ -78,6 +78,7 @@ test("discovery transport failure restores only an existing saved account withou
 });
 import { test } from "node:test";
 import { ApiError } from "../../src/api/errors.ts";
+import { operations } from "../../src/api/operations.ts";
 import type { ProfileSummary } from "../../src/contracts/v2/wire.ts";
 import type { AuthorityChange, AuthorizedSpec } from "../../src/session/session.ts";
 import { AccountDirectory } from "../../src/session/accounts.ts";
@@ -205,6 +206,35 @@ test("concurrent 401s share one refresh, and each request is replayed once with 
     const replayed = probes.slice(3).map((request) => request.headers.authorization);
     assert.equal(new Set(replayed).size, 1);
     assert.notEqual(replayed[0], probes[0]?.headers.authorization);
+});
+
+test("a non-retryable mutation that omits replayAfterRefresh is resent after a 401 refresh (the past mistake)", async () => {
+    const h = await connected();
+    await signIn(h);
+    h.fake.expireAccessTokens();
+    const bare: AuthorizedSpec<unknown> = {
+        method: "POST",
+        path: "/profiles",
+        retry: "never",
+        body: { name: "Garden" },
+        decode: (body) => body,
+        profileScoped: true,
+    };
+    await assert.rejects(h.core.session.call(bare), (error: unknown) => error instanceof ApiError && error.status === 404);
+    assert.equal(h.fake.paths().filter((path) => path === "POST /auth/refresh").length, 1);
+    assert.equal(h.fake.requests.filter((request) => request.method === "POST" && request.path === "/profiles").length, 2, "default replay resent the create after refresh");
+});
+
+test("createProfile's baked-in replayAfterRefresh:false is not resent after a 401 refresh", async () => {
+    const h = await connected();
+    await signIn(h);
+    h.fake.expireAccessTokens();
+    await assert.rejects(
+        h.core.session.call({ ...operations.createProfile({ name: "Garden" }), profileScoped: true }),
+        (error: unknown) => error instanceof ApiError && error.status === 401,
+    );
+    assert.equal(h.fake.paths().filter((path) => path === "POST /auth/refresh").length, 1);
+    assert.equal(h.fake.requests.filter((request) => request.method === "POST" && request.path === "/profiles").length, 1, "createProfile must not replay after refresh");
 });
 
 test("a refreshed pair is rotated into storage and survives a restart", async () => {

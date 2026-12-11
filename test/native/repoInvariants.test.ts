@@ -1,7 +1,7 @@
 // Static repository invariants that replace prose-only rules in AGENTS.md and docs/.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { SETTINGS_KEYS } from "../../src/contracts/v2/settings.ts";
@@ -400,6 +400,55 @@ test("src/ never uses inline import() type or value references", () => {
     // specifier so a property/type method named `import` is not mistaken for `import()`.
     const hits = findViolations(srcFiles, /(?<![\w.$])import\s*\(\s*["'`]/, false);
     assert.deepEqual(hits, [], "put imports at the top of the module instead of inline import(\"…\") types or dynamic import()");
+});
+
+test("non-retryable mutation RequestSpecs bake replayAfterRefresh: false (except domain-identity playback)", () => {
+    // Domain-identity playback writes may resend an identical body after a 401 refresh.
+    // Keep string literals: blanking them would hide `retry: "never"` and `replayAfterRefresh: false`.
+    const domainIdentityName = /\b(?:startPlayback|replanPlayback|updatePlaybackProgress|stopPlayback)\s*:/;
+    const apiFiles = walkFiles(join(ROOT, "src", "api"), ".ts").filter(file => !file.endsWith(`${sep}http.ts`));
+    const hits: string[] = [];
+    for (const file of apiFiles) {
+        const stripped = stripSource(readFileSync(file, "utf8"), false);
+        const rel = relative(ROOT, file).replaceAll("\\", "/");
+        for (const match of stripped.matchAll(/\bretry\s*:\s*["']never["']/g)) {
+            const offset = match.index;
+            let brace = -1;
+            for (let i = offset; i >= 0; i--) {
+                if (stripped[i] === "{") {
+                    brace = i;
+                    break;
+                }
+                if (stripped[i] === "}") break;
+            }
+            if (brace < 0) continue;
+            let depth = 0;
+            let end = -1;
+            for (let j = brace; j < stripped.length; j++) {
+                if (stripped[j] === "{") depth++;
+                else if (stripped[j] === "}") {
+                    depth--;
+                    if (depth === 0) {
+                        end = j;
+                        break;
+                    }
+                }
+            }
+            if (end < 0) continue;
+            const block = stripped.slice(brace, end + 1);
+            if (/\bmethod\s*:\s*["']GET["']/.test(block)) continue;
+            if (!/\bmethod\s*:/.test(block)) continue;
+            if (/\breplayAfterRefresh\s*:\s*false\b/.test(block)) continue;
+            const before = stripped.slice(Math.max(0, brace - 280), brace);
+            if (domainIdentityName.test(before)) continue;
+            hits.push(`${rel}:${lineNumberAt(stripped, offset)}`);
+        }
+    }
+    assert.deepEqual(
+        hits,
+        [],
+        "set replayAfterRefresh: false on non-retryable mutation RequestSpecs so session.call spreads inherit it; leave domain-identity playback writes unset",
+    );
 });
 
 test("TV UI never uses positive tabIndex for browser focus order", () => {

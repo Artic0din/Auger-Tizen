@@ -22,7 +22,7 @@ export const subtitleOperations = {
     /** getSubtitleSync. `onEtag` receives the validator a timing write must send back. */
     subtitleSyncRead: (fileId: string, key: string, onEtag?: (etag: string | undefined) => void): RequestSpec<SubtitleSyncState> => ({ method: "GET", path: syncPath(fileId, key), retry: "safe", decode: decodeSyncEnvelope, ...(onEtag === undefined ? {} : { onEtag }) }),
     /** startSubtitleSync: starts a sync, or returns the subtitle with its active job. */
-    subtitleSyncStart: (fileId: string, key: string): RequestSpec<SubtitleSyncState> => ({ method: "POST", path: syncPath(fileId, key), retry: "never", decode: decodeSyncEnvelope }),
+    subtitleSyncStart: (fileId: string, key: string): RequestSpec<SubtitleSyncState> => ({ method: "POST", path: syncPath(fileId, key), retry: "never", replayAfterRefresh: false, decode: decodeSyncEnvelope }),
     /** setSubtitleTiming with the identity: Reset Timing. A change made since the read wins (412). */
-    subtitleTimingReset: (fileId: string, key: string, etag: string): RequestSpec<SubtitleSyncState> => ({ method: "PUT", path: `${syncPath(fileId, key)}/timing`, retry: "never", headers: { "If-Match": etag }, body: { offset_ms: IDENTITY_TIMING.offsetMs, scale: IDENTITY_TIMING.scale }, decode: decodeSyncEnvelope }),
+    subtitleTimingReset: (fileId: string, key: string, etag: string): RequestSpec<SubtitleSyncState> => ({ method: "PUT", path: `${syncPath(fileId, key)}/timing`, retry: "never", replayAfterRefresh: false, headers: { "If-Match": etag }, body: { offset_ms: IDENTITY_TIMING.offsetMs, scale: IDENTITY_TIMING.scale }, decode: decodeSyncEnvelope }),
 };

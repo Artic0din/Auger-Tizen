@@ -6,7 +6,7 @@ function get<T>(path: string, decode: (value: unknown) => T): RequestSpec<T> {
 }
 
 function post(path: string, body: Record<string, string>): RequestSpec<undefined> {
-    return { method: "POST", path: `/notifications/${path}`, retry: "never", body, decode: () => undefined };
+    return { method: "POST", path: `/notifications/${path}`, retry: "never", replayAfterRefresh: false, body, decode: () => undefined };
 }
 
 export const notificationOperations = {

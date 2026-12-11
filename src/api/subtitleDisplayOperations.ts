@@ -35,10 +35,10 @@ export const subtitleDisplayOperations = {
         decode: value => decodeDeviceSetting(value, SYNC_KEY, profileId, deviceId),
     }),
     put: (key: string, value: JsonValue, scope: "profile" | "profile_device"): RequestSpec<undefined> => ({
-        method: "PUT", path: `/settings/values/${key}?scope=${scope}`, retry: "never", body: { value },
+        method: "PUT", path: `/settings/values/${key}?scope=${scope}`, retry: "never", replayAfterRefresh: false, body: { value },
         decode: body => confirmSettingWrite(body, key, scope),
     }),
     delete: (key: string, scope: "profile" | "profile_device"): RequestSpec<undefined> => ({
-        method: "DELETE", path: `/settings/values/${key}?scope=${scope}`, retry: "never", decode: () => undefined,
+        method: "DELETE", path: `/settings/values/${key}?scope=${scope}`, retry: "never", replayAfterRefresh: false, decode: () => undefined,
     }),
 };

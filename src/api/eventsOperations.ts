@@ -7,6 +7,7 @@ export const eventsOperations = {
         method: "POST",
         path: "/events/ws-ticket",
         retry: "never",
+        replayAfterRefresh: false,
         decode: decodeEventsSocketTicket,
     }),
 };
