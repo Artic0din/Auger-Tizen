@@ -206,6 +206,32 @@ function lineNumberAt(text: string, offset: number): number {
     return line;
 }
 
+/** Strip CSS block comments while preserving newlines so line numbers stay accurate. */
+function stripCssComments(source: string): string {
+    let out = "";
+    let i = 0;
+    while (i < source.length) {
+        if (source[i] === "/" && source[i + 1] === "*") {
+            out += "  ";
+            i += 2;
+            while (i < source.length) {
+                const ch = source[i]!;
+                if (ch === "*" && source[i + 1] === "/") {
+                    out += "  ";
+                    i += 2;
+                    break;
+                }
+                out += ch === "\n" ? "\n" : " ";
+                i++;
+            }
+            continue;
+        }
+        out += source[i]!;
+        i++;
+    }
+    return out;
+}
+
 /**
  * Scan files against a regex and report `path:line` locations without echoing source lines
  * (preventing unrelated literals or tokens on a matching line from appearing in CI logs).
@@ -495,6 +521,30 @@ test("subtitle search never assigns raw English sentences to message or status",
         [],
         "assign a named sentinel (or \"\") mapped in shown() via a subtitleSearch.* catalog key; do not put string/template literals or unmapped English aliases on this.message/this.status",
     );
+});
+
+test("src CSS never uses Chromium 108-unsupported color-mix, float:inline-end, or text-wrap:pretty", () => {
+    // Comments may name the ban; live rules must not use the tokens (Tizen 8 / Chromium 108).
+    const cssFiles = [
+        ...walkFiles(join(ROOT, "src"), ".css"),
+        ...walkFiles(join(ROOT, "app"), ".css"),
+    ];
+    const banned = /color-mix\s*\(|float\s*:\s*inline-end\b|text-wrap\s*:\s*pretty\b/gi;
+    const hits: string[] = [];
+    for (const file of cssFiles) {
+        const rel = relative(ROOT, file).replaceAll("\\", "/");
+        const stripped = stripCssComments(readFileSync(file, "utf8"));
+        const re = new RegExp(banned.source, banned.flags.includes("g") ? banned.flags : `${banned.flags}g`);
+        const seen = new Set<number>();
+        for (const match of stripped.matchAll(re)) {
+            const line = lineNumberAt(stripped, match.index);
+            if (!seen.has(line)) {
+                seen.add(line);
+                hits.push(`${rel}:${line}`);
+            }
+        }
+    }
+    assert.deepEqual(hits, [], "Chromium 108 lacks color-mix(), float:inline-end, and text-wrap:pretty; use fixed colors, physical floats with RTL overrides, or JS wrapping");
 });
 
 test("TV UI never uses positive tabIndex for browser focus order", () => {
