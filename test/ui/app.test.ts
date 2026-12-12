@@ -118,7 +118,7 @@ appTest("cold reconciliation refreshes remembered profile artwork without remoun
     await tv.eventually(async () => await tv.page.locator('[data-focus="profiles"] img').count() === 1, "reconcile paints the server avatar");
     assert.equal(await tv.page.locator('[data-view="home"] .browse-card').count() > 0, true, "Home stays painted");
     const source = await tv.page.locator('[data-focus="profiles"] img').getAttribute("src") ?? "";
-    assert.match(source, /\/avatars\/presets\/fox\.png/);
+    assert.match(source, /\/profile-avatars\/farm-cow\.png/);
 });
 
 for (const offline of [false, true]) {
