@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Turn one `window.__augerHardwareProbe.run()` report into a verdict per open hardware issue.
+// Turn one `window.__saugerHardwareProbe.run()` report into a verdict per open hardware issue.
 //
 // Usage:
 //   node scripts/run-s95c-probe.mjs --input <report.json> [--json]
 //   node scripts/run-s95c-probe.mjs --cdp http://127.0.0.1:9222 [--json]
 //
-// --input reads a saved report. --cdp evaluates the probe in the Auger page behind a forwarded
+// --input reads a saved report. --cdp evaluates the probe in the Sauger page behind a forwarded
 // Web Inspector port on the TV. Output names only the TV model and Tizen version, never URLs,
 // hosts, firmware or error text that could carry them.
 
@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 export const PASS = "PASS";
 export const BLOCKED = "BLOCKED-BY-PLATFORM";
 export const LIVE = "NEEDS-LIVE-PLAYBACK";
-const PROBE_EXPRESSION = "JSON.stringify(window.__augerHardwareProbe.run())";
+const PROBE_EXPRESSION = "JSON.stringify(window.__saugerHardwareProbe.run())";
 const CDP_TIMEOUT_MS = 10000;
 
 /** Strip anything that could identify a server, network, local path or credential from text read off the TV. */
@@ -58,7 +58,7 @@ export function assertReport(report) {
         && Array.isArray(report.voiceSearch.tizenVoiceControl)
         && typeof report.avplaySurface === "object" && report.avplaySurface !== null
         && Array.isArray(report.avplaySurface.methods);
-    if (!ok) throw new Error("input is not a window.__augerHardwareProbe.run() report");
+    if (!ok) throw new Error("input is not a window.__saugerHardwareProbe.run() report");
     return report;
 }
 
@@ -168,7 +168,7 @@ export async function readReportOverCdp(endpoint, { fetchImpl = globalThis.fetch
         clearTimeout(fetchTimer);
     }
     const page = Array.isArray(targets) ? targets.find((t) => t?.type === "page" && typeof t.webSocketDebuggerUrl === "string") : undefined;
-    if (page === undefined) throw new Error("no inspectable page; is Auger open on the TV?");
+    if (page === undefined) throw new Error("no inspectable page; is Sauger open on the TV?");
     // The TV reports its own address; reach the page through the forwarded host:port instead.
     const socketUrl = new URL(page.webSocketDebuggerUrl);
     socketUrl.protocol = base.protocol === "https:" ? "wss:" : "ws:";
@@ -198,7 +198,7 @@ export async function readReportOverCdp(endpoint, { fetchImpl = globalThis.fetch
                 try { message = JSON.parse(String(event.data)); } catch { return; }
                 if (message.id !== 1) return;
                 if (message.error !== undefined || message.result?.exceptionDetails !== undefined) {
-                    done(reject, new Error("the probe threw; is this an Auger build with window.__augerHardwareProbe?"));
+                    done(reject, new Error("the probe threw; is this an Sauger build with window.__saugerHardwareProbe?"));
                 } else if (typeof message.result?.result?.value !== "string") {
                     done(reject, new Error("the probe returned no report"));
                 } else {

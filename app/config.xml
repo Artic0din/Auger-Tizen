@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="io.github.artic0din.auger" version="0.0.1" viewmodes="maximized">
-    <tizen:application id="AugerTv001.Auger" package="AugerTv001" required_version="5.0"/>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="dev.sauger.tv" version="0.0.1" viewmodes="maximized">
+    <tizen:application id="SaugerTv01.Sauger" package="SaugerTv01" required_version="5.0"/>
     <icon src="icon.png"/>
     <content src="index.html"/>
-    <name>Auger</name>
+    <name>Sauger</name>
     <access origin="*" subdomains="true"/>
     <tizen:allow-navigation>*</tizen:allow-navigation>
     <tizen:content-security-policy>default-src *; script-src 'self'; style-src 'self'; img-src * data:; object-src 'self';</tizen:content-security-policy>

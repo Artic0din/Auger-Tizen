@@ -76,14 +76,14 @@ PY
     chmod 600 "${work_dir}/profiles.xml"
 }
 
-profile="auger-public"
+profile="sauger-public"
 signing="public"
 password="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')"
-tizen certificate -a auger-public -p "${password}" -f auger-public -- "${work_dir}"
+tizen certificate -a sauger-public -p "${password}" -f sauger-public -- "${work_dir}"
 # The CLI's output directory varies by version; a missing search root is not an error.
-author_p12="$(find_one "${work_dir}" "${HOME}"/tizen-*data/keystore -name auger-public.p12)"
+author_p12="$(find_one "${work_dir}" "${HOME}"/tizen-*data/keystore -name sauger-public.p12)"
 if [[ -z "${author_p12}" ]]; then
-    echo "error: tizen certificate did not create auger-public.p12." >&2
+    echo "error: tizen certificate did not create sauger-public.p12." >&2
     exit 1
 fi
 # The SDK's public default distributor certificate and its documented password (no TV DUIDs).

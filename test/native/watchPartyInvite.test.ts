@@ -18,7 +18,7 @@ test("sameServer matches scheme, host, default port and path, ignoring trailing 
     assert.equal(sameServer("not a url", "https://silo.example.test"), false);
 });
 
-test("parseWatchPartyInvitation accepts web, auger://, and silo:// links and rejects malformed ones", () => {
+test("parseWatchPartyInvitation accepts web, sauger://, and silo:// links and rejects malformed ones", () => {
     assert.deepEqual(
         parseWatchPartyInvitation("https://silo.example.test/rooms/join?token=abc-123"),
         { serverUrl: "https://silo.example.test", joinToken: "abc-123" },
@@ -28,7 +28,7 @@ test("parseWatchPartyInvitation accepts web, auger://, and silo:// links and rej
         { serverUrl: "http://tv.local:8096/media", joinToken: "tok 1" },
     );
     assert.deepEqual(
-        parseWatchPartyInvitation("auger://watch-party?server=https%3A%2F%2Fsilo.example.test%2Fmedia%2F&token=app-tok"),
+        parseWatchPartyInvitation("sauger://watch-party?server=https%3A%2F%2Fsilo.example.test%2Fmedia%2F&token=app-tok"),
         { serverUrl: "https://silo.example.test/media", joinToken: "app-tok" },
     );
     assert.deepEqual(
@@ -47,15 +47,15 @@ test("parseWatchPartyInvitation accepts web, auger://, and silo:// links and rej
         "https://user:pass@silo.example.test/rooms/join?token=abc",
         "https://silo.example.test/rooms/join?token=abc#frag",
         "https://silo.example.test/rooms/join?token=abc#",
-        "auger://not-party?server=https://silo.example.test&token=abc",
-        "auger://watch-party/extra?server=https://silo.example.test&token=abc",
-        "auger://watch-party:1234?server=https://silo.example.test&token=abc",
-        "auger://watch-party?server=https://silo.example.test&token=abc#frag",
-        "auger://watch-party?server=https://silo.example.test&server=https://other&token=abc",
-        "auger://watch-party?server=ftp://silo.example.test&token=abc",
-        "auger://watch-party?server=https://user@silo.example.test&token=abc",
-        "auger://watch-party?server=https://silo.example.test?q=1&token=abc",
-        "auger://watch-party?server=https://silo.example.test&token=",
+        "sauger://not-party?server=https://silo.example.test&token=abc",
+        "sauger://watch-party/extra?server=https://silo.example.test&token=abc",
+        "sauger://watch-party:1234?server=https://silo.example.test&token=abc",
+        "sauger://watch-party?server=https://silo.example.test&token=abc#frag",
+        "sauger://watch-party?server=https://silo.example.test&server=https://other&token=abc",
+        "sauger://watch-party?server=ftp://silo.example.test&token=abc",
+        "sauger://watch-party?server=https://user@silo.example.test&token=abc",
+        "sauger://watch-party?server=https://silo.example.test?q=1&token=abc",
+        "sauger://watch-party?server=https://silo.example.test&token=",
         `https://silo.example.test/rooms/join?token=${"x".repeat(4097)}`,
         "ftp://silo.example.test/rooms/join?token=abc",
     ];
@@ -125,7 +125,7 @@ test("WatchPartyHub joins web and app links, blocks wrong-server links and alrea
 
     hub.leave();
     hasFallbackFeature = true;
-    await hub.join("auger://watch-party?server=https%3A%2F%2Fsilo.example.test%2Fmedia%2F&token=app-tk");
+    await hub.join("sauger://watch-party?server=https%3A%2F%2Fsilo.example.test%2Fmedia%2F&token=app-tk");
     assert.deepEqual(tokens, ["web-tk", "app-tk"]);
     assert.equal(hub.supportsSourceFallback, true);
 

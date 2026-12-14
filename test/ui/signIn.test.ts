@@ -1420,7 +1420,7 @@ tvTest("the address screen is the Apple TV manual entry: headline, lead, field, 
     assert.equal(await tv.page.locator("#signin-address").getAttribute("placeholder"), "media.example.com");
     assert.equal(await tv.page.locator("#signin-address").getAttribute("aria-label"), "Server address");
     assert.equal(await tv.page.locator(".marquee-chip").innerText(), "Living room TV", "the TV's name sits top right");
-    assert.equal(await tv.page.locator(".signin-wordmark").getAttribute("alt"), "Auger");
+    assert.equal(await tv.page.locator(".signin-wordmark").getAttribute("alt"), "Sauger");
     await shows(tv, "Type with a keyboard");
     await shows(tv, "When you select a field, this TV's on-screen keyboard opens. You can also type on a USB or Bluetooth keyboard connected to the TV.");
     assert.equal(await tv.page.getByText("phone", { exact: false }).count(), 0, "no phone or notification is promised");

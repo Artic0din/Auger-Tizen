@@ -130,7 +130,7 @@ class NoiseTest(unittest.TestCase):
             "fix(ci): patch CVE-2026-1234 in fixture tooling",
             "fix(docs): fix broken link",
             "perf(test): speed up fixture setup",
-            "Merge pull request #5 from Artic0din/Auger-Tizen",
+            "Merge pull request #5 from LiamKenyon/Sauger-Tizen",
             "docs(changelog): record v1.0.0 release notes",
             "update readme",
         ]
@@ -301,7 +301,7 @@ class TechnicalChangelogTest(unittest.TestCase):
             Commit(
                 "docs(changelog): record v0.4.0 release notes (#20)", "", "cccccccc"
             ),
-            Commit("Merge pull request #21 from Artic0din/Auger-Tizen", "", "dddddddd"),
+            Commit("Merge pull request #21 from LiamKenyon/Sauger-Tizen", "", "dddddddd"),
         ]
         rendered = changelog.build_technical_changelog(
             "0.5.0", "2026-11-25", commits
@@ -310,46 +310,46 @@ class TechnicalChangelogTest(unittest.TestCase):
         expected_pairs = (
             (
                 "### Breaking Changes",
-                "- Upgrade to Tizen 8 ([#10](https://github.com/Artic0din/Auger-Tizen/pull/10), [`11111111`](https://github.com/Artic0din/Auger-Tizen/commit/11111111))",
+                "- Upgrade to Tizen 8 ([#10](https://github.com/LiamKenyon/Sauger-Tizen/pull/10), [`11111111`](https://github.com/LiamKenyon/Sauger-Tizen/commit/11111111))",
             ),
             (
                 "### Features",
-                "- Drop Tizen 7 ([#10](https://github.com/Artic0din/Auger-Tizen/pull/10), [`11111111`](https://github.com/Artic0din/Auger-Tizen/commit/11111111))\n"
-                "- **Playback**: Add chapters ([#11](https://github.com/Artic0din/Auger-Tizen/pull/11), [`22222222`](https://github.com/Artic0din/Auger-Tizen/commit/22222222))",
+                "- Drop Tizen 7 ([#10](https://github.com/LiamKenyon/Sauger-Tizen/pull/10), [`11111111`](https://github.com/LiamKenyon/Sauger-Tizen/commit/11111111))\n"
+                "- **Playback**: Add chapters ([#11](https://github.com/LiamKenyon/Sauger-Tizen/pull/11), [`22222222`](https://github.com/LiamKenyon/Sauger-Tizen/commit/22222222))",
             ),
             (
                 "### Performance",
-                "- **Home**: Cache backdrop ([#12](https://github.com/Artic0din/Auger-Tizen/pull/12), [`33333333`](https://github.com/Artic0din/Auger-Tizen/commit/33333333))",
+                "- **Home**: Cache backdrop ([#12](https://github.com/LiamKenyon/Sauger-Tizen/pull/12), [`33333333`](https://github.com/LiamKenyon/Sauger-Tizen/commit/33333333))",
             ),
             (
                 "### Security",
-                "- Redact tokens ([#13](https://github.com/Artic0din/Auger-Tizen/pull/13), [`44444444`](https://github.com/Artic0din/Auger-Tizen/commit/44444444))",
+                "- Redact tokens ([#13](https://github.com/LiamKenyon/Sauger-Tizen/pull/13), [`44444444`](https://github.com/LiamKenyon/Sauger-Tizen/commit/44444444))",
             ),
             (
                 "### Fixes",
-                "- **CI**: Stop flaky runner ([#14](https://github.com/Artic0din/Auger-Tizen/pull/14), [`55555555`](https://github.com/Artic0din/Auger-Tizen/commit/55555555))",
+                "- **CI**: Stop flaky runner ([#14](https://github.com/LiamKenyon/Sauger-Tizen/pull/14), [`55555555`](https://github.com/LiamKenyon/Sauger-Tizen/commit/55555555))",
             ),
             (
                 "### Refactors & Maintenance",
-                "- **Interface**: Simplify row ([#15](https://github.com/Artic0din/Auger-Tizen/pull/15), [`66666666`](https://github.com/Artic0din/Auger-Tizen/commit/66666666))\n"
-                "- **Dependencies**: Bump playwright ([#16](https://github.com/Artic0din/Auger-Tizen/pull/16), [`77777777`](https://github.com/Artic0din/Auger-Tizen/commit/77777777))",
+                "- **Interface**: Simplify row ([#15](https://github.com/LiamKenyon/Sauger-Tizen/pull/15), [`66666666`](https://github.com/LiamKenyon/Sauger-Tizen/commit/66666666))\n"
+                "- **Dependencies**: Bump playwright ([#16](https://github.com/LiamKenyon/Sauger-Tizen/pull/16), [`77777777`](https://github.com/LiamKenyon/Sauger-Tizen/commit/77777777))",
             ),
             (
                 "### Tests",
-                "- **Playback**: Add seek regression ([#17](https://github.com/Artic0din/Auger-Tizen/pull/17), [`88888888`](https://github.com/Artic0din/Auger-Tizen/commit/88888888))",
+                "- **Playback**: Add seek regression ([#17](https://github.com/LiamKenyon/Sauger-Tizen/pull/17), [`88888888`](https://github.com/LiamKenyon/Sauger-Tizen/commit/88888888))",
             ),
             (
                 "### Documentation",
-                "- **README**: Update screenshots ([#18](https://github.com/Artic0din/Auger-Tizen/pull/18), [`99999999`](https://github.com/Artic0din/Auger-Tizen/commit/99999999))\n"
-                "- **Changelog**: Record v0.4.0 release notes troubleshooting ([#22](https://github.com/Artic0din/Auger-Tizen/pull/22), [`eeeeeeee`](https://github.com/Artic0din/Auger-Tizen/commit/eeeeeeee))",
+                "- **README**: Update screenshots ([#18](https://github.com/LiamKenyon/Sauger-Tizen/pull/18), [`99999999`](https://github.com/LiamKenyon/Sauger-Tizen/commit/99999999))\n"
+                "- **Changelog**: Record v0.4.0 release notes troubleshooting ([#22](https://github.com/LiamKenyon/Sauger-Tizen/pull/22), [`eeeeeeee`](https://github.com/LiamKenyon/Sauger-Tizen/commit/eeeeeeee))",
             ),
             (
                 "### CI",
-                "- **Releases**: Add deploy key ([#19](https://github.com/Artic0din/Auger-Tizen/pull/19), [`aaaaaaaa`](https://github.com/Artic0din/Auger-Tizen/commit/aaaaaaaa))",
+                "- **Releases**: Add deploy key ([#19](https://github.com/LiamKenyon/Sauger-Tizen/pull/19), [`aaaaaaaa`](https://github.com/LiamKenyon/Sauger-Tizen/commit/aaaaaaaa))",
             ),
             (
                 "### Other Changes",
-                "- Update README.md ([`bbbbbbbb`](https://github.com/Artic0din/Auger-Tizen/commit/bbbbbbbb))",
+                "- Update README.md ([`bbbbbbbb`](https://github.com/LiamKenyon/Sauger-Tizen/commit/bbbbbbbb))",
             ),
         )
         for heading, bullets in expected_pairs:
@@ -381,7 +381,7 @@ class TechnicalChangelogTest(unittest.TestCase):
             rendered,
         )
         self.assertNotIn("### Features", rendered)
-        self.assertNotIn("Artic0din/Auger-Tizen", rendered)
+        self.assertNotIn("LiamKenyon/Sauger-Tizen", rendered)
 
 
 def user_notes(*commits, bodies=None):
@@ -1557,7 +1557,7 @@ class ReleaseWorkflowChangelogRangeTest(unittest.TestCase):
                 '  if [[ "${4:-}" == "--json" ]]; then jq -r "${7}" <<< "${RELEASE_JSON}"; fi\n'
                 "  exit 0\n"
                 "fi\n"
-                'if [[ "${1:-}" == "api" && "${2:-}" == repos/Artic0din/Auger-Tizen/pulls/* ]]; then\n'
+                'if [[ "${1:-}" == "api" && "${2:-}" == repos/LiamKenyon/Sauger-Tizen/pulls/* ]]; then\n'
                 '  printf "%s\\n" "$*" >> "${GH_API_LOG}"\n'
                 '  [[ "${3:-} ${4:-}" == "--jq .body // \\"\\"" && -f "${PR_BODIES}/${2##*/}.md" ]] || exit 1\n'
                 '  cat "${PR_BODIES}/${2##*/}.md"\n'
@@ -1586,7 +1586,7 @@ class ReleaseWorkflowChangelogRangeTest(unittest.TestCase):
                 "GIT_COMMITTER_NAME": "Test",
                 "GIT_COMMITTER_EMAIL": "test@example.com",
                 "GH_TOKEN": "test-token",
-                "GH_REPO": "Artic0din/Auger-Tizen",
+                "GH_REPO": "LiamKenyon/Sauger-Tizen",
                 "GH_LOG": str(gh_log),
                 "GH_API_LOG": str(gh_api_log),
                 "PR_BODIES": str(pr_bodies),
@@ -1702,8 +1702,8 @@ class ReleaseWorkflowChangelogRangeTest(unittest.TestCase):
             self.assertIn("::warning::Could not read PR #6", publish_run.stdout)
             self.assertEqual(
                 [
-                    'api repos/Artic0din/Auger-Tizen/pulls/5 --jq .body // ""',
-                    'api repos/Artic0din/Auger-Tizen/pulls/6 --jq .body // ""',
+                    'api repos/LiamKenyon/Sauger-Tizen/pulls/5 --jq .body // ""',
+                    'api repos/LiamKenyon/Sauger-Tizen/pulls/6 --jq .body // ""',
                 ],
                 gh_api_log.read_text(encoding="utf-8").splitlines(),
             )
@@ -1714,8 +1714,8 @@ class ReleaseWorkflowChangelogRangeTest(unittest.TestCase):
             self.assertNotIn("Sideload with Tizen Studio", notes_text)
             self.assertTrue(
                 notes_text.endswith(
-                    "\n\nFull technical details in [CHANGELOG.md](https://github.com/Artic0din/Auger-Tizen/blob/main/CHANGELOG.md). "
-                    "Need help? See [Reporting Bugs](https://github.com/Artic0din/Auger-Tizen/blob/main/docs/reporting-bugs.md).\n"
+                    "\n\nFull technical details in [CHANGELOG.md](https://github.com/LiamKenyon/Sauger-Tizen/blob/main/CHANGELOG.md). "
+                    "Need help? See [Reporting Bugs](https://github.com/LiamKenyon/Sauger-Tizen/blob/main/docs/reporting-bugs.md).\n"
                 ),
                 notes_text,
             )
@@ -1723,7 +1723,7 @@ class ReleaseWorkflowChangelogRangeTest(unittest.TestCase):
             # A retry keeps the date of the release already published, in the new and the legacy body format.
             for body, date in (
                 ("Released: 2026-03-04\n\n## New", "2026-03-04"),
-                ("# Updates - Auger v0.2.0 (2026-02-01)\n", "2026-02-01"),
+                ("# Updates - Sauger v0.2.0 (2026-02-01)\n", "2026-02-01"),
             ):
                 with self.subTest(body=body):
                     github_output.write_text("", encoding="utf-8")
@@ -1779,12 +1779,12 @@ class ReleaseWorkflowChangelogRangeTest(unittest.TestCase):
                 "PREVIOUS_SHA": outputs["previous_sha"],
                 "TARGET_SHA": target_sha,
                 "RELEASE_DATE": outputs["release_date"],
-                "GITHUB_REPOSITORY": "Artic0din/Auger-Tizen",
+                "GITHUB_REPOSITORY": "LiamKenyon/Sauger-Tizen",
                 "CHANGELOG_DEPLOY_KEY": "test-deploy-key",
                 # Route the job's SSH push to GitHub into the local bare origin.
                 "GIT_CONFIG_COUNT": "1",
                 "GIT_CONFIG_KEY_0": f"url.{origin}.insteadOf",
-                "GIT_CONFIG_VALUE_0": "git@github.com:Artic0din/Auger-Tizen.git",
+                "GIT_CONFIG_VALUE_0": "git@github.com:LiamKenyon/Sauger-Tizen.git",
             }
             changelog_run = subprocess.run(
                 ["bash", "-euo", "pipefail", "-c", changelog_script],
@@ -1798,11 +1798,11 @@ class ReleaseWorkflowChangelogRangeTest(unittest.TestCase):
             committed = git(origin, "show", "refs/heads/main:CHANGELOG.md")
             self.assertIn(f"## [0.2.0] - {outputs['release_date']}", committed)
             self.assertIn(
-                "### Features\n\n- **Playback**: Add chapters ([#5](https://github.com/Artic0din/Auger-Tizen/pull/5), [`",
+                "### Features\n\n- **Playback**: Add chapters ([#5](https://github.com/LiamKenyon/Sauger-Tizen/pull/5), [`",
                 committed,
             )
             self.assertIn(
-                "### Fixes\n\n- Stop a crash ([#6](https://github.com/Artic0din/Auger-Tizen/pull/6), [`",
+                "### Fixes\n\n- Stop a crash ([#6](https://github.com/LiamKenyon/Sauger-Tizen/pull/6), [`",
                 committed,
             )
             self.assertIn(
@@ -1917,7 +1917,7 @@ class ReleaseWorkflowChangelogRangeTest(unittest.TestCase):
                 cwd=work,
                 env={
                     **base_env,
-                    "GITHUB_REPOSITORY": "Artic0din/Auger-Tizen",
+                    "GITHUB_REPOSITORY": "LiamKenyon/Sauger-Tizen",
                     "TARGET_SHA": tip_sha,
                 },
                 capture_output=True,
@@ -1929,7 +1929,7 @@ class ReleaseWorkflowChangelogRangeTest(unittest.TestCase):
                 cwd=work,
                 env={
                     **base_env,
-                    "GITHUB_REPOSITORY": "Artic0din/Auger-Tizen",
+                    "GITHUB_REPOSITORY": "LiamKenyon/Sauger-Tizen",
                     "TARGET_SHA": tip_sha,
                     "TIP_RUN_STATE": "failure",
                 },
@@ -2003,7 +2003,7 @@ class ReleaseWorkflowChangelogRangeTest(unittest.TestCase):
                 'printf "%s\\n" "$*" >> "${TIZEN_LOG}"\n'
                 'if [[ "${1:-}" == "certificate" ]]; then\n'
                 '  out_dir="${!#}"\n'
-                '  printf "author" > "${out_dir}/auger-public.p12"\n'
+                '  printf "author" > "${out_dir}/sauger-public.p12"\n'
                 "fi\n",
                 encoding="utf-8",
             )
@@ -2039,7 +2039,7 @@ class ReleaseWorkflowChangelogRangeTest(unittest.TestCase):
                 "signing=public\n", github_output.read_text(encoding="utf-8")
             )
             self.assertEqual(
-                "TIZEN_SECURITY_PROFILE=auger-public\n",
+                "TIZEN_SECURITY_PROFILE=sauger-public\n",
                 github_env.read_text(encoding="utf-8"),
             )
             profiles_path = runner_temp / "tizen-signing/profiles.xml"

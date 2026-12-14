@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { ScreenLog } from "../../src/screenLog.ts";
 
 function setup(saved?: string) {
-    const store = new Map<string, string>(saved === undefined ? [] : [["auger.screenLog", saved]]);
+    const store = new Map<string, string>(saved === undefined ? [] : [["sauger.screenLog", saved]]);
     const drawn: (string | undefined)[] = [];
     const log = new ScreenLog(text => { drawn.push(text); });
     log.attach({ getItem: key => store.get(key) ?? null, setItem: (key, value) => { store.set(key, value); }, removeItem: key => { store.delete(key); } }, "1.0.0");
@@ -21,10 +21,10 @@ test("the on-screen log is off by default and then draws nothing and returns the
 test("switching the log on is saved, and switching it off removes the box", () => {
     const { log, store, drawn } = setup();
     log.setEnabled(true);
-    assert.equal(store.get("auger.screenLog"), "1");
+    assert.equal(store.get("sauger.screenLog"), "1");
     assert.match(drawn.at(-1) ?? "", /log switched on/);
     log.setEnabled(false);
-    assert.equal(store.has("auger.screenLog"), false);
+    assert.equal(store.has("sauger.screenLog"), false);
     assert.equal(drawn.at(-1), undefined);
     assert.equal(setup("1").log.enabled, true);
 });

@@ -92,7 +92,7 @@ function parseObject(text) {
 /** Reads `{ version, state }` from an issue body: `inc1` for incident issues, `legacy` for unversioned states. */
 export function decodeEmbeddedState(issueBody) {
   if (typeof issueBody !== "string") return undefined;
-  const match = /<!--\s*auger-state:(?:(inc1):)?([A-Za-z0-9+/=]+)\s*-->/.exec(issueBody);
+  const match = /<!--\s*sauger-state:(?:(inc1):)?([A-Za-z0-9+/=]+)\s*-->/.exec(issueBody);
   if (!match?.[2]) return undefined;
   const state = parseObject(decodeBase64(match[2]));
   return state === undefined ? undefined : { version: match[1] === "inc1" ? "inc1" : "legacy", state };
@@ -343,7 +343,7 @@ function deviceRows(record) {
   const deviceLine = [record.tv, record.fw ? `Firmware ${record.fw}` : undefined, record.os, record.ua, record.scr].filter(Boolean).join(", ");
   return [
     ["TV", deviceLine],
-    ["Auger version", record.app],
+    ["Sauger version", record.app],
     ...(record.srv ? [["Silo server", record.srv]] : []),
     ...(typeof record.hdr === "boolean" ? [["HDR TV support", yesNo(record.hdr)]] : []),
     ...(record.mem ? [["JS heap", record.mem]] : []),
@@ -369,10 +369,10 @@ function incidentBody(record, hash) {
   lines.push(...mediaSection(record));
   if (record.log) lines.push("", "### Recent Events (Redacted)", "", "```text", ...record.log, "```");
   return finish(lines, record, [
-    marker("auger-group", `inc1:${record.groupId}`),
-    ...(record.equivalent ? [marker("auger-fp", record.equivalent.fingerprint)] : []),
-    marker("auger-hash", hash),
-    marker("auger-state", `inc1:${encodeBase64(JSON.stringify(incidentStableState(record)))}`),
+    marker("sauger-group", `inc1:${record.groupId}`),
+    ...(record.equivalent ? [marker("sauger-fp", record.equivalent.fingerprint)] : []),
+    marker("sauger-hash", hash),
+    marker("sauger-state", `inc1:${encodeBase64(JSON.stringify(incidentStableState(record)))}`),
   ]);
 }
 
@@ -395,10 +395,10 @@ function legacyBody(record, hash) {
   lines.push(...mediaSection(record));
   return finish(lines, record, [
     ...(record.navGroupId
-      ? [marker("auger-group", `nav1:${record.navGroupId}`)]
-      : record.observedGroupId ? [marker("auger-group", `obs1:${record.observedGroupId}`)] : [marker("auger-fp", record.legacyFingerprint)]),
-    marker("auger-hash", hash),
-    marker("auger-state", encodeBase64(JSON.stringify(stableState(record)))),
+      ? [marker("sauger-group", `nav1:${record.navGroupId}`)]
+      : record.observedGroupId ? [marker("sauger-group", `obs1:${record.observedGroupId}`)] : [marker("sauger-fp", record.legacyFingerprint)]),
+    marker("sauger-hash", hash),
+    marker("sauger-state", encodeBase64(JSON.stringify(stableState(record)))),
   ]);
 }
 
@@ -564,10 +564,10 @@ function incidentFollowUp(previous, record, hash) {
   const lines = followUpHeader(record);
   if (typeof inc.pl === "object" && inc.pl.at !== undefined) lines.push(`- **Position at failure:** ${clockText(inc.pl.at)}`);
   if (previous?.version !== "inc1") {
-    lines.push("- **Report type:** Incident record from a current Auger client", "", ...table(incidentRows(record, inc)));
+    lines.push("- **Report type:** Incident record from a current Sauger client", "", ...table(incidentRows(record, inc)));
     lines.push(...sections);
     if (inc.t?.length > 0) lines.push("", ...inc.t.map(stepLine));
-    lines.push("", marker("auger-hash", hash));
+    lines.push("", marker("sauger-hash", hash));
     return lines.join("\n");
   }
   const before = previous.state.inc ?? {};
@@ -583,7 +583,7 @@ function incidentFollowUp(previous, record, hash) {
   if (changed.length > 0) lines.push("", "**Changed vs. initial report:**", ...changed);
   lines.push(...sections);
   if (newSteps.length > 0) lines.push("", "**New events:**", ...newSteps.map(stepLine));
-  lines.push("", marker("auger-hash", hash));
+  lines.push("", marker("sauger-hash", hash));
   return lines.join("\n");
 }
 
@@ -608,6 +608,6 @@ function legacyFollowUp(previous, record, hash) {
   if (changed.length > 0) lines.push("", "**Changed vs. initial report:**", ...changed);
   lines.push(...sections);
   if (newLogs.length > 0) lines.push("", "**New log lines:**", "```text", ...newLogs, "```");
-  lines.push("", marker("auger-hash", hash));
+  lines.push("", marker("sauger-hash", hash));
   return lines.join("\n");
 }

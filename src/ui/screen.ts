@@ -39,24 +39,24 @@ export interface Screen {
     readonly dispose?: () => void;
 }
 
-/** The Auger lockup every sign-in and profile screen shows above its content. */
-function augerWordmark(): HTMLElement {
+/** The Sauger lockup every sign-in and profile screen shows above its content. */
+function saugerWordmark(): HTMLElement {
     const wordmark = el("img", "signin-wordmark");
-    wordmark.src = "img/auger-wordmark.png";
-    wordmark.alt = "Auger";
+    wordmark.src = "img/sauger-wordmark.png";
+    wordmark.alt = "Sauger";
     return wordmark;
 }
 
-/** Decorative Auger wordmark shown on full-screen loading views. */
-export function loadingWordmark(className = "auger-loading-wordmark"): HTMLImageElement {
+/** Decorative Sauger wordmark shown on full-screen loading views. */
+export function loadingWordmark(className = "sauger-loading-wordmark"): HTMLImageElement {
     const wordmark = el("img", className);
-    wordmark.src = "img/auger-wordmark.png";
+    wordmark.src = "img/sauger-wordmark.png";
     wordmark.alt = "";
     wordmark.setAttribute("aria-hidden", "true");
     return wordmark;
 }
 
-/** Decorative activity spinner paired with Auger loading wordmarks. */
+/** Decorative activity spinner paired with Sauger loading wordmarks. */
 export function loadingSpinner(): HTMLSpanElement {
     const spinner = el("span", "marquee-spinner");
     spinner.setAttribute("aria-hidden", "true");
@@ -71,7 +71,7 @@ export function syncStartupSplash(splash: HTMLElement): void {
 
 /** Full-screen branded startup splash shown before the first interactive screen mounts. */
 export function startupSplash(): HTMLElement {
-    const splash = el("div", "auger-startup-splash");
+    const splash = el("div", "sauger-startup-splash");
     splash.tabIndex = 0;
     splash.setAttribute("role", "status");
     syncStartupSplash(splash);
@@ -86,7 +86,7 @@ export class ScreenHost {
     private readonly behind: HTMLElement | undefined;
     private current: Screen | undefined;
 
-    constructor(root: HTMLElement, wordmark: () => HTMLElement = augerWordmark, behind?: HTMLElement) {
+    constructor(root: HTMLElement, wordmark: () => HTMLElement = saugerWordmark, behind?: HTMLElement) {
         this.root = root;
         this.wordmark = wordmark;
         this.behind = behind;

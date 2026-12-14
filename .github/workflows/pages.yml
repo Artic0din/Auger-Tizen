@@ -1,4 +1,4 @@
-name: Deploy Diagnostics Helper
+name: Deploy Website
 
 on:
   push:

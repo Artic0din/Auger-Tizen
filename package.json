@@ -1,5 +1,5 @@
 {
-  "name": "auger",
+  "name": "sauger",
   "private": true,
   "type": "module",
   "description": "Third-party Silo client for Samsung Tizen TVs",

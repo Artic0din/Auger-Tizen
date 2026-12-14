@@ -26,16 +26,16 @@ import { browserNavigationEnvironment, NAV_SAMPLING_KEY, type NavigationEnvironm
 import { bufferingPayload, type DiagnosticsBufferingPayload } from "./diagnosticsBuffering.ts";
 import type { BufferingEvidenceTrace } from "./player/bufferingEvidence.ts";
 
-export const DIAGNOSTICS_REPORT_URL = "https://artic0din.github.io/Auger-Tizen/report/";
-export const DIAGNOSTICS_RELAY_URL = "https://auger-diagnostics.plaintextlab.com/report";
-export const GITHUB_BUG_REPORT_URL = "https://github.com/Artic0din/Auger-Tizen/issues/new";
+export const DIAGNOSTICS_REPORT_URL = "https://sauger.dev/report/";
+export const DIAGNOSTICS_RELAY_URL = "https://diagnostics.sauger.dev/report";
+export const GITHUB_BUG_REPORT_URL = "https://github.com/LiamKenyon/Sauger-Tizen/issues/new";
 
 const MAX_EVENTS = 12;
 const MAX_EVENT_TEXT = 96;
 const MAX_URL_LENGTH = 960;
 const SEND_TIMEOUT_MS = 15000;
-const AUTO_REPORT_KEY = "auger.diagnostics.autoReport";
-const AUTO_SENT_KEY = "auger.diagnostics.autoSent";
+const AUTO_REPORT_KEY = "sauger.diagnostics.autoReport";
+const AUTO_SENT_KEY = "sauger.diagnostics.autoSent";
 const MAX_AUTO_SENT_ENTRIES = 24;
 export const AUTO_REPORT_COOLDOWN_MS = 15 * 60 * 1000;
 
@@ -529,7 +529,7 @@ export function diagnosticsFingerprint(snapshot: DiagnosticsSnapshot, category?:
     return fnv1aHex(key);
 }
 
-/** Sends a redacted v1 diagnostics payload to the Auger Cloudflare Worker relay, which deduplicates and files a GitHub issue. */
+/** Sends a redacted v1 diagnostics payload to the Sauger Cloudflare Worker relay, which deduplicates and files a GitHub issue. */
 export async function sendDiagnosticsReport(
     snapshot: DiagnosticsSnapshot,
     fetchFn: DiagnosticsFetch,
@@ -818,12 +818,12 @@ export function formatDiscordDiagnostics(payload: DiagnosticsPayloadV1): string 
     const playback = formatPlaybackDetails(payload);
     const notes = formatTechnicalNotes(payload);
     const lines = [
-        "**Auger Bug Report**",
+        "**Sauger Bug Report**",
         "What happened: ",
         "Steps to reproduce: ",
         "",
         `TV: ${formatDeviceDetails(payload)}`,
-        `Auger: ${payload.app}`,
+        `Sauger: ${payload.app}`,
         ...(payload.srv === undefined ? [] : [`Silo Server: ${payload.srv}`]),
         ...(playback === "" ? [] : ["", "**Last Playback**", playback]),
         ...(notes === "" ? [] : ["", "**Diagnostics**", notes]),

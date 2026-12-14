@@ -706,7 +706,7 @@ test("bare docs/*.md paths in src/ and test/ TypeScript must exist in this repos
     assert.deepEqual(
         missing,
         [],
-        "bare docs/*.md citations must resolve to a real Markdown file under the Auger tree; delete the citation or point at a real local doc (URLs and cross-repo docs are not bare docs/ paths)",
+        "bare docs/*.md citations must resolve to a real Markdown file under the Sauger tree; delete the citation or point at a real local doc (URLs and cross-repo docs are not bare docs/ paths)",
     );
 });
 

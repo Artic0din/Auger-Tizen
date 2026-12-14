@@ -32,7 +32,7 @@ export interface SessionCoreDeps {
     /** e.g. webapis.productinfo.getRealModel(); shown to the approver and in session lists. */
     readonly deviceName: string;
     readonly devicePlatform: string;
-    /** Sent as X-Silo-Client; defaults to "Auger". */
+    /** Sent as X-Silo-Client; defaults to "Sauger". */
     readonly clientName?: string;
     /** The package's marketing version, sent as X-Silo-Client-Version. */
     readonly clientVersion?: string;

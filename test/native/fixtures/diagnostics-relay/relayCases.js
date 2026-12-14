@@ -107,8 +107,8 @@ const PLAYBACK_CASES = [
         "| HDR panel capability | HDR10 yes, HLG yes, Dolby Vision no |",
         "1. Playback capabilities · ok",
         "3. Playback start request · end · terminal",
-        `<!-- auger-group:inc1:${incidentGroupId(APP, TV, sessionExpiredAtStart)} -->`,
-        `<!-- auger-fp:${deployedLegacyFingerprint(APP, TV, "terminal: session_expired")} -->`,
+        `<!-- sauger-group:inc1:${incidentGroupId(APP, TV, sessionExpiredAtStart)} -->`,
+        `<!-- sauger-fp:${deployedLegacyFingerprint(APP, TV, "terminal: session_expired")} -->`,
       ]) includes(body, row, "#868 body");
       check(!/HTTP [1-5]\d\d/.test(body), "no HTTP status may be invented");
       check(!/sign-in/i.test(body) && !/sign-in/i.test(issue.body.title), "session_expired must not claim a sign-in failure");
@@ -283,7 +283,7 @@ const PLAYBACK_CASES = [
       const titles = manual.created().map((call) => call.body.title);
       equal(titles[0], "Player could not prepare the stream: PLAYER_ERROR_CONNECTION_FAILED, then recovered", "recovered title");
       equal(titles[1], "Playback start refused: selected version unavailable", "refusal title");
-      equal(titles[2], "Playback stopped when Auger was backgrounded", "interrupted title");
+      equal(titles[2], "Playback stopped when Sauger was backgrounded", "interrupted title");
       equal(titles[3], "Playback progress report failed: network unreachable", "network title");
       includes(manual.created()[0].body.body, "| Outcome | Recovered |", "recovered outcome row");
       includes(manual.created()[0].body.body, "| Final stage | Recovered |", "no final failure for a recovery");
@@ -348,7 +348,7 @@ const PLAYBACK_CASES = [
       equal(raw.title, "Viewer reported a navigation problem", "unknown screen falls back to the category");
       includes(home.body, "| Screen before Settings | Home |", "screen row");
       includes(home.body, "| Report type | Viewer-observed symptom (no failure detected) |", "report type");
-      includes(home.body, "<!-- auger-group:obs1:", "observed marker");
+      includes(home.body, "<!-- sauger-group:obs1:", "observed marker");
       assertNoSensitive(gh, "observed outbound");
     },
   },
@@ -536,7 +536,7 @@ const PLAYBACK_CASES = [
         "Tizen 9.0",
         "| JS heap | 48 / 96 MB (limit 512 MB) |",
         ...legacy.log,
-        `<!-- auger-fp:${deployedLegacyFingerprint("0.4.0", TV, "playback_failed:PLAYER_ERROR_NOT_SUPPORTED_FORMAT")} -->`,
+        `<!-- sauger-fp:${deployedLegacyFingerprint("0.4.0", TV, "playback_failed:PLAYER_ERROR_NOT_SUPPORTED_FORMAT")} -->`,
       ]) includes(issue.body, fragment, "legacy body");
       check(issue.body.indexOf("### Recent Events") < issue.body.indexOf("### Device"), "events before device context");
       const insufficient = fakeGitHub();
@@ -565,7 +565,7 @@ const PLAYBACK_CASES = [
       const seeded = {
         number: 500,
         title: "Maintainer-edited title for an S95C playback failure",
-        body: `## Diagnostics Report (Sent from Auger TV)\n\n<!-- auger-fp:${deployedLegacyFingerprint("0.4.0", TV, signature)} -->\n<!-- auger-hash:00000000 -->\n<!-- auger-state:${encodeState(oldState)} -->`,
+        body: `## Diagnostics Report (Sent from Sauger TV)\n\n<!-- sauger-fp:${deployedLegacyFingerprint("0.4.0", TV, signature)} -->\n<!-- sauger-hash:00000000 -->\n<!-- sauger-state:${encodeState(oldState)} -->`,
       };
       const gh = fakeGitHub([seeded]);
       const result = await send(handleRequest, gh, { v: 1, app: "0.4.0", tv: TV, cat: "playback", fw: "1650", play: { m: "Direct play · MKV", e: signature } });
@@ -584,14 +584,14 @@ const PLAYBACK_CASES = [
     name: "an incident reuses a legacy issue only when that issue's recorded evidence identifies the same failure",
     async run(handleRequest) {
       const terminalFp = deployedLegacyFingerprint(APP, TV, "terminal: session_expired");
-      const seed = (number, state, fp = terminalFp) => ({ number, title: `legacy ${number}`, body: `<!-- auger-fp:${fp} -->\n<!-- auger-state:${encodeState(state)} -->` });
+      const seed = (number, state, fp = terminalFp) => ({ number, title: `legacy ${number}`, body: `<!-- sauger-fp:${fp} -->\n<!-- sauger-state:${encodeState(state)} -->` });
 
       const clean = fakeGitHub([seed(600, { e: "terminal: session_expired", log: ["[app] error TypeError"] })]);
       const reused = await send(handleRequest, clean, report(sessionExpiredAtStart, "auto"));
       equal(reused.json.status, "updated", "unambiguous legacy evidence reused");
       equal(reused.json.issueNumber, 600, "legacy issue");
       includes(clean.comments()[0].body.body, "| First failure code | session_expired |", "incident evidence in comment");
-      includes(clean.comments()[0].body.body, "Incident record from a current Auger client", "format noted");
+      includes(clean.comments()[0].body.body, "Incident record from a current Sauger client", "format noted");
 
       const replanned = fakeGitHub([seed(601, { e: "terminal: session_expired", log: ["[playback] plan Direct play · MKV (Original HTTP)"] })]);
       equal((await send(handleRequest, replanned, report(sessionExpiredAtStart, "auto"))).status, 201, "legacy evidence of a running stream is ambiguous");
@@ -610,7 +610,7 @@ const PLAYBACK_CASES = [
         check(!JSON.stringify(destination.created()).includes("Direktwiedergabe"), "localized text stays private");
       }
 
-      const missingState = fakeGitHub([{ number: 602, title: "legacy", body: `<!-- auger-fp:${terminalFp} -->` }]);
+      const missingState = fakeGitHub([{ number: 602, title: "legacy", body: `<!-- sauger-fp:${terminalFp} -->` }]);
       equal((await send(handleRequest, missingState, report(sessionExpiredAtStart, "auto"))).status, 201, "legacy issue without evidence is ambiguous");
 
       const generic = fakeGitHub([seed(603, { e: "playback_failed" }, deployedLegacyFingerprint(APP, TV, "playback_failed"))]);
@@ -687,16 +687,16 @@ const PLAYBACK_CASES = [
     name: "collision guard: a marker hit whose embedded evidence names a different failure is not reused",
     async run(handleRequest) {
       const key = ["playback", "start_playback", "start", "session_expired"];
-      const groupMarker = `<!-- auger-group:inc1:${incidentGroupId(APP, TV, sessionExpiredAtStart)} -->`;
+      const groupMarker = `<!-- sauger-group:inc1:${incidentGroupId(APP, TV, sessionExpiredAtStart)} -->`;
       const guard = fnv(["guard", APP, TV, ...key].join("\n"));
-      const collided = fakeGitHub([{ number: 700, title: "other", body: `${groupMarker}\n<!-- auger-state:inc1:${encodeState({ gk: "00000000" })} -->` }]);
+      const collided = fakeGitHub([{ number: 700, title: "other", body: `${groupMarker}\n<!-- sauger-state:inc1:${encodeState({ gk: "00000000" })} -->` }]);
       equal((await send(handleRequest, collided, report(sessionExpiredAtStart, "auto"))).status, 201, "incident collision files separately");
 
-      const same = fakeGitHub([{ number: 701, title: "same", body: `${groupMarker}\n<!-- auger-state:inc1:${encodeState({ gk: guard })} -->` }]);
+      const same = fakeGitHub([{ number: 701, title: "same", body: `${groupMarker}\n<!-- sauger-state:inc1:${encodeState({ gk: guard })} -->` }]);
       equal((await send(handleRequest, same, report(sessionExpiredAtStart, "auto"))).json.issueNumber, 701, "verified incident marker reused");
 
       const legacyFp = deployedLegacyFingerprint("0.4.0", TV, "network");
-      const legacyCollision = fakeGitHub([{ number: 702, title: "legacy", body: `<!-- auger-fp:${legacyFp} -->\n<!-- auger-state:${encodeState({ e: "playback_failed" })} -->` }]);
+      const legacyCollision = fakeGitHub([{ number: 702, title: "legacy", body: `<!-- sauger-fp:${legacyFp} -->\n<!-- sauger-state:${encodeState({ e: "playback_failed" })} -->` }]);
       equal((await send(handleRequest, legacyCollision, { v: 1, app: "0.4.0", tv: TV, play: { e: "network" } })).status, 201, "legacy collision files separately");
     },
   },

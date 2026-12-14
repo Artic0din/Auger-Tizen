@@ -434,7 +434,7 @@ test("invalid and foreign invitation links get Apple's rejection text and valid 
         );
         assert.deepEqual(fake.joinedTokens, []);
 
-        await tv.page.locator('[data-focus="code"]').fill("auger://watch-party?server=https%3A%2F%2Fsilo.example.test&token=tok-app");
+        await tv.page.locator('[data-focus="code"]').fill("sauger://watch-party?server=https%3A%2F%2Fsilo.example.test&token=tok-app");
         await button(tv, "join").click();
         await tv.page.locator('.browse[data-view="watchParty:lobby"]').waitFor();
         assert.deepEqual(fake.joinedTokens, ["tok-app"]);

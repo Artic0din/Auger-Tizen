@@ -39,7 +39,7 @@ const SERVER_KEY_PREFIXES: readonly string[] = ["home.section.", "error."];
 export const PLATFORM_EXCEPTIONS: readonly string[] = ["settings.skipIntervals.footerVideo"];
 
 /**
- * The keys whose text names the TV app. silo-translations names Silo's own app Silo, so the sync substitutes Auger in every
+ * The keys whose text names the TV app. silo-translations names Silo's own app Silo, so the sync substitutes Sauger in every
  * language. Text about the server (Silo server, its address, its errors, the Silo account) keeps Silo.
  */
 export const APP_NAME_KEYS: readonly string[] = [
@@ -52,13 +52,13 @@ export const APP_NAME_KEYS: readonly string[] = [
 ];
 // Plain text, not a word match: a translation can inflect the name ("Silos", "Silo'nun"), so the stem is substituted.
 const UPSTREAM_APP_NAME = /Silo/g;
-const APP_NAME = "Auger";
+const APP_NAME = "Sauger";
 
 // Whole words: "Silo accounts for" or "Silo servers" as verbs are the app.
 const SERVER_NAME = /\bSilo(?:['’]s)?[\s-]+(?:server|account)\b/i;
 
 /**
- * The messages with the app named Auger in each app-name key. In English (`requireName`), a listed key that is missing, no longer says
+ * The messages with the app named Sauger in each app-name key. In English (`requireName`), a listed key that is missing, no longer says
  * Silo, or names the Silo server or account stops the sync, so the string is reviewed; a translation may leave the name out (Italian's
  * connection-lost line, Polish's profile error).
  */

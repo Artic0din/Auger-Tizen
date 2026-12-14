@@ -12,7 +12,7 @@ export function mountExitDialog(root: HTMLElement, exit: () => void, closed: () 
     overlay.setAttribute("aria-modal", "true");
     overlay.setAttribute("aria-labelledby", "exit-title");
     const panel = el("div", "app-exit-panel");
-    const title = el("h1", "signin-title", "Exit Auger?");
+    const title = el("h1", "signin-title", "Exit Sauger?");
     title.id = "exit-title";
     const status = el("p", "signin-text signin-error");
     status.setAttribute("role", "alert");
@@ -41,7 +41,7 @@ export function mountExitDialog(root: HTMLElement, exit: () => void, closed: () 
             exit();
             destroy();
         } catch {
-            status.textContent = "Could not exit Auger.";
+            status.textContent = "Could not exit Sauger.";
         }
     };
     const yes = button("exit", "Exit", confirm);

@@ -1,5 +1,5 @@
 // Full-screen playback: the AVPlay surface plus a readable overlay for loading, progress and
-// errors. Opening is the Auger wordmark and spinner on black. Remote matches the Apple TV transport: Left/Right
+// errors. Opening is the Sauger wordmark and spinner on black. Remote matches the Apple TV transport: Left/Right
 // step the profile skip interval, Select enters timeline scrub, Select again commits or
 // resumes, Menu cancels, and a held arrow auto-seeks. Down from the scrubber focuses
 // Play/Pause and Up returns. Up from hidden controls reveals that transport on the scrubber;
@@ -83,7 +83,7 @@ export function errorText(error: PlaybackError, retryable = true): string {
         case "revoked":
             return translate("error.invalid_token");
         case "backgrounded":
-            return "Playback stopped when you left Auger. Go back and select the title to play again.";
+            return "Playback stopped when you left Sauger. Go back and select the title to play again.";
         case "server": {
             const reason = error.reason;
             if (reason === undefined) return translate(retryable ? "player.error.couldNotStartRetry" : "player.error.couldNotStart");

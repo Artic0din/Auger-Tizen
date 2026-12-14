@@ -5209,7 +5209,7 @@ test("a newly mounted controller also waits for the previous controller's pendin
 });
 
 // PlayerViewModel's start failure (silo-apple main 449ba476, PlayerViewModel.swift:6866-6877) shows the error's own description,
-// which APIv2Client words from a problem's detail, else its title (#760). Auger keeps only the status and problem type: the
+// which APIv2Client words from a problem's detail, else its title (#760). Sauger keeps only the status and problem type: the
 // server's free text can carry private values onto a shared living-room screen (#887).
 test("a refused start keeps its status and problem type for the error page, never the server's text", async () => {
     const detailed = await rig();
@@ -6616,7 +6616,7 @@ test("an HLS playlist that needs variable substitution is refused before AVPlay 
         const view = last(r.views);
         assert.equal(view.phase === "error" && view.error.kind, "playback_failed");
         assert.equal(ops(r.h).at(-1), "DELETE /playback/S1", "the session is stopped");
-        assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [["Auger playback: the HLS playlist uses #EXT-X-DEFINE, which AVPlay cannot read (delivery server_transcode_hls)"]]);
+        assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [["Sauger playback: the HLS playlist uses #EXT-X-DEFINE, which AVPlay cannot read (delivery server_transcode_hls)"]]);
         assert.equal(r.h.clock.scheduled, 0);
         r.controller.dismissError();
         assert.deepEqual(r.exits, ["error:playback_failed"]);
@@ -7688,7 +7688,7 @@ test("transient setDisplayRect refusal during suspendedReady resume keeps playin
     r.controller.destroy();
 });
 
-test("every request from a connected session names Auger and the app version the playback context reports (#1063)", async () => {
+test("every request from a connected session names Sauger and the app version the playback context reports (#1063)", async () => {
     const h = await connected({ clock: new ManualClock(), clientVersion: "0.26.3" });
     await signIn(h);
     const owner = (await h.core.profiles.list()).find((profile) => profile.id === "p-owner");
@@ -7709,7 +7709,7 @@ test("every request from a connected session names Auger and the app version the
     assert.match(JSON.stringify(start.body?.client_playback_context), /"app_version":"0\.26\.3"/);
     assert.ok(h.fake.requests.some((request) => request.path === "/system/info"), "discovery is covered");
     for (const request of h.fake.requests) {
-        assert.equal(request.headers["x-silo-client"], "Auger", `${request.method} ${request.path}`);
+        assert.equal(request.headers["x-silo-client"], "Sauger", `${request.method} ${request.path}`);
         assert.equal(request.headers["x-silo-client-version"], "0.26.3", `${request.method} ${request.path}`);
     }
     controller.destroy();

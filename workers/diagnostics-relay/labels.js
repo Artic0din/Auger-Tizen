@@ -96,7 +96,7 @@ const CODE_PHRASES = {
   avplay_startup_timeout: "AVPlay start timed out",
   startup_timeout: "start timed out",
   terminal_error: "server refused playback",
-  client_upgrade_required: "Auger update required",
+  client_upgrade_required: "Sauger update required",
   server_error: "server error",
   installation_changed: "server installation changed",
   revoked: "device access revoked",
@@ -107,14 +107,14 @@ const CODE_PHRASES = {
 };
 
 export const SUBTITLE_DRAWER_LABELS = {
-  overlay: "Auger caption overlay",
+  overlay: "Sauger caption overlay",
   avplay: "AVPlay (TV player)",
   burn_in: "Burned into the video by the server",
   none: "Not shown",
 };
 
 export const CAPTION_LOAD_LABELS = {
-  not_needed: "Not needed (no subtitle file drawn by Auger)",
+  not_needed: "Not needed (no subtitle file drawn by Sauger)",
   loading: "Loading",
   loaded: "Loaded",
   failed: "Failed",

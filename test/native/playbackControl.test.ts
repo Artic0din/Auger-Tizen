@@ -227,7 +227,7 @@ test("playback control contract decoders validate capabilities, ticket, handshak
     assert.deepEqual(handshake.protocols, [PLAYBACK_CONTROL_SOCKET_PROTOCOL, `silo.ticket.${TICKET_VALUE}`]);
     assert.throws(() => playbackControlSocketHandshake("https://silo.example/api/v2?token=x", "sess-1", ticket), RangeError);
 
-    const hello = JSON.parse(encodePlaybackControlHello("s1", "Auger-Tizen", "0.27.0")) as Record<string, unknown>;
+    const hello = JSON.parse(encodePlaybackControlHello("s1", "Sauger-Tizen", "0.27.0")) as Record<string, unknown>;
     assert.equal(hello.type, "hello");
     assert.equal(hello.session_id, "s1");
     assert.deepEqual((hello.capabilities as { commands: string[] }).commands, [...SUPPORTED_PLAYBACK_CONTROL_COMMANDS]);
@@ -525,7 +525,7 @@ test("PlaybackControlSocket handles capabilities unavailable, close codes 4001-4
     const endedReasons: string[] = [];
     const control = new PlaybackControlSocket({
         session: h.core.session,
-        client: { name: "Auger-Tizen", version: "0.27.0" },
+        client: { name: "Sauger-Tizen", version: "0.27.0" },
         clock,
         socket: (url, protocols) => {
             const ws = new FakeControlSocket(url, protocols);
@@ -874,7 +874,7 @@ test("out-of-window remote seek waits for reanchor playback start and rejects wh
     const epochSockets: FakeControlSocket[] = [];
     const epochControl = new PlaybackControlSocket({
         session: epochRig.h.core.session,
-        client: { name: "Auger-Tizen", version: "0.1.0" },
+        client: { name: "Sauger-Tizen", version: "0.1.0" },
         clock: epochRig.h.clock,
         socket: (url, protocols) => {
             const s = new FakeControlSocket(url, protocols);

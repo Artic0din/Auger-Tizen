@@ -27,8 +27,8 @@ jq -e '
   .username == "GitHub Releases"
   and .allowed_mentions == {"parse": []}
   and (.embeds | length) == 1
-  and .embeds[0].title == "Auger 0.7.0"
-  and .embeds[0].url == "https://github.com/Artic0din/Auger-Tizen/releases/tag/v0.7.0"
+  and .embeds[0].title == "Sauger 0.7.0"
+  and .embeds[0].url == "https://github.com/LiamKenyon/Sauger-Tizen/releases/tag/v0.7.0"
   and .embeds[0].color == 13563
   and (.embeds[0].color | type) == "number"
   and .embeds[0].footer.text == "v0.7.0"

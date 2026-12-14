@@ -1,4 +1,4 @@
-# Auger for Samsung TV
+# Sauger for Samsung TV
 
 The Samsung TV client for a Silo media server.
 These are the words the app, its docs and its contributors use for the things a viewer meets.

@@ -6,7 +6,7 @@
     function show(text) {
         if (!document.body) return;
         var screen = document.getElementById("screen");
-        if (!box && screen && screen.firstElementChild && !document.querySelector(".auger-startup-splash")) return;
+        if (!box && screen && screen.firstElementChild && !document.querySelector(".sauger-startup-splash")) return;
         if (!box) {
             box = document.createElement("pre");
             var s = box.style;

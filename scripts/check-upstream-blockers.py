@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report whether the upstream work blocking Auger issues has landed.
+"""Report whether the upstream work blocking Sauger issues has landed.
 
 Usage: python3 scripts/check-upstream-blockers.py
 
@@ -67,7 +67,7 @@ def resolve_token():
 
 def fetch(path, raw=False):
     headers = {
-        "User-Agent": "auger-upstream-blockers",
+        "User-Agent": "sauger-upstream-blockers",
         "Accept": "application/vnd.github.raw"
         if raw
         else "application/vnd.github+json",

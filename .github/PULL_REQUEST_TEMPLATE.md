@@ -22,7 +22,7 @@ a reviewer would ask about it.
 ## Release Notes
 
 <!-- This section becomes this PR's entry in the GitHub Release notes (enforced by CI for
-feat, fix, perf, revert, and breaking PRs). Write for people using Auger on a Samsung TV:
+feat, fix, perf, revert, and breaking PRs). Write for people using Sauger on a Samsung TV:
 plain language, no internal symbols, no Apple TV / tvOS / silo-apple / "match Apple" phrasing,
 and no #123 issue or PR numbers. Explain what changed, why it matters, and where to find it
 or what to do next; for

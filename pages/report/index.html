@@ -4,17 +4,17 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none';" />
-  <title>Auger Diagnostics Report</title>
+  <title>Sauger Diagnostics Report</title>
   <style>
     :root {
       color-scheme: dark light;
-      --bg: #0f1115;
-      --surface: #181c23;
+      --bg: #101820;
+      --surface: #1d2836;
       --border: rgba(255, 255, 255, 0.12);
       --text: #f3f5f8;
       --muted: #9aa4b2;
-      --accent: #3b82f6;
-      --accent-hover: #2563eb;
+      --accent: #0034fb;
+      --accent-hover: #0029c8;
       --success: #16a34a;
       --secondary-bg: rgba(255, 255, 255, 0.08);
       --secondary-hover: rgba(255, 255, 255, 0.14);
@@ -152,7 +152,7 @@
 </head>
 <body>
   <main>
-    <h1>Auger Diagnostics Report</h1>
+    <h1>Sauger Diagnostics Report</h1>
     <p class="privacy">
       Decoded locally in your browser from the link fragment. Nothing on this page is sent to any server until you paste it into Discord or submit a GitHub issue yourself.
     </p>
@@ -160,13 +160,13 @@
     <section id="empty" class="empty" hidden>
       <p><strong>No diagnostics payload found in this link.</strong></p>
       <p>On your Samsung TV, open <strong>Settings &rarr; Diagnostics &rarr; Share Diagnostics</strong> and scan the QR code with your phone camera.</p>
-      <p><a href="https://github.com/Artic0din/Auger-Tizen/blob/main/docs/reporting-bugs.md">Read the Auger Bug Reporting Guide</a></p>
+      <p><a href="https://github.com/LiamKenyon/Sauger-Tizen/blob/main/docs/reporting-bugs.md">Read the Sauger Bug Reporting Guide</a></p>
     </section>
 
     <div id="content" hidden>
       <div class="actions">
         <button id="copy-discord" class="btn btn-primary" type="button">Copy for Discord</button>
-        <a id="open-github" class="btn btn-secondary" href="https://github.com/Artic0din/Auger-Tizen/issues/new?template=bug-report.yml" target="_blank" rel="noopener noreferrer">Open Pre-filled GitHub Bug Report</a>
+        <a id="open-github" class="btn btn-secondary" href="https://github.com/LiamKenyon/Sauger-Tizen/issues/new?template=bug-report.yml" target="_blank" rel="noopener noreferrer">Open Pre-filled GitHub Bug Report</a>
       </div>
 
       <section class="card">
@@ -193,7 +193,7 @@
 
   <script>
     (function () {
-      var ISSUE_BASE = "https://github.com/Artic0din/Auger-Tizen/issues/new";
+      var ISSUE_BASE = "https://github.com/LiamKenyon/Sauger-Tizen/issues/new";
 
       function decodeBase64Url(encoded) {
         if (!/^[A-Za-z0-9_-]+$/.test(encoded)) return null;
@@ -324,12 +324,12 @@
 
       function formatDiscord(p) {
         var lines = [
-          "**Auger Bug Report**",
+          "**Sauger Bug Report**",
           "What happened: ",
           "Steps to reproduce: ",
           "",
           "TV: " + formatDevice(p),
-          "Auger: " + p.app,
+          "Sauger: " + p.app,
         ];
         if (p.srv) lines.push("Silo Server: " + p.srv);
         var playback = formatPlayback(p);
@@ -380,7 +380,7 @@
       addRow(deviceList, "Tizen OS", payload.os);
       addRow(deviceList, "Web Engine", payload.ua);
       addRow(deviceList, "HDR Support", typeof payload.hdr === "boolean" ? (payload.hdr ? "Yes" : "No") : undefined);
-      addRow(deviceList, "Auger Version", payload.app);
+      addRow(deviceList, "Sauger Version", payload.app);
       addRow(deviceList, "Silo Server", payload.srv);
 
       if (payload.play) {

@@ -313,17 +313,17 @@ test("a playlist check reads only the head, stays on permitted origins and sends
     await assert.rejects(reader.playlistHeads("http://silo.example.test/api/v2/stream/s", new AbortController().signal), /Invalid playlist URL/);
 });
 
-test("device headers name the client as Auger and carry a clean, bounded app version (#1063)", () => {
+test("device headers name the client as Sauger and carry a clean, bounded app version (#1063)", () => {
     assert.deepEqual(deviceHeaders("abababab", "Living room TV", "tizen", "0.26.3"),
-        { id: "abababab", name: "Living room TV", platform: "tizen", clientName: "Auger", clientVersion: "0.26.3" });
-    assert.deepEqual(deviceHeaders("abababab", "Living room TV", "tizen"), { id: "abababab", name: "Living room TV", platform: "tizen", clientName: "Auger" });
+        { id: "abababab", name: "Living room TV", platform: "tizen", clientName: "Sauger", clientVersion: "0.26.3" });
+    assert.deepEqual(deviceHeaders("abababab", "Living room TV", "tizen"), { id: "abababab", name: "Living room TV", platform: "tizen", clientName: "Sauger" });
     assert.equal("clientVersion" in deviceHeaders("abababab", "TV", "tizen", " é\n "), false, "a blank version is left out, not sent empty");
-    const long = deviceHeaders("abababab", "TV", "tizen", ` 0.26.3é${"9".repeat(80)}`, `Au\nger${"x".repeat(200)}`);
+    const long = deviceHeaders("abababab", "TV", "tizen", ` 0.26.3é${"9".repeat(80)}`, `Sau\nger${"x".repeat(200)}`);
     assert.equal(long.clientVersion, `0.26.3${"9".repeat(58)}`);
-    assert.equal(long.clientName, `Auger${"x".repeat(123)}`);
-    assert.equal(deviceHeaders("abababab", "TV", "tizen", `0.26.3${" ".repeat(70)}x`, `Auger${" ".repeat(125)}x`).clientName, "Auger");
+    assert.equal(long.clientName, `Sauger${"x".repeat(122)}`);
+    assert.equal(deviceHeaders("abababab", "TV", "tizen", `0.26.3${" ".repeat(70)}x`, `Sauger${" ".repeat(125)}x`).clientName, "Sauger");
     assert.equal(deviceHeaders("abababab", "TV", "tizen", `0.26.3${" ".repeat(70)}x`).clientVersion, "0.26.3");
-    assert.equal(deviceHeaders("abababab", "TV", "tizen", "1", " é ").clientName, "Auger");
+    assert.equal(deviceHeaders("abababab", "TV", "tizen", "1", " é ").clientName, "Sauger");
 });
 
 for (const clientVersion of ["0.26.3", "", "   ", " é ", undefined]) test(`API requests ${clientVersion?.trim() && clientVersion !== " é " ? "send" : "leave out"} the client version header when it is ${clientVersion === undefined ? "absent" : JSON.stringify(clientVersion)} (#1063)`, async () => {
@@ -334,7 +334,7 @@ for (const clientVersion of ["0.26.3", "", "   ", " é ", undefined]) test(`API 
     assert.equal(fake.requests.length, 2);
     const expectedVersion = clientVersion === "0.26.3" ? "0.26.3" : undefined;
     for (const request of fake.requests) {
-        assert.equal(request.headers["x-silo-client"], "Auger");
+        assert.equal(request.headers["x-silo-client"], "Sauger");
         assert.equal(request.headers["x-silo-client-version"], expectedVersion);
         assert.equal(request.headers["x-silo-client-build"], undefined);
         assert.equal(request.headers["x-silo-client-channel"], undefined);
@@ -345,11 +345,11 @@ test("NativeHttp sanitizes and clamps direct DeviceHeaders client values (#1063)
     const { clock, fake, http } = setup();
     const dirty = new NativeHttp(http.base, {
         ...device,
-        clientName: ` Auger™${"x".repeat(200)}`,
+        clientName: ` Sauger™${"x".repeat(200)}`,
         clientVersion: ` 0.26.3™${"9".repeat(80)}`,
     }, fake.fetch, clock);
     await dirty.send(operations.systemInfo());
-    assert.equal(fake.requests[0]?.headers["x-silo-client"], `Auger${"x".repeat(123)}`);
+    assert.equal(fake.requests[0]?.headers["x-silo-client"], `Sauger${"x".repeat(122)}`);
     assert.equal(fake.requests[0]?.headers["x-silo-client-version"], `0.26.3${"9".repeat(58)}`);
 });
 
@@ -362,7 +362,7 @@ test("subtitle and playlist reads never carry client identity headers (#1063)", 
         sent.push(headers);
         return Promise.resolve(new Response("WEBVTT\n#EXTM3U\n", { status: 200 }));
     };
-    const reader = new NativeHttp(http.base, { ...device, clientName: "Auger", clientVersion: "0.26.3" }, record, clock);
+    const reader = new NativeHttp(http.base, { ...device, clientName: "Sauger", clientVersion: "0.26.3" }, record, clock);
     await reader.subtitleText(`${http.base.baseUrl}/api/v2/stream/s/subtitles/9.vtt`, new AbortController().signal);
     await reader.playlistHeads(`${http.base.baseUrl}/api/v2/stream/s?st=1`, new AbortController().signal);
     assert.equal(sent.length, 2);

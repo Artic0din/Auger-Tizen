@@ -244,7 +244,7 @@ test("domain-identity startPlayback with replayAfterRefresh:true is resent once 
     const body = {
         content_id: "movie:m0001",
         playback_attempt_id: "attempt-garden",
-        client: { name: "auger", version: "0.0.0" },
+        client: { name: "sauger", version: "0.0.0" },
     };
     await assert.rejects(
         h.core.session.call({ ...operations.startPlayback(body as never), profileScoped: true }),
@@ -744,7 +744,7 @@ test("aborting legacy migration avoids publishing a row and protects an immediat
     assert.equal(recovered.core.restore, "signed_in");
 });
 
-test("offline-restored sessions send Auger and the app version on verification and API calls (#1063)", async () => {
+test("offline-restored sessions send Sauger and the app version on verification and API calls (#1063)", async () => {
     const h = await connected({ clientVersion: "0.26.3" });
     await signIn(h);
     h.fake.requests.length = 0;
@@ -768,7 +768,7 @@ test("offline-restored sessions send Auger and the app version on verification a
     assert.ok(h.fake.requests.some((request) => request.path === "/system/info"), "deployment check ran");
     assert.ok(h.fake.requests.some((request) => request.path === "/profiles"), "authenticated call ran");
     for (const request of h.fake.requests) {
-        assert.equal(request.headers["x-silo-client"], "Auger", `${request.method} ${request.path}`);
+        assert.equal(request.headers["x-silo-client"], "Sauger", `${request.method} ${request.path}`);
         assert.equal(request.headers["x-silo-client-version"], "0.26.3", `${request.method} ${request.path}`);
     }
 });

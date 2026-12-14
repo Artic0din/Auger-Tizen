@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest an improvement to Auger (Samsung TV / Tizen)
+description: Suggest an improvement to Sauger (Samsung TV / Tizen)
 type: Feature
 body:
   - type: markdown
@@ -7,7 +7,7 @@ body:
       value: |
         A request is most useful when it explains the problem you hit, with a concrete example, rather than prescribing a solution. One request per issue.
 
-        Auger implements features that Silo's `/api/v2` API supports. Requests that need new server behavior belong in the upstream [silo-server](https://github.com/Silo-Server/silo-server/issues/new/choose) repository.
+        Sauger implements features that Silo's `/api/v2` API supports. Requests that need new server behavior belong in the upstream [silo-server](https://github.com/Silo-Server/silo-server/issues/new/choose) repository.
   - type: textarea
     id: problem
     attributes:

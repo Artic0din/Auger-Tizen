@@ -79,7 +79,7 @@ test("the package allows generated artwork and its own player without relaxing s
 test("build stamps staged config.xml and APP_VERSION from an exact release tag without dirtying app/config.xml", () => {
     const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
     const nodeModulesDir = dirname(dirname(dirname(fileURLToPath(import.meta.resolve("esbuild")))));
-    const workDir = mkdtempSync(join(tmpdir(), "auger-build-version-"));
+    const workDir = mkdtempSync(join(tmpdir(), "sauger-build-version-"));
     try {
         cpSync(join(repoRoot, "app"), join(workDir, "app"), { recursive: true });
         mkdirSync(join(workDir, "scripts"), { recursive: true });

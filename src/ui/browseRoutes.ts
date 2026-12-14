@@ -258,7 +258,7 @@ function browseLoadingView(name: string, title: string, texts: readonly string[]
     };
 }
 
-/** Apple tvOS HomeView, RecommendationsView, and PersonDetailView while initially loading: a clear page with decorative Auger branding that stays empty to screen readers. */
+/** Apple tvOS HomeView, RecommendationsView, and PersonDetailView while initially loading: a clear page with decorative Sauger branding that stays empty to screen readers. */
 export function pageLoadingView(name: string, label: string, back?: () => void): View {
     const page = el("div", "home-loading");
     page.tabIndex = 0;

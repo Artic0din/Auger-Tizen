@@ -107,12 +107,12 @@ export const MEDIA_CASES = [
         "| Audio output (planned by server) | aac · 2 ch |",
         "| Audio stream reported by AVPlay | eac3 · 6 ch |",
         "| Subtitle track | embedded · subrip · sidecar · nl |",
-        "| Subtitles drawn by | Auger caption overlay |",
+        "| Subtitles drawn by | Sauger caption overlay |",
         "| Subtitle file load | Failed |",
         "| Subtitle cues loaded | Not observed |",
         "| Requested switch | Subtitle · Succeeded |",
         "2. Subtitle file load · fail · caption_load_failed",
-        `<!-- auger-group:inc1:${incidentGroupId(APP, TV, captionLoadFailed)} -->`,
+        `<!-- sauger-group:inc1:${incidentGroupId(APP, TV, captionLoadFailed)} -->`,
       ]) includes(autoIssue.body, row, "caption body");
       check(autoIssue.body.indexOf("### Audio and subtitles") < autoIssue.body.indexOf("### Device"), "audio and subtitles render before device context");
       equal(autoIssue.type, "Bug", "issue type");
@@ -195,7 +195,7 @@ export const MEDIA_CASES = [
       for (const row of [
         "| Subtitle mode (planned) | off |",
         "| Subtitles drawn by | Not shown |",
-        "| Subtitle file load | Not needed (no subtitle file drawn by Auger) |",
+        "| Subtitle file load | Not needed (no subtitle file drawn by Sauger) |",
         "| Subtitle cues loaded | Not observed |",
         "| Subtitle delay (applied) | Not applied |",
         "| Audio output (planned by server) | Not stated in the plan |",

@@ -571,9 +571,9 @@ journey("Loading home holds focus on the blank page, and Up and Back reach the b
         await tv.eventually(async () => await tv.focused() === "loading", "blank Loading home owns focus");
         assert.equal(await tv.page.locator('[aria-label="Loading home"]').count(), 1);
         const loading = tv.page.locator('[data-view="home:loading"] .home-loading');
-        const wordmark = loading.locator("img.auger-loading-wordmark");
+        const wordmark = loading.locator("img.sauger-loading-wordmark");
         await wordmark.waitFor({ state: "visible" });
-        assert.equal(await wordmark.getAttribute("src"), "img/auger-wordmark.png");
+        assert.equal(await wordmark.getAttribute("src"), "img/sauger-wordmark.png");
         await tv.eventually(async () => await wordmark.evaluate(node => (node as HTMLImageElement).complete && (node as HTMLImageElement).naturalWidth > 0), "Home loading wordmark decoded");
         assert.equal(await loading.locator(".marquee-spinner").isVisible(), true);
         assert.equal(await loading.evaluate(node => (node as HTMLElement).innerText), "");
@@ -2683,14 +2683,14 @@ journey("failed detail lookup, episode series backfill, audiobook square cover, 
     await tv.page.evaluate(() => { window.browseHarness.allowAudiobooks = true; });
 } });
 
-journey("For You initial loading shows the Auger wordmark and spinner without exposing innerText (#992)", async tv => {
+journey("For You initial loading shows the Sauger wordmark and spinner without exposing innerText (#992)", async tv => {
     const held = tv.fake.hold("/recommendations/discover", true);
     await tv.page.locator('[data-focus="for_you"]').click();
     const loading = tv.page.locator('[data-view="for_you"] .home-loading');
     await loading.waitFor();
-    const wordmark = loading.locator("img.auger-loading-wordmark");
+    const wordmark = loading.locator("img.sauger-loading-wordmark");
     assert.equal(await wordmark.isVisible(), true);
-    assert.equal(await wordmark.getAttribute("src"), "img/auger-wordmark.png");
+    assert.equal(await wordmark.getAttribute("src"), "img/sauger-wordmark.png");
     await tv.eventually(async () => await wordmark.evaluate(node => (node as HTMLImageElement).complete && (node as HTMLImageElement).naturalWidth > 0), "For You loading wordmark decoded");
     assert.equal(await loading.locator(".marquee-spinner").isVisible(), true);
     assert.equal(await tv.page.locator(".browse > .skyline-content").evaluate(node => (node as HTMLElement).innerText), "");

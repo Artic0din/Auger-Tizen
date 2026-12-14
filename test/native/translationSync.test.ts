@@ -79,15 +79,15 @@ const APP_NAMING_KEYS = [
 /** An English catalog with every app-name key, each naming Silo once. */
 const englishNames = (): Record<string, string> => Object.fromEntries(APP_NAMING_KEYS.map(key => [key, `${key} by Silo`]));
 
-// silo-translations names Silo's own app Silo. The sync substitutes Auger in the keys that name the app, and leaves text about the
+// silo-translations names Silo's own app Silo. The sync substitutes Sauger in the keys that name the app, and leaves text about the
 // server alone (#802).
-test("a sync names the app Auger where a message names the app, and keeps Silo where it names the server (#802)", () => {
+test("a sync names the app Sauger where a message names the app, and keeps Silo where it names the server (#802)", () => {
     const branded = brandCatalog({ "search.initial": "Search Silo", "settings.general.pairingShared": "Silos menyer och Silo på andra", "server.address": "Your Silo server's address" });
-    assert.deepEqual(branded, { "search.initial": "Search Auger", "settings.general.pairingShared": "Augers menyer och Auger på andra", "server.address": "Your Silo server's address" });
+    assert.deepEqual(branded, { "search.initial": "Search Sauger", "settings.general.pairingShared": "Saugers menyer och Sauger på andra", "server.address": "Your Silo server's address" });
 });
 
-test("in English, Search Silo becomes Search Auger (#802)", () => {
-    assert.equal(brandCatalog({ ...englishNames(), "search.initial": "Search Silo" }, true)["search.initial"], "Search Auger");
+test("in English, Search Silo becomes Search Sauger (#802)", () => {
+    assert.equal(brandCatalog({ ...englishNames(), "search.initial": "Search Silo" }, true)["search.initial"], "Search Sauger");
 });
 
 test("an English app-name message that is missing, or no longer says Silo, stops the sync; a translation may omit the name (#802)", () => {
@@ -104,7 +104,7 @@ test("an English app-name message that names the Silo server or account stops th
 
 test("Silo as a verb (\"Silo accounts for\") is the app, not an account, and is renamed (#802)", () => {
     const text = "Silo accounts for buffering. Silo servers its own cache.";
-    assert.equal(brandCatalog({ ...englishNames(), "settings.bufferingQuality.description": text }, true)["settings.bufferingQuality.description"], "Auger accounts for buffering. Auger servers its own cache.");
+    assert.equal(brandCatalog({ ...englishNames(), "settings.bufferingQuality.description": text }, true)["settings.bufferingQuality.description"], "Sauger accounts for buffering. Sauger servers its own cache.");
 });
 
 test("building English catalogs holds a missing app-name key, or one naming the Silo server or account, for review (#802)", () => {
@@ -119,9 +119,9 @@ test("the sync builds each catalog with the app renamed: English, a translation 
     const english = { ...Object.fromEntries(APP_NAMING_KEYS.map(key => [key, `${key} by Silo`])), "server.unreachable": "The Silo server can't be reached", "unused.key": "Silo elsewhere" };
     const german = { "search.initial": "Silo durchsuchen", "update.appRequired": "Aktualisiere Silo", "server.unreachable": "Der Silo-Server ist nicht erreichbar", "unused.key": "Silo" };
     const catalogs = buildCatalogs(english, new Map([["de", german]]), ['translate("search.initial")', 'translate("update.appRequired")', 'translate("server.unreachable")'], ["en", "de"]);
-    assert.equal(catalogs.get("en")?.["search.initial"], "search.initial by Auger");
+    assert.equal(catalogs.get("en")?.["search.initial"], "search.initial by Sauger");
     assert.equal(catalogs.get("en")?.["server.unreachable"], "The Silo server can't be reached");
-    assert.deepEqual(catalogs.get("de"), { "search.initial": "Auger durchsuchen", "server.unreachable": "Der Silo-Server ist nicht erreichbar", "update.appRequired": "Aktualisiere Auger" });
+    assert.deepEqual(catalogs.get("de"), { "search.initial": "Sauger durchsuchen", "server.unreachable": "Der Silo-Server ist nicht erreichbar", "update.appRequired": "Aktualisiere Sauger" });
 });
 
 test("every vendored language already has the rename the sync applies, so a fresh sync changes nothing (#802)", () => {
@@ -132,7 +132,7 @@ test("every vendored language already has the rename the sync applies, so a fres
             const text = messages[key];
             if (text === undefined) continue;
             assert.ok(!text.includes("Silo"), `${tag} ${key} still says Silo`);
-            assert.equal(brandCatalog({ [key]: text.replaceAll("Auger", "Silo") })[key], text, `${tag} ${key}`);
+            assert.equal(brandCatalog({ [key]: text.replaceAll("Sauger", "Silo") })[key], text, `${tag} ${key}`);
         }
     }
 });
@@ -148,7 +148,7 @@ function fakeSyncFetch(routes: Readonly<Record<string, Pick<Response, "ok" | "st
 }
 
 test("main downloads catalogs, renames app strings through buildCatalogs, writes SOURCE, and clears stale JSON (#804)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "auger-sync-translations-"));
+    const dir = mkdtempSync(join(tmpdir(), "sauger-sync-translations-"));
     try {
         writeFileSync(join(dir, "stale.json"), "{\"old\":\"value\"}\n");
         const englishArb = {
@@ -175,10 +175,10 @@ test("main downloads catalogs, renames app strings through buildCatalogs, writes
         await main({ argv: ["v1.0.0", "--languages", "en,de"], fetch: fakeFetch, destination: dir });
         const en = JSON.parse(readFileSync(join(dir, "en.json"), "utf8")) as Record<string, string>;
         const de = JSON.parse(readFileSync(join(dir, "de.json"), "utf8")) as Record<string, string>;
-        assert.equal(en["search.initial"], "Search Auger");
+        assert.equal(en["search.initial"], "Search Sauger");
         assert.equal(en["error.server_unavailable"], "The Silo server can't be reached");
         assert.equal(en["unused.key"], "Silo elsewhere", "English keeps Apple-scoped keys");
-        assert.equal(de["search.initial"], "Auger durchsuchen");
+        assert.equal(de["search.initial"], "Sauger durchsuchen");
         assert.equal(de["error.server_unavailable"], "Der Silo-Server ist nicht erreichbar");
         assert.equal("unused.key" in de, false, "unused English-backed keys stay out of translations");
         assert.equal(readFileSync(join(dir, "SOURCE"), "utf8"), `${FAKE_COMMIT}\n`);
@@ -189,7 +189,7 @@ test("main downloads catalogs, renames app strings through buildCatalogs, writes
 });
 
 test("main leaves the output directory untouched when any download fails (#804)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "auger-sync-translations-"));
+    const dir = mkdtempSync(join(tmpdir(), "sauger-sync-translations-"));
     try {
         writeFileSync(join(dir, "en.json"), "{\"kept\":\"yes\"}\n");
         writeFileSync(join(dir, "stale.json"), "{\"keep\":\"me\"}\n");
@@ -218,7 +218,7 @@ test("main preserves CLI usage errors before touching the network (#804)", async
 });
 
 test("main defaults to process.argv and global fetch when omitted (#804)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "auger-sync-translations-"));
+    const dir = mkdtempSync(join(tmpdir(), "sauger-sync-translations-"));
     const savedArgv = process.argv;
     const savedFetch = globalThis.fetch;
     try {
@@ -233,7 +233,7 @@ test("main defaults to process.argv and global fetch when omitted (#804)", async
         globalThis.fetch = fakeFetch as unknown as typeof fetch;
         await main({ destination: dir });
         const en = JSON.parse(readFileSync(join(dir, "en.json"), "utf8")) as Record<string, string>;
-        assert.equal(en["search.initial"], "Search Auger");
+        assert.equal(en["search.initial"], "Search Sauger");
         assert.equal(readFileSync(join(dir, "SOURCE"), "utf8"), `${FAKE_COMMIT}\n`);
     } finally {
         process.argv = savedArgv;

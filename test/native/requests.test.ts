@@ -181,7 +181,7 @@ test("errorState uses local status copy and never echoes server problem detail o
         [new ApiError({ kind: "timeout" }), { headline: wrong, message: "Can't reach the server. Check your connection and try again.", signIn: false }],
         [new ApiError({ kind: "invalid_response", path: "x" }), { headline: wrong, message: "The server response was in an unexpected format.", signIn: false }],
         // UpdateRequirement.app: only the client_upgrade_required problem; a bare 410 is not an update prompt.
-        [problem(410, "client_upgrade_required", "Hidden"), { headline: "Update required", message: "Update Auger to keep using this server.", signIn: false }],
+        [problem(410, "client_upgrade_required", "Hidden"), { headline: "Update required", message: "Update Sauger to keep using this server.", signIn: false }],
         [http(410), { headline: wrong, message: "Something went wrong while talking to the server.", signIn: false }],
     ] as const) {
         const shown = errorState(error);

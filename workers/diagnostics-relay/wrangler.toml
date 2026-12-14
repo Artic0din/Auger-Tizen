@@ -1,13 +1,13 @@
-name = "auger-diagnostics"
+name = "sauger-diagnostics"
 main = "worker.js"
 compatibility_date = "2026-01-01"
 
 routes = [
-  { pattern = "auger-diagnostics.plaintextlab.com", custom_domain = true }
+  { pattern = "diagnostics.sauger.dev", custom_domain = true }
 ]
 
 [vars]
-GITHUB_REPO = "Artic0din/Auger-Tizen"
+GITHUB_REPO = "LiamKenyon/Sauger-Tizen"
 
 [[ratelimits]]
 name = "DIAGNOSTICS_RATE_LIMITER"

@@ -1,7 +1,7 @@
-# Auger: Feature List
+# Sauger: Feature List
 
-Auger is a third-party Samsung TV client for Silo. This list inventories what it does today and tracks compatibility and parity with Silo's Apple TV (tvOS) and Android TV apps.
-Auger ships through Apps2Samsung and GitHub Releases ([Releasing](docs/releasing.md)).
+Sauger is a third-party Samsung TV client for Silo. This list inventories what it does today and tracks compatibility and parity with Silo's Apple TV (tvOS) and Android TV apps.
+Sauger ships through Apps2Samsung and GitHub Releases ([Releasing](docs/releasing.md)).
 
 Checked against the code on 3 Nov 2026 (Tizen rows reconciled against `src/` and open GitHub issues on 2 Dec 2026); update a row in the pull request that changes it.
 
@@ -159,7 +159,7 @@ File pointers are repository-relative.
 | In-player aspect mode, auto-play switch, subtitle appearance and delay | 🟡 | ✅ | ✅ | #993 (`.tpk` kill-switch gate). The Video tab has Aspect (Fit, Stretch) and Auto-play next, and the Subtitles tab has Appearance and Delay. Fill is missing: AVPlay has no crop mode for it. Apple: `TVPlayerInfoHUD`. Android: `TvPlayerHud` |
 | HDR, Dolby Vision, 4K, audio passthrough | 🟡 | ✅ | ✅ | #993 (`.tpk` kill-switch gate). HDR10 is claimed when `webapis.avinfo.isHdrTvSupport()` is true and the HDR setting is on. HDR10+ and HLG stay unclaimed: the probe is one boolean, and Samsung does not document those formats for every Tizen 8.0 TV. Dolby Vision is excluded because Samsung TV hardware does not support it. Resolution is 2160p when `webapis.productinfo.isUdPanelSupported()` returns true, and 1080p otherwise. No passthrough and no DTS (`src/player/capabilities.ts`). Android: `MediaCodecCapabilitiesProbe`, `DisplayHdrProbe`, `AudioCapabilityManager`; Dolby Vision profiles are 🟡 in silo-android |
 | Watch Party | 🟡 | 🟡 | 🟡 | #54. Off by default under Extra Features; synchronized AVPlay playback, in-player capsule, permission gating, and room panel are built ([Parity decisions](docs/parity-decisions.md#owner-layout-and-product-decisions)), pending mixed-client live validation on a physical Samsung S95C. Apple: opt-in under Extra Features. Android: experimental, behind Settings → Experimental → Watch Party |
-| Phone "Play on TV" / remote control | 🟡 | ✅ | ✅ | Active video sessions connect to `/api/v2` `silo.playback-control.v2` (`src/player/playbackControlSocket.ts`) for remote `pause`, `unpause`, `play_pause`, `seek`, `stop`, `terminate`, `display_message`, `server_restarting`, and `server_shutting_down` commands (omitting `set_volume`, rejecting transport commands during Watch Party). Companion phone LAN "Play on TV" (`_silocast._tcp` mDNS + inbound TLS-PSK TCP server) is platform-blocked on Tizen `.wgt` under Auger's privilege ceiling. Apple: `TVControlReceiver`. Android: `TvSiloCastReceiver` |
+| Phone "Play on TV" / remote control | 🟡 | ✅ | ✅ | Active video sessions connect to `/api/v2` `silo.playback-control.v2` (`src/player/playbackControlSocket.ts`) for remote `pause`, `unpause`, `play_pause`, `seek`, `stop`, `terminate`, `display_message`, `server_restarting`, and `server_shutting_down` commands (omitting `set_volume`, rejecting transport commands during Watch Party). Companion phone LAN "Play on TV" (`_silocast._tcp` mDNS + inbound TLS-PSK TCP server) is platform-blocked on Tizen `.wgt` under Sauger's privilege ceiling. Apple: `TVControlReceiver`. Android: `TvSiloCastReceiver` |
 | Smart Hub / Top Shelf row | 🚧 | ✅ | ✅ | #993 (`.tpk` kill-switch gate). Apple: [`iosApp/TopShelf`](https://github.com/Silo-Server/silo-apple/tree/main/iosApp/TopShelf). Android: Watch Next row (`WatchNextRepository`) |
 
 ## Subtitles & audio

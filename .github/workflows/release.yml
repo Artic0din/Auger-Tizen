@@ -2,7 +2,7 @@ name: Release
 
 # Releases main after Tizen Builds passes on it. scripts/release-version.py
 # picks vX.Y.Z from the Conventional Commits since the latest published release
-# (or skips the release when none needs one), and this workflow signs Auger.wgt
+# (or skips the release when none needs one), and this workflow signs Sauger.wgt
 # with the Tizen SDK public distributor certificate (no personal TV DUIDs),
 # reserves the tag, publishes it on a GitHub Release with notes from
 # scripts/generate-changelog.py, and commits the notes directly to CHANGELOG.md
@@ -188,8 +188,8 @@ jobs:
         run: |
           scripts/build-wgt.sh
           mkdir wgt
-          cp dist/Auger.wgt wgt/Auger.wgt
-          (cd wgt && sha256sum Auger.wgt > Auger.wgt.sha256 && cat Auger.wgt.sha256)
+          cp dist/Sauger.wgt wgt/Sauger.wgt
+          (cd wgt && sha256sum Sauger.wgt > Sauger.wgt.sha256 && cat Sauger.wgt.sha256)
 
       - name: Show the Tizen CLI log
         if: failure()
@@ -198,11 +198,11 @@ jobs:
       - name: Upload the .wgt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: auger-release-wgt
+          name: sauger-release-wgt
           retention-days: 1
           path: |
-            wgt/Auger.wgt
-            wgt/Auger.wgt.sha256
+            wgt/Sauger.wgt
+            wgt/Sauger.wgt.sha256
           if-no-files-found: error
 
       - name: Remove the signing certificates
@@ -241,11 +241,11 @@ jobs:
       - name: Download the .wgt
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: auger-release-wgt
+          name: sauger-release-wgt
           path: ${{ runner.temp }}/wgt
 
       - name: Verify the checksum
-        run: (cd "${RUNNER_TEMP}/wgt" && sha256sum --check Auger.wgt.sha256)
+        run: (cd "${RUNNER_TEMP}/wgt" && sha256sum --check Sauger.wgt.sha256)
 
       - name: Write the release notes
         id: notes
@@ -253,7 +253,7 @@ jobs:
           release_date="$(date -u +%Y-%m-%d)"
           if gh release view "${TAG}" > /dev/null 2>&1; then
             body_date="$(gh release view "${TAG}" --json isDraft,body \
-              --jq 'if .isDraft then "" else ((.body // "") | [capture("^Released: (?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})"), (capture("^# Updates - Auger v[^ ]+ \\((?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})\\)")) | .d] | first // "") end')"
+              --jq 'if .isDraft then "" else ((.body // "") | [capture("^Released: (?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})"), (capture("^# Updates - Sauger v[^ ]+ \\((?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})\\)")) | .d] | first // "") end')"
             if [[ "${body_date}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
               release_date="${body_date}"
             else
@@ -409,8 +409,8 @@ jobs:
           # replace both assets from this run's verified bundle and update
           # notes so a retry never mixes artifacts across commits.
           if [[ "${release_state}" == "draft" ]]; then
-            gh release upload "${TAG}" --clobber "${WGT}/Auger.wgt" "${WGT}/Auger.wgt.sha256"
-            gh release edit "${TAG}" --title "Auger ${VERSION}" \
+            gh release upload "${TAG}" --clobber "${WGT}/Sauger.wgt" "${WGT}/Sauger.wgt.sha256"
+            gh release edit "${TAG}" --title "Sauger ${VERSION}" \
               --notes-file "${NOTES}" --draft=false --prerelease=false "${latest_flag}"
             echo "published=true" >> "${GITHUB_OUTPUT}"
             echo "${TAG} is published with its .wgt."
@@ -419,7 +419,7 @@ jobs:
 
           # --verify-tag publishes on the reserved tag and never creates or moves one.
           gh release create "${TAG}" --verify-tag "${latest_flag}" \
-            --title "Auger ${VERSION}" --notes-file "${NOTES}" "${WGT}/Auger.wgt" "${WGT}/Auger.wgt.sha256"
+            --title "Sauger ${VERSION}" --notes-file "${NOTES}" "${WGT}/Sauger.wgt" "${WGT}/Sauger.wgt.sha256"
           echo "published=true" >> "${GITHUB_OUTPUT}"
 
   changelog:

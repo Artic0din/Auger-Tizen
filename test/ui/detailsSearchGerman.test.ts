@@ -60,7 +60,7 @@ test("a movie's Details and its More menu read in German", async () => {
 
 test("Search reads in German: field, filters, result count, box-set eyebrow and the empty state", async () => {
     await inGerman(async (tv, details) => {
-        assert.deepEqual([german("search.filter.movies"), german("search.initial"), german("search.emptyBody"), german("boxSets.eyebrow")], ["Filme", "Auger durchsuchen", "Versuche es mit einem anderen Suchbegriff", "Filmreihe"], "the catalog holds German for these keys");
+        assert.deepEqual([german("search.filter.movies"), german("search.initial"), german("search.emptyBody"), german("boxSets.eyebrow")], ["Filme", "Sauger durchsuchen", "Versuche es mit einem anderen Suchbegriff", "Filmreihe"], "the catalog holds German for these keys");
         details.searchCapabilities = { ...details.searchCapabilities, box_sets: true };
         await tv.page.route("**/api/v2/catalog/box-sets?**", route => route.fulfill({ json: {
             items: [{ id: "1241", library_id: "12", title: "Harry Potter Collection", overview: "Wizards.", poster_url: "/art/potter.svg", movie_count: 8, played_count: 3, first_year: 2001, last_year: 2011 }],

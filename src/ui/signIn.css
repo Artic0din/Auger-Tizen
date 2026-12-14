@@ -26,7 +26,7 @@
     animation: silo-page-enter var(--silo-page) ease-out;
 }
 
-/* The Auger lockup, sized as SiloWordmarkView(width: 150): 150 wide in a 64-high row, contained. */
+/* The Sauger lockup, sized as SiloWordmarkView(width: 150): 150 wide in a 64-high row, contained. */
 .signin-wordmark {
     display: block;
     width: 150px;
@@ -866,14 +866,14 @@
     animation: marquee-spin 900ms linear infinite;
 }
 
-.auger-loading-wordmark {
+.sauger-loading-wordmark {
     display: block;
     width: 132px;
     height: auto;
     object-fit: contain;
 }
 
-.auger-startup-splash {
+.sauger-startup-splash {
     position: fixed;
     inset: 0;
     z-index: 5;
@@ -887,7 +887,7 @@
     outline: none;
 }
 
-.auger-startup-splash .marquee-spinner {
+.sauger-startup-splash .marquee-spinner {
     width: 34px;
     height: 34px;
     border-width: 3.6px;

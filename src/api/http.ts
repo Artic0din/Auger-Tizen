@@ -17,7 +17,7 @@ export interface DeviceHeaders {
     readonly clientVersion?: string;
 }
 
-export const DEFAULT_CLIENT_NAME = "Auger";
+export const DEFAULT_CLIENT_NAME = "Sauger";
 export const CLIENT_NAME_MAX = 128;
 export const CLIENT_VERSION_MAX = 64;
 

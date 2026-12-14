@@ -171,7 +171,7 @@ test("API timing keeps the slowest /api/v2 operation family and ignores other UR
     const slow = (ms: number, fail = false) => async (): Promise<Response> => { tv.advance(ms); if (fail) throw new TypeError("network"); return new Response("{}"); };
     await recorder.timedFetch(slow(300))("https://synthetic.example.invalid/api/v2/home/sections?item_limit=20", {});
     await recorder.timedFetch(slow(900))("https://synthetic.example.invalid/api/v2/catalog/items/synth_item_42", {});
-    await recorder.timedFetch(slow(5000))("https://auger-diagnostics.plaintextlab.com/report", {});
+    await recorder.timedFetch(slow(5000))("https://diagnostics.sauger.dev/report", {});
     const aborted = new AbortController();
     aborted.abort();
     await assert.rejects(recorder.timedFetch(slow(7000, true))("https://synthetic.example.invalid/api/v2/home/sections", { signal: aborted.signal }));

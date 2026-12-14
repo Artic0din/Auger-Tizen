@@ -1,4 +1,4 @@
-// Zero-dependency Cloudflare Worker relay for Auger TV diagnostics.
+// Zero-dependency Cloudflare Worker relay for Sauger TV diagnostics.
 // Validates every public field against an allowlist (contract.js for current clients, legacy.js for installed v1
 // clients), rate-limits by client IP, groups against open `diagnostics` issues via versioned markers, and opens an
 // issue or appends a compact follow-up comment. Secrets live strictly in Cloudflare Worker Secrets (`GITHUB_TOKEN`).
@@ -17,7 +17,7 @@ const BINDING_RATE_LIMIT_WINDOW_SECONDS = 60;
 const FALLBACK_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 const FALLBACK_RATE_LIMIT_MAX_REQUESTS = 5;
 const MAX_DIFF_COMMENTS_PER_ISSUE = 5;
-const DEFAULT_REPO = "Artic0din/Auger-Tizen";
+const DEFAULT_REPO = "LiamKenyon/Sauger-Tizen";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -54,13 +54,13 @@ export function validatePayload(raw) {
 function lookupCandidates(record) {
   if (record.inc) {
     const candidates = [{
-      marker: `<!-- auger-group:inc1:${record.groupId} -->`,
+      marker: `<!-- sauger-group:inc1:${record.groupId} -->`,
       accept: (previous) => previous === undefined || (previous.version === "inc1" && previous.state.gk === record.groupGuard),
     }];
     const equivalent = record.equivalent;
     if (equivalent !== undefined) {
       candidates.push({
-        marker: `<!-- auger-fp:${equivalent.fingerprint} -->`,
+        marker: `<!-- sauger-fp:${equivalent.fingerprint} -->`,
         accept: (previous) => previous?.version === "legacy" && legacySignatureDigest(previous.state) === equivalent.digest && legacyEvidenceMatches(previous.state, equivalent),
       });
     }
@@ -68,18 +68,18 @@ function lookupCandidates(record) {
   }
   if (record.navGroupId) {
     return [{
-      marker: `<!-- auger-group:nav1:${record.navGroupId} -->`,
+      marker: `<!-- sauger-group:nav1:${record.navGroupId} -->`,
       accept: (previous) => previous === undefined || (previous.version === "legacy" && previous.state.ng === record.navGuard),
     }];
   }
   if (record.observedGroupId) {
     return [{
-      marker: `<!-- auger-group:obs1:${record.observedGroupId} -->`,
+      marker: `<!-- sauger-group:obs1:${record.observedGroupId} -->`,
       accept: (previous) => previous === undefined || (previous.version === "legacy" && previous.state.og === record.observedGuard),
     }];
   }
   return [{
-    marker: `<!-- auger-fp:${record.legacyFingerprint} -->`,
+    marker: `<!-- sauger-fp:${record.legacyFingerprint} -->`,
     accept: (previous) => previous === undefined || (previous.version === "legacy"
       ? legacySignatureDigest(previous.state) === record.legacySignatureDigest
       : previous.state.sg === record.legacySignatureDigest && matchesCurrentIssue(record, previous.state)),
@@ -154,7 +154,7 @@ function githubHeaders(token) {
     Authorization: `Bearer ${token}`,
     Accept: "application/vnd.github+json",
     "Content-Type": "application/json",
-    "User-Agent": "auger-diagnostics-relay/2.0",
+    "User-Agent": "sauger-diagnostics-relay/2.0",
     "X-GitHub-Api-Version": "2022-11-28",
   };
 }
@@ -293,7 +293,7 @@ export async function handleRequest(request, env, deps = {}) {
 
     if (existing) {
       const reportId = `AUG-${existing.number}`;
-      const hashMarker = `<!-- auger-hash:${issue.contentHash} -->`;
+      const hashMarker = `<!-- sauger-hash:${issue.contentHash} -->`;
       if (existing.body.includes(hashMarker) || (typeof existing.comments === "number" && existing.comments >= MAX_DIFF_COMMENTS_PER_ISSUE)) {
         return jsonResponse({ ok: true, status: "duplicate", issueNumber: existing.number, reportId }, 200);
       }

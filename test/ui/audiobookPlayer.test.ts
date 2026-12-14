@@ -350,7 +350,7 @@ playerTest("loading screen focuses Cancel, stopping screen swallows Back during 
         return { src: img?.getAttribute("src"), loaded: img !== null && img.complete && img.naturalWidth > 0 };
     });
     assert.equal(await screen.locator(".audio-player-loading-wordmark").isVisible(), true);
-    assert.deepEqual(loadingMark, { src: "img/auger-wordmark.png", loaded: true });
+    assert.deepEqual(loadingMark, { src: "img/sauger-wordmark.png", loaded: true });
     assert.equal(await screen.locator(":focus").getAttribute("data-key"), "cancel");
     assert.equal(await screen.locator('[data-key="cancel"]').innerText(), "Cancel");
     await tv.remote(ENTER);

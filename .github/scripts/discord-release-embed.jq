@@ -1,5 +1,5 @@
 # Build a Discord webhook payload from a GitHub Release object.
-# Used by discord-release-embed.sh. Color 13563 is Auger signal blue #0034fb.
+# Used by discord-release-embed.sh. Color 13563 is Sauger signal blue #0034fb.
 def text_or_empty:
   if . == null then "" else tostring end;
 

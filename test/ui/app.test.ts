@@ -1998,9 +1998,9 @@ appTest("Home Continue uses the existing app player owner once and returns witho
     await tv.remote(415);
     await tv.page.locator('[data-view="resume:loading"]').waitFor();
     const loading = tv.page.locator('[data-view="resume:loading"] .browse-loading');
-    const wordmark = loading.locator("img.auger-loading-wordmark");
+    const wordmark = loading.locator("img.sauger-loading-wordmark");
     assert.equal(await wordmark.isVisible(), true);
-    assert.equal(await wordmark.getAttribute("src"), "img/auger-wordmark.png");
+    assert.equal(await wordmark.getAttribute("src"), "img/sauger-wordmark.png");
     await tv.eventually(async () => await wordmark.evaluate(node => (node as HTMLImageElement).complete && (node as HTMLImageElement).naturalWidth > 0), "resume loading wordmark decoded");
     assert.equal(await loading.locator(".marquee-spinner").isVisible(), true);
     assert.equal(await tv.page.locator('[data-view^="item:"]').count(), 0);
@@ -2613,7 +2613,7 @@ test("the production entry uses platform ports and stops at the native sign-in s
     }
 });
 
-test("the production entry names Auger and the package version on every API request (#1063)", async () => {
+test("the production entry names Sauger and the package version on every API request (#1063)", async () => {
     const version = /<widget\b[^>]*\bversion="([^"]+)"/.exec(readFileSync(new URL("../../app/config.xml", import.meta.url), "utf8"))?.[1];
     assert.ok(version !== undefined && version !== "");
     const tv = await openTv(browser, { app: "application", production: true });
@@ -2624,7 +2624,7 @@ test("the production entry names Auger and the package version on every API requ
         await tv.page.locator('[data-screen="code"]').waitFor();
         assert.ok(tv.fake.requests.length > 0);
         for (const request of tv.fake.requests) {
-            assert.equal(request.headers["x-silo-client"], "Auger", `${request.method} ${request.path}`);
+            assert.equal(request.headers["x-silo-client"], "Sauger", `${request.method} ${request.path}`);
             assert.equal(request.headers["x-silo-client-version"], version, `${request.method} ${request.path}`);
         }
         assert.deepEqual(tv.console, []);
@@ -2809,7 +2809,7 @@ appTest("playback stats and structured playback errors flow into Settings Diagno
     assert.ok(!autoPayloads[1]!.includes("Private Title") && !autoPayloads[1]!.includes("bob"), "uncaught error messages must never leave the TV");
 });
 
-appTest("cold startup shows the Auger startup splash while migrating saved accounts and clears it on load (#992)", async tv => {
+appTest("cold startup shows the Sauger startup splash while migrating saved accounts and clears it on load (#992)", async tv => {
     await signIn(tv, false);
     const mountHeldMigration = async (): Promise<void> => {
         await tv.page.evaluate(() => {
@@ -2834,11 +2834,11 @@ appTest("cold startup shows the Auger startup splash while migrating saved accou
         });
     };
     await mountHeldMigration();
-    const splash = tv.page.locator(".auger-startup-splash");
+    const splash = tv.page.locator(".sauger-startup-splash");
     await splash.waitFor({ state: "visible" });
-    const wordmark = splash.locator("img.auger-loading-wordmark");
+    const wordmark = splash.locator("img.sauger-loading-wordmark");
     assert.equal(await wordmark.isVisible(), true);
-    assert.equal(await wordmark.getAttribute("src"), "img/auger-wordmark.png");
+    assert.equal(await wordmark.getAttribute("src"), "img/sauger-wordmark.png");
     await tv.eventually(async () => await wordmark.evaluate(node => (node as HTMLImageElement).complete && (node as HTMLImageElement).naturalWidth > 0), "startup splash wordmark decoded");
     const spinner = splash.locator(".marquee-spinner");
     assert.equal(await spinner.isVisible(), true);
@@ -2863,12 +2863,12 @@ appTest("cold startup shows the Auger startup splash while migrating saved accou
 
     // Back during the startup splash opens the Exit dialog above the splash and returns focus on Cancel.
     await tv.remote(10009);
-    const exitDialog = tv.page.getByRole("dialog", { name: "Exit Auger?" });
+    const exitDialog = tv.page.getByRole("dialog", { name: "Exit Sauger?" });
     await exitDialog.waitFor({ state: "visible" });
     const stacking = await tv.page.evaluate(() => {
         const dialog = document.querySelector<HTMLElement>(".app-exit")!;
         const panel = document.querySelector<HTMLElement>(".app-exit-panel")!;
-        const splashEl = document.querySelector<HTMLElement>(".auger-startup-splash")!;
+        const splashEl = document.querySelector<HTMLElement>(".sauger-startup-splash")!;
         const rect = panel.getBoundingClientRect();
         const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
         return {
@@ -2914,7 +2914,7 @@ appTest("cold startup shows the Auger startup splash while migrating saved accou
     assert.equal(await tv.page.evaluate(() => window.appHarness.catalogListeners()), 0, "app.destroy releases the startup splash catalog listener while migration is pending");
 });
 
-appTest("remembered-profile cold launch shows the Auger startup splash during offline restore and removes it before Home (#992)", async tv => {
+appTest("remembered-profile cold launch shows the Sauger startup splash during offline restore and removes it before Home (#992)", async tv => {
     await tv.page.fill("#signin-address", "silo.example.test");
     await tv.page.getByRole("button", { name: "Connect", exact: true }).click();
     await tv.page.locator('[data-screen="code"]').waitFor();
@@ -2931,9 +2931,9 @@ appTest("remembered-profile cold launch shows the Auger startup splash during of
         const observer = new MutationObserver(mutations => {
             for (const mutation of mutations) {
                 for (const node of mutation.addedNodes) {
-                    if (node instanceof HTMLElement && node.classList.contains("auger-startup-splash")) {
+                    if (node instanceof HTMLElement && node.classList.contains("sauger-startup-splash")) {
                         seen.push({
-                            wordmarkSrc: node.querySelector("img.auger-loading-wordmark")?.getAttribute("src") ?? null,
+                            wordmarkSrc: node.querySelector("img.sauger-loading-wordmark")?.getAttribute("src") ?? null,
                             hasSpinner: node.querySelector(".marquee-spinner") !== null,
                         });
                     }
@@ -2955,7 +2955,7 @@ appTest("remembered-profile cold launch shows the Auger startup splash during of
     });
     assert.ok(seen.length >= 2, `expected startup and remembered-launch splashes, saw ${seen.length}`);
     for (const entry of seen) {
-        assert.deepEqual(entry, { wordmarkSrc: "img/auger-wordmark.png", hasSpinner: true });
+        assert.deepEqual(entry, { wordmarkSrc: "img/sauger-wordmark.png", hasSpinner: true });
     }
-    assert.equal(await tv.page.locator(".auger-startup-splash").count(), 0);
+    assert.equal(await tv.page.locator(".sauger-startup-splash").count(), 0);
 });

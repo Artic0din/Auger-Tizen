@@ -252,7 +252,7 @@ test("an uncertain download is not sent again and a refusal can be retried", asy
     setAppLanguage("en", SHIPPED_LANGUAGES, ["en-AU"]);
     try {
         assert.equal(search.view.message, "Silo couldn't confirm the download. If it was saved, it will be available the next time you play this video.");
-        assert.doesNotMatch(search.view.message, /Auger couldn't confirm/i);
+        assert.doesNotMatch(search.view.message, /Sauger couldn't confirm/i);
     } finally { setAppLanguage(null); }
     await search.download(hit.provider + ":" + hit.id);
     assert.equal(h.fake.requests.filter(request => request.path === DOWNLOAD).length, 1);

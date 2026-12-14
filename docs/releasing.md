@@ -1,7 +1,7 @@
 # Releasing
 
-Every user-facing change that lands on `main` becomes a GitHub Release with a signed `Auger.wgt`.
-Auger ships through [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung) and by sideloading.
+Every user-facing change that lands on `main` becomes a GitHub Release with a signed `Sauger.wgt`.
+Sauger ships through [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung) and by sideloading.
 
 ## Automatic releases and tags
 
@@ -47,16 +47,16 @@ The publish step refreshes both assets and release notes on any leftover draft, 
 
 Each release carries two files:
 
-- `Auger.wgt`, the signed package, with `<widget version="X.Y.Z">` in its `config.xml`.
-- `Auger.wgt.sha256`, its checksum.
+- `Sauger.wgt`, the signed package, with `<widget version="X.Y.Z">` in its `config.xml`.
+- `Sauger.wgt.sha256`, its checksum.
 
-Every release is marked Latest, so `https://github.com/Artic0din/Auger-Tizen/releases/latest/download/Auger.wgt` always serves the newest build.
+Every release is marked Latest, so `https://github.com/LiamKenyon/Sauger-Tizen/releases/latest/download/Sauger.wgt` always serves the newest build.
 
 ## Release notes and the changelog
 
 `scripts/generate-changelog.py` writes two records of each release from the commits since the previous release.
 
-The GitHub Release body is for people who use Auger.
+The GitHub Release body is for people who use Sauger.
 For each commit, the Release workflow reads the merged pull request named by its `(#123)` suffix and uses that pull request's `## Release Notes` (or `## Release note`) section.
 `CI Scripts and Guards` runs `scripts/generate-changelog.py check-pr` against the pull request's effective squash commit (`--base-sha` and `--head-sha`) so every `feat`, `fix`, `perf`, `revert`, or breaking pull request includes a populated `## Release Notes` section with explicit category subheadings (`### Breaking Changes`, `### New`, `### Improved`, `### Security`, or `### Fixed`, plus optional `### Highlights`) matching its SemVer bump (`### Breaking Changes` on and only on breaking PRs, `### New` or `### Improved` on `feat`, `### Improved` without `### New` on `perf`, `### Fixed` or `### Security` without `### New` on `fix` and `revert`, and `None` only on internal-only fixes or non-releasing PRs) without raw `#123` references or Conventional Commit prefixes.
 That section can hold `### Highlights`, `### Breaking Changes`, `### New`, `### Improved`, `### Security`, and `### Fixed` subheadings.
@@ -99,21 +99,11 @@ python3 scripts/generate-changelog.py update --file CHANGELOG.md --version X.Y.Z
 Preview the GitHub Release body locally with `python3 scripts/generate-changelog.py release --version X.Y.Z --from <tag>`, adding `--pr-notes-file PR.json` (`{"123": "<pull request body>"}`) to include pull request notes.
 `.github/release.yml` groups only the notes from GitHub's **Generate release notes** button.
 
-## Installing and updating with Apps2Samsung
+## Apps2Samsung
 
-Auger is listed in the [Apps2Samsung community catalog](https://github.com/Apps2Samsung/tizen-community-packages/blob/main/packages/Artic0din__Auger-Tizen.json), which automatically tracks each new `vX.Y.Z` GitHub Release.
-
-1. Open Apps2Samsung and find **Auger** under **Media servers & players**.
-2. Install Auger directly from the catalog.
-   Apps2Samsung re-signs the `.wgt` with your own Samsung certificate, so it installs straight onto your TV.
-3. Update with one click.
-   Every release raises `X.Y.Z` in `app/config.xml`, so Apps2Samsung's updater sees every release.
-
-Do not add `github.com/Artic0din/Auger-Tizen` as a custom source unless you are testing an unlisted build.
-Adding it alongside the community catalog creates a duplicate `Unverified · Auger-Tizen` entry, which can be removed in Apps2Samsung under **Settings > Installing > Your sources**.
-
-Upgrading from a `0.1.0-beta.*` build requires uninstalling the older build first, because the package ID is now `AugerTv001.Auger` and Tizen treats a new package ID as a separate app.
-Uninstalling removes saved sign-in data, so you sign in again once; subsequent builds with `AugerTv001.Auger` update in place within the same install method (Apps2Samsung or sideloading).
+Sauger is not yet listed in the [Apps2Samsung community catalog](https://github.com/Apps2Samsung/tizen-community-packages).
+Listing it takes a package entry there that tracks this repository's GitHub Releases.
+The package ID is `SaugerTv01.Sauger`, so Tizen treats Sauger as a separate app from Auger.
 
 ## Sideloading a build
 
@@ -121,12 +111,12 @@ Public GitHub Releases use the Tizen SDK public distributor certificate so no pe
 To sideload directly onto a Samsung TV in Developer Mode, build and sign locally with your own Samsung certificate profile:
 
 1. Create a Samsung author and distributor certificate profile in Tizen Studio Certificate Manager for your TV's DUID.
-2. Clone the release tag into a temporary directory (`git clone --depth 1 --branch vX.Y.Z https://github.com/Artic0din/Auger-Tizen.git auger-release && cd auger-release`), install dependencies (`npm ci`), and stamp its version into `app/config.xml`: `scripts/ci/set-wgt-version.sh X.Y.Z` (required on `v0.11.0` and earlier; newer tags also stamp `dist/wgt/config.xml` automatically during `npm run build`).
+2. Clone the release tag into a temporary directory (`git clone --depth 1 --branch vX.Y.Z https://github.com/LiamKenyon/Sauger-Tizen.git sauger-release && cd sauger-release`), install dependencies (`npm ci`), and stamp its version into `app/config.xml`: `scripts/ci/set-wgt-version.sh X.Y.Z` (required on `v0.11.0` and earlier; newer tags also stamp `dist/wgt/config.xml` automatically during `npm run build`).
 3. Package locally: `export TIZEN_SECURITY_PROFILE="YourProfileName" && ./scripts/build-wgt.sh`.
-4. Install through Tizen Studio Device Manager or run `tizen install -n dist/Auger.wgt -t <device>`, then delete the temporary `auger-release` directory when done.
+4. Install through Tizen Studio Device Manager or run `tizen install -n dist/Sauger.wgt -t <device>`, then delete the temporary `sauger-release` directory when done.
 
 ## Switching between Apps2Samsung and a sideloaded build
 
 Apps2Samsung and a local Tizen Studio profile sign with different certificates.
-Uninstall Auger before switching in either direction.
+Uninstall Sauger before switching in either direction.
 Uninstalling clears the app's data, so you sign in again afterwards.

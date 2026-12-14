@@ -4,7 +4,7 @@
 import { MAX_JOIN_TOKEN_LENGTH } from "../contracts/v2/watchTogether.ts";
 
 const SUFFIX = "/rooms/join";
-const APP_SCHEMES = new Set(["auger:", "silo:"]);
+const APP_SCHEMES = new Set(["sauger:", "silo:"]);
 
 export interface ParsedWatchPartyInvitation {
     readonly serverUrl: string;
@@ -59,7 +59,7 @@ export function sameServer(first: string, second: string): boolean {
     return a !== undefined && a === b;
 }
 
-/** Parses `https://<server>/rooms/join?token=…`, `auger://watch-party?server=…&token=…`, or `silo://watch-party?server=…&token=…`. */
+/** Parses `https://<server>/rooms/join?token=…`, `sauger://watch-party?server=…&token=…`, or `silo://watch-party?server=…&token=…`. */
 export function parseWatchPartyInvitation(raw: string): ParsedWatchPartyInvitation | undefined {
     const trimmed = raw.trim();
     if (trimmed === "" || trimmed.includes("#") || hasAtInAuthority(trimmed)) return undefined;

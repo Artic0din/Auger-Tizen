@@ -40,7 +40,7 @@ const MEDIA_REFUSED = {
 const STAGE_OWN_CODES = new Set(["caption_load_failed", "audio_track_switch_failed", "subtitle_track_switch_failed"]);
 
 const INTERRUPTED = {
-  backgrounded: "Playback stopped when Auger was backgrounded",
+  backgrounded: "Playback stopped when Sauger was backgrounded",
   revoked: "Playback stopped: device access revoked",
   installation_changed: "Playback stopped: server installation changed",
 };
@@ -52,7 +52,7 @@ const REFUSED_BY_KIND = {
 
 function incidentBase(inc) {
   if (inc.out === "interrupted") return INTERRUPTED[inc.kind] ?? "Playback was interrupted";
-  if (inc.fc === "client_upgrade_required") return "Playback requires an Auger update";
+  if (inc.fc === "client_upgrade_required") return "Playback requires an Sauger update";
   if (inc.out === "refused" && REFUSED_BY_KIND[inc.kind]) return REFUSED_BY_KIND[inc.kind];
   if (inc.stage === "start" && (inc.out === "refused" || inc.dec === "adaptation_unavailable")) return "Playback start refused";
   if (inc.cat === "buffering" && inc.stage === "quality_change") return "Playback stalled after a quality step-down";
@@ -71,7 +71,7 @@ const FALLBACK_TITLES = {
 export function incidentTitle(inc) {
   const base = incidentBase(inc);
   if (base === undefined) return FALLBACK_TITLES[inc.cat] ?? "Playback problem reported";
-  if (inc.out === "interrupted" || base === "Playback requires an Auger update") return base;
+  if (inc.out === "interrupted" || base === "Playback requires an Sauger update") return base;
   const phrase = inc.code === undefined || STAGE_OWN_CODES.has(inc.code) ? undefined : codePhrase(inc.code);
   const http = inc.http !== undefined && !(inc.code ?? "").startsWith("http_") ? ` (HTTP ${inc.http})` : "";
   const recovered = inc.out === "recovered" ? ", then recovered" : "";
@@ -97,7 +97,7 @@ function legacyCategoryTitle(record) {
 
 /** Title for a record without an incident: older clients and user-observed symptoms. */
 export function legacyTitle(record) {
-  if (record.err) return cap(navigationErrorTitle(record) ?? `Auger raised an uncaught ${record.err}`);
+  if (record.err) return cap(navigationErrorTitle(record) ?? `Sauger raised an uncaught ${record.err}`);
   const e = record.play?.e;
   if (e !== undefined) {
     const [kind, detail] = e.split(": ");
@@ -112,7 +112,7 @@ export function legacyTitle(record) {
       case "network": return "Playback lost its network connection";
       case "server":
         if (detail?.startsWith("HTTP ")) return `Playback server error (${detail})`;
-        return detail === "app_update_required" ? "Playback requires an Auger update" : "Playback server error";
+        return detail === "app_update_required" ? "Playback requires an Sauger update" : "Playback server error";
       case "unavailable": return "Native playback unavailable on this server";
       case "installation_changed": return INTERRUPTED.installation_changed;
       case "revoked": return INTERRUPTED.revoked;

@@ -1,8 +1,8 @@
 name: Tizen Builds
 
 # CI gate: tests and a packaged .wgt on main pushes and pull requests.
-# Packages Auger.wgt with the Tizen SDK public distributor certificate (no
-# personal Samsung TV certificates or DUIDs) and uploads the auger-wgt artifact.
+# Packages Sauger.wgt with the Tizen SDK public distributor certificate (no
+# personal Samsung TV certificates or DUIDs) and uploads the sauger-wgt artifact.
 # release.yml runs automatically after this workflow succeeds on main.
 
 on:
@@ -108,7 +108,7 @@ jobs:
       - name: Package and sign
         run: |
           scripts/build-wgt.sh
-          (cd dist && sha256sum Auger.wgt | tee Auger.wgt.sha256)
+          (cd dist && sha256sum Sauger.wgt | tee Sauger.wgt.sha256)
 
       - name: Show the Tizen CLI log
         if: failure()
@@ -118,11 +118,11 @@ jobs:
         if: steps.signing.outputs.signing == 'public'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: auger-wgt
+          name: sauger-wgt
           retention-days: 7
           path: |
-            dist/Auger.wgt
-            dist/Auger.wgt.sha256
+            dist/Sauger.wgt
+            dist/Sauger.wgt.sha256
           if-no-files-found: error
 
       - name: Remove the signing certificates

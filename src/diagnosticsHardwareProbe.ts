@@ -8,7 +8,7 @@
  * still require manual verification during playback on physical hardware.
  *
  * Intentionally exposes no production UI surface; invoked explicitly over the S95C debug
- * connection (`window.__augerHardwareProbe.run()`).
+ * connection (`window.__saugerHardwareProbe.run()`).
  */
 
 export interface ProbeEnvironment {

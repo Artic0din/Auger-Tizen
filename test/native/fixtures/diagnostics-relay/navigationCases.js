@@ -108,7 +108,7 @@ export const CASES = [
     name: "a legacy app error issue cannot name a screen, so a navigation error never reuses it",
     async run(handleRequest) {
       const fp = deployedLegacyFingerprint(APP, TV, "app:TypeError");
-      const seeded = { number: 640, title: "Auger raised an uncaught TypeError", body: `<!-- auger-fp:${fp} -->\n<!-- auger-state:${encodeState({ err: "TypeError" })} -->` };
+      const seeded = { number: 640, title: "Sauger raised an uncaught TypeError", body: `<!-- sauger-fp:${fp} -->\n<!-- sauger-state:${encodeState({ err: "TypeError" })} -->` };
       const gh = fakeGitHub([seeded]);
       equal((await send(handleRequest, gh, autoError(homeRowNavigation))).status, 201, "current report files separately");
       const legacy = await send(handleRequest, gh, { ...device, err: "TypeError", auto: true, log: LOG });
@@ -182,7 +182,7 @@ export const CASES = [
       equal((await send(handleRequest, gh, { ...device, err: "TypeError", auto: true, nav: hostile })).status, 201, "report still files");
       for (const text of gh.publishedText()) for (const value of SENSITIVE) excludes(text, value, "published text");
       const body = gh.created()[0].body.body;
-      equal(gh.created()[0].body.title, "Auger raised an uncaught TypeError", "unknown screen keeps the generic title");
+      equal(gh.created()[0].body.title, "Sauger raised an uncaught TypeError", "unknown screen keeps the generic title");
       check((body.match(/^\d+\. /gm) ?? []).length <= 8, "steps stay bounded");
       excludes(body, "Right · moved within the zone (×100)", "an out-of-range repeat count drops the step");
       includes(body, "| D-pad input to next frame (estimate) | (12 samples) |", "invalid numbers are dropped, not printed");

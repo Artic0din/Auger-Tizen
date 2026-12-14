@@ -8,7 +8,7 @@ import type { DiagnosticsScreen } from "./diagnostics.ts";
 import { physicalKey, type RemoteKey } from "./ui/keys.ts";
 
 /** Opt-in for continuous timing samples. Off until an S95C overhead comparison passes. */
-export const NAV_SAMPLING_KEY = "auger.diagnostics.navSampling";
+export const NAV_SAMPLING_KEY = "sauger.diagnostics.navSampling";
 
 export type NavigationScreen = DiagnosticsScreen | "settings";
 

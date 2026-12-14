@@ -899,7 +899,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             body.append(
                 el("h3", "settings-section-header", "DEVICE"),
                 info("TV", deviceText),
-                info("Auger Version", snapshot.device.appVersion),
+                info("Sauger Version", snapshot.device.appVersion),
                 ...(snapshot.device.serverVersion === undefined ? [] : [info("Silo Server", snapshot.device.serverVersion)]),
                 ...(snapshot.device.hdrSupported === undefined ? [] : [info("HDR Support", snapshot.device.hdrSupported ? "Yes" : "No")]),
                 ...(snapshot.device.memory === undefined ? [] : [info("JS Heap", snapshot.device.memory)]),
@@ -1380,7 +1380,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         const panes = el("div", "settings-panes");
         const rail = zoneNode("settings-categories", categories);
         rail.prepend(el("h1", "browse-title", translate("settings.title")));
-        rail.appendChild(el("p", "settings-version", `Auger ${APP_VERSION}`));
+        rail.appendChild(el("p", "settings-version", `Sauger ${APP_VERSION}`));
         panes.append(rail, body);
         paneSnapshot = panes;
         // TVGeneralSettingsView.swift:70-75: once Use Synced TV Settings clears the device override and disappears, focus moves to Poster Size.

@@ -79,7 +79,7 @@ test("YouTube handoff needs the app and launchAppControl", () => {
 });
 
 test("a non-report input is rejected", () => {
-    assert.throws(() => evaluate({ device: {} }), /not a window.__augerHardwareProbe.run\(\) report/);
+    assert.throws(() => evaluate({ device: {} }), /not a window.__saugerHardwareProbe.run\(\) report/);
     assert.throws(() => evaluate(null), /not a/);
 });
 
@@ -196,7 +196,7 @@ test("--cdp evaluates the probe through the forwarded port and returns the repor
     assert.deepEqual(calls, ["http://127.0.0.1:9222/json"]);
     const [socket] = FakeSocket.instances;
     assert.equal(socket.url, "ws://127.0.0.1:9222/devtools/page/ABC");
-    assert.deepEqual(socket.sent, [{ id: 1, method: "Runtime.evaluate", params: { expression: "JSON.stringify(window.__augerHardwareProbe.run())", returnByValue: true } }]);
+    assert.deepEqual(socket.sent, [{ id: 1, method: "Runtime.evaluate", params: { expression: "JSON.stringify(window.__saugerHardwareProbe.run())", returnByValue: true } }]);
     assert.equal(socket.closed, true);
 });
 

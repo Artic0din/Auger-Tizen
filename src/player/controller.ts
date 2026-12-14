@@ -669,7 +669,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         });
         this.controlSocket = deps.controlSocket === undefined ? undefined : new PlaybackControlSocket({
             session: deps.session,
-            client: { name: "Auger-Tizen", version: deps.device.appVersion },
+            client: { name: "Sauger-Tizen", version: deps.device.appVersion },
             clock: deps.clock,
             socket: deps.controlSocket,
             onCommand: (command) => this.handleRemoteControlCommand(command),
@@ -929,7 +929,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                 mode,
                 track: row === undefined ? undefined : { source: row.source, delivery: row.delivery, codec: row.codec, language: row.language, forced: row.forced, hearingImpaired: row.hearingImpaired },
                 drawnBy,
-                // AVPlay-drawn text has no file of Auger's to load, unless it stands in for one that failed.
+                // AVPlay-drawn text has no file of Sauger's to load, unless it stands in for one that failed.
                 load: drawnBy === "overlay" || (drawnBy === "avplay" && media.load === "fallback") ? media.load : "not_needed",
                 cues,
                 syncMs,
@@ -3451,7 +3451,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
                         abort.abort();
                         return;
                     }
-                    console.warn("Auger playback: the session did not stop; the server will time it out", failure);
+                    console.warn("Sauger playback: the session did not stop; the server will time it out", failure);
                 });
             }
             if (!current()) return;
@@ -3732,7 +3732,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             return false;
         }
         if (!heads.some(head => /#EXT-X-DEFINE|\{\$/.test(head))) return false;
-        console.warn(`Auger playback: the HLS playlist uses #EXT-X-DEFINE, which AVPlay cannot read (delivery ${plan.delivery})`);
+        console.warn(`Sauger playback: the HLS playlist uses #EXT-X-DEFINE, which AVPlay cannot read (delivery ${plan.delivery})`);
         return true;
     }
 

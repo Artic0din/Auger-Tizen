@@ -37,7 +37,7 @@ Hardware, AVPlay, Chromium 108, and Samsung remote facts that cannot be inferred
   - DOM `<img>` `onerror` hides HTTP status (trickplay sheets run one blind manifest renewal on error) and decodable JPEG error bodies fire `load`.
   - Browser `fetch` cannot strip `Authorization`/`X-Profile-*` across redirects (refuse redirects and cross-origin bandwidth probes); `navigator.connection.type` is often unknown on Tizen.
   - Packaged `.wgt` WebSockets send `Origin: file://` (accepted by Silo server).
-  - Companion LAN Cast (`_silocast._tcp` mDNS + inbound TLS-PSK) is platform-blocked under Auger's `.wgt` privilege ceiling.
+  - Companion LAN Cast (`_silocast._tcp` mDNS + inbound TLS-PSK) is platform-blocked under Sauger's `.wgt` privilege ceiling.
   - Tizen has no OS per-app language setting; bundling all catalogs into `main.js` added 277 ms to S95C first paint (#595).
   - `navSampling` stays off by default: S95C p95 noise (top-bar dropdown swing ~22 ms) exceeded the 4.2 ms overhead ceiling (#876).
 

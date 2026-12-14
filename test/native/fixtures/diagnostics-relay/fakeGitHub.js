@@ -1,8 +1,8 @@
 // In-memory GitHub Issues destination for relay cases. Plain ES module with no Node imports so the same
 // cases can run under node:test and in a browser harness on the TV (Chromium 108).
 
-export const RELAY_URL = "https://auger-diagnostics.plaintextlab.com/report";
-const REPO = "Artic0din/Auger-Tizen";
+export const RELAY_URL = "https://diagnostics.sauger.dev/report";
+const REPO = "LiamKenyon/Sauger-Tizen";
 const ISSUES_URL = `https://api.github.com/repos/${REPO}/issues`;
 
 /** A fresh destination. `seed` pre-loads open issues as `{ number, title, body, comments? }`. */
@@ -51,7 +51,7 @@ export function fakeGitHub(seed = []) {
 }
 
 function withDecodedMetadata(text) {
-  const decoded = [...text.matchAll(/<!--\s*auger-state:(?:v2:|inc1:)?([A-Za-z0-9+/=]+)\s*-->/g)].map((match) => {
+  const decoded = [...text.matchAll(/<!--\s*sauger-state:(?:v2:|inc1:)?([A-Za-z0-9+/=]+)\s*-->/g)].map((match) => {
     try {
       const binary = atob(match[1]);
       return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
@@ -95,8 +95,8 @@ export function fnv(input) {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
-/** Fingerprint the deployed relay wrote into `auger-fp` markers. */
+/** Fingerprint the deployed relay wrote into `sauger-fp` markers. */
 export const deployedLegacyFingerprint = (app, tv, signature) => fnv([app, tv, signature].join("\n"));
 
-/** Client incidentGroupKey digest (src/diagnosticsIncident.ts), the `auger-group:inc1` marker value. */
+/** Client incidentGroupKey digest (src/diagnosticsIncident.ts), the `sauger-group:inc1` marker value. */
 export const incidentGroupId = (app, tv, inc) => fnv(["inc1", app, tv, inc.cat, inc.op, inc.stage, inc.code ?? ""].join("\n"));

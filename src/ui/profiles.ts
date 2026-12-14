@@ -273,8 +273,8 @@ export function mountProfiles(root: HTMLElement, options: ProfileOptions): Profi
             const text = translate("profiles.loading");
             body.setAttribute("aria-label", text);
             const wordmark = el("img", "profile-loading-wordmark");
-            wordmark.src = "img/auger-wordmark.png";
-            wordmark.alt = "Auger";
+            wordmark.src = "img/sauger-wordmark.png";
+            wordmark.alt = "Sauger";
             const indicator = el("span", "marquee-spinner");
             indicator.setAttribute("aria-hidden", "true");
             body.append(wordmark, indicator, el("p", "profile-loading-message", text));

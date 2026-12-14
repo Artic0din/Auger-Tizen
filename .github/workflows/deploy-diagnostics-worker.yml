@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.ref == 'refs/heads/main' && 'deploy-auger-diagnostics-production' || format('deploy-auger-diagnostics-non-main-{0}', github.run_id) }}
+  group: ${{ github.ref == 'refs/heads/main' && 'deploy-sauger-diagnostics-production' || format('deploy-sauger-diagnostics-non-main-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:

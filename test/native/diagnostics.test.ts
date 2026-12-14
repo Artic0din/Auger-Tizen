@@ -233,9 +233,9 @@ test("diagnostics hash URL round-trips, stays under the QR length budget, and fo
     assert.ok(!url.includes("secret.internal"));
 
     const discord = formatDiscordDiagnostics(decoded);
-    assert.ok(discord.includes("**Auger Bug Report**"));
+    assert.ok(discord.includes("**Sauger Bug Report**"));
     assert.ok(discord.includes("TV: UE50CU7095, Firmware 1650, Tizen 8.0"));
-    assert.ok(discord.includes("Auger: 0.2.1"));
+    assert.ok(discord.includes("Sauger: 0.2.1"));
     assert.ok(discord.includes("Playback: Direct play · MKV"));
 
     const github = new URL(buildGitHubBugReportUrl(decoded));
@@ -322,7 +322,7 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
             if (paginatePageTwo && !url.includes("page=2")) {
                 return new Response(JSON.stringify([{ number: 700, body: "unrelated", comments: 0 }]), {
                     status: 200,
-                    headers: { Link: `<https://api.github.com/repos/Artic0din/Auger-Tizen/issues?state=open&labels=diagnostics&per_page=100&page=2>; rel="next"` },
+                    headers: { Link: `<https://api.github.com/repos/LiamKenyon/Sauger-Tizen/issues?state=open&labels=diagnostics&per_page=100&page=2>; rel="next"` },
                 });
             }
             return new Response(JSON.stringify(openIssues), { status: 200 });
@@ -351,9 +351,9 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
         }
         return new Response("not found", { status: 404 });
     };
-    const env = { GITHUB_TOKEN: "test-secret-not-real", GITHUB_REPO: "Artic0din/Auger-Tizen", DIAGNOSTICS_RATE_LIMITER: atomicLimiter };
+    const env = { GITHUB_TOKEN: "test-secret-not-real", GITHUB_REPO: "LiamKenyon/Sauger-Tizen", DIAGNOSTICS_RATE_LIMITER: atomicLimiter };
 
-    const bad = await handleRequest(new Request("https://auger-diagnostics.plaintextlab.com/report", { method: "POST", body: "{}" }), env, { fetch: fakeFetch });
+    const bad = await handleRequest(new Request("https://diagnostics.sauger.dev/report", { method: "POST", body: "{}" }), env, { fetch: fakeFetch });
     assert.equal(bad.status, 400);
 
     // Oversized streaming request cancels early and still returns JSON 413 even if stream cancellation throws.
@@ -370,7 +370,7 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
         },
     }, { highWaterMark: 0 });
     const oversized = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.9" },
             body: hugeStream,
@@ -412,7 +412,7 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
 
     // 1. First report creates a new `diagnostics` + `needs-triage` issue with fingerprint + state markers.
     const first = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
             body: JSON.stringify(payload),
@@ -423,7 +423,7 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
     assert.equal(first.status, 201);
     assert.deepEqual(await first.json(), { ok: true, status: "created", issueNumber: 888, reportId: "AUG-888" });
     assert.equal(posted.length, 1);
-    assert.equal(posted[0]?.url, "https://api.github.com/repos/Artic0din/Auger-Tizen/issues");
+    assert.equal(posted[0]?.url, "https://api.github.com/repos/LiamKenyon/Sauger-Tizen/issues");
     assert.equal(posted[0]?.body.type, "Bug");
     assert.deepEqual(posted[0]?.body.labels, ["diagnostics", "needs-triage"]);
     const issueBody = String(posted[0]?.body.body ?? "");
@@ -433,11 +433,11 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
     assert.ok(issueBody.includes("UE50CU7095"));
     assert.ok(issueBody.includes("64 / 128 MB (limit 512 MB)"));
     assert.ok(issueBody.includes("burn_in · embedded ASS (burn_in_only)"));
-    assert.ok(issueBody.includes("<!-- auger-fp:"));
+    assert.ok(issueBody.includes("<!-- sauger-fp:"));
 
     // 2. Identical follow-up (even with different uptime/memory/position) returns `duplicate` with ZERO new issues or comments.
     const dup = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.11" },
             body: JSON.stringify({ ...payload, up: 45, mem: "80 / 128 MB (limit 512 MB)", play: { ...payload.play, pos: "15:00 / 2:00:00" } }),
@@ -456,7 +456,7 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
         log: [...payload.log, "01:05:00 [playback] rebuffer #3"],
     };
     const diff = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.12" },
             body: JSON.stringify(updatedPayload),
@@ -467,14 +467,14 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
     assert.equal(diff.status, 200);
     assert.deepEqual(await diff.json(), { ok: true, status: "updated", issueNumber: 888, reportId: "AUG-888" });
     assert.equal(posted.length, 2);
-    assert.equal(posted[1]?.url, "https://api.github.com/repos/Artic0din/Auger-Tizen/issues/888/comments");
+    assert.equal(posted[1]?.url, "https://api.github.com/repos/LiamKenyon/Sauger-Tizen/issues/888/comments");
     const commentBody = String(posted[1]?.body.body ?? "");
     assert.ok(commentBody.includes("**Firmware:** `1650` → `1661`"));
     assert.ok(commentBody.includes("rebuffer #3"));
 
     // 3b. Retrying the exact same updated follow-up (firmware 1 -> 2 -> 2) detects the prior comment hash and returns `duplicate`.
     const diffRetry = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.13" },
             body: JSON.stringify(updatedPayload),
@@ -489,7 +489,7 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
     // 3c. Pagination follows Link rel="next" to find an open match on page 2, and lookup failure returns retryable 502 instead of opening a duplicate.
     paginatePageTwo = true;
     const pagedMatch = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.14" },
             body: JSON.stringify(payload),
@@ -503,7 +503,7 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
 
     failLookupOnce = true;
     const lookupFailed = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.15" },
             body: JSON.stringify(payload),
@@ -514,7 +514,7 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
     assert.equal(lookupFailed.status, 502);
     invalidLookupJsonOnce = true;
     const malformedLookup = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.16" },
             body: JSON.stringify(payload),
@@ -527,7 +527,7 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
 
     // 3d. Allowlisted err passes through; unrecognized token-like or Markdown err values are dropped at the Worker boundary.
     const unsafeErr = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.17" },
             body: JSON.stringify({ v: 1, app: "0.3.0", tv: "QE65S95C", err: "SecretToken12345678901234567890" }),
@@ -543,15 +543,15 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
     // 3e. Concurrent first reports for the same new fingerprint serialize cleanly into 1 created + 1 duplicate.
     const burstPayload = { v: 1, app: "0.3.0", tv: "QE65S95C", err: "RangeError", auto: true };
     const [burstA, burstB] = await Promise.all([
-        handleRequest(new Request("https://auger-diagnostics.plaintextlab.com/report", { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.20" }, body: JSON.stringify(burstPayload) }), env, { fetch: fakeFetch }),
-        handleRequest(new Request("https://auger-diagnostics.plaintextlab.com/report", { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.21" }, body: JSON.stringify(burstPayload) }), env, { fetch: fakeFetch }),
+        handleRequest(new Request("https://diagnostics.sauger.dev/report", { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.20" }, body: JSON.stringify(burstPayload) }), env, { fetch: fakeFetch }),
+        handleRequest(new Request("https://diagnostics.sauger.dev/report", { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.21" }, body: JSON.stringify(burstPayload) }), env, { fetch: fakeFetch }),
     ]);
     const burstStatuses = [await burstA.json(), await burstB.json()].map((item: { status: string }) => item.status).sort();
     assert.deepEqual(burstStatuses, ["created", "duplicate"]);
 
     // 4. Concurrent requests against the same IP respect the atomic quota and advertise the 60 s binding Retry-After.
     const responses = await Promise.all(Array.from({ length: 7 }, () => handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.5" },
             body: JSON.stringify(payload),
@@ -645,7 +645,7 @@ test("DiagnosticsCollector captures runtime memory, source/subtitle telemetry, d
 
     // Opt-in auto-reporting persists delivered fingerprints only after success and distinguishes distinct app errors.
     collector.setAutoReportEnabled(true);
-    assert.equal(storage.getItem("auger.diagnostics.autoReport"), "1");
+    assert.equal(storage.getItem("sauger.diagnostics.autoReport"), "1");
     collector.recordPlaybackError("terminal", "source_unreadable", { positionSeconds: 754, durationSeconds: 7200 });
     const playbackFp = diagnosticsFingerprint(collector.snapshot(), undefined, "playback");
     assert.equal(collector.canAutoReport(playbackFp), true);
@@ -768,10 +768,10 @@ test("playback failure diagnostics capture AVPlay error codes, route fallbacks, 
         }
         return new Response(JSON.stringify({ id: 1 }), { status: 201 });
     };
-    const env = { GITHUB_TOKEN: "test-secret-not-real", GITHUB_REPO: "Artic0din/Auger-Tizen" };
+    const env = { GITHUB_TOKEN: "test-secret-not-real", GITHUB_REPO: "LiamKenyon/Sauger-Tizen" };
 
     const first = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.1" },
             body: JSON.stringify({
@@ -801,7 +801,7 @@ test("playback failure diagnostics capture AVPlay error codes, route fallbacks, 
 
     // Same AVPlay code with HDR toggled Off posts a diff comment on #910 showing HDR setting change.
     const hdrDiff = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.2" },
             body: JSON.stringify({
@@ -821,7 +821,7 @@ test("playback failure diagnostics capture AVPlay error codes, route fallbacks, 
 
     // A second valid AVPlay code (startup_timeout) opens a separate issue (#911) distinct from PLAYER_ERROR_NOT_SUPPORTED_FORMAT (#910).
     const secondValid = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.3" },
             body: JSON.stringify({
@@ -842,7 +842,7 @@ test("playback failure diagnostics capture AVPlay error codes, route fallbacks, 
 
     // Unrecognized PLAYER_ERROR_-prefixed or token-like raw av values are dropped at the Worker boundary (#912).
     const droppedToken = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.4" },
             body: JSON.stringify({
@@ -863,7 +863,7 @@ test("playback failure diagnostics capture AVPlay error codes, route fallbacks, 
     assert.ok(!droppedBody.includes("| AVPlay error |"));
 
     const stageFallback = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.5" },
             body: JSON.stringify({
@@ -929,14 +929,14 @@ test("diagnostics relay retries issue creation without type when GitHub rejects 
     };
 
     const res = await handleRequest(
-        new Request("https://auger-diagnostics.plaintextlab.com/report", {
+        new Request("https://diagnostics.sauger.dev/report", {
             method: "POST",
             headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.99" },
             body: JSON.stringify({ v: 1, app: "0.2.1", tv: "QE65S95C" }),
         }),
         {
             GITHUB_TOKEN: "ghp_test_token",
-            GITHUB_REPO: "Artic0din/Auger-Tizen",
+            GITHUB_REPO: "LiamKenyon/Sauger-Tizen",
             DIAGNOSTICS_RATE_LIMITER: { limit: async () => ({ success: true }) },
         },
         { fetch: fakeFetch },

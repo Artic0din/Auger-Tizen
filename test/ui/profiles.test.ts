@@ -357,7 +357,7 @@ tvTest("a profile without a PIN is chosen with the remote and handed to browse; 
         const img = node instanceof HTMLImageElement ? node : null;
         return { visible: img !== null && img.offsetParent !== null, src: img?.getAttribute("src"), loaded: img !== null && img.complete && img.naturalWidth > 0 };
     });
-    assert.deepEqual(profileWordmark, { visible: true, src: "img/auger-wordmark.png", loaded: true });
+    assert.deepEqual(profileWordmark, { visible: true, src: "img/sauger-wordmark.png", loaded: true });
     assert.equal(await tv.page.locator(".profile-loading-wordmark").isVisible(), true);
     list.release();
     await screenIs(tv, "profiles");
@@ -1270,7 +1270,7 @@ tvTest("submitting a restricted child profile without selected libraries shows a
     assert.equal(tv.fake.paths().filter(path => path === "POST /profiles").length, 0);
 });
 
-tvTest("remembered-profile offline restore keeps the Auger startup splash mounted until restoreOffline resolves (#992)", async tv => {
+tvTest("remembered-profile offline restore keeps the Sauger startup splash mounted until restoreOffline resolves (#992)", async tv => {
     await picker(tv);
     const owner: ProfileSummary = { id: "p-owner", name: "Owner", hasPin: false, isPrimary: true, isChild: false, avatarUrl: undefined };
     const mountHeldOfflineLaunch = async (): Promise<number> => {
@@ -1301,12 +1301,12 @@ tvTest("remembered-profile offline restore keeps the Auger startup splash mounte
     };
 
     const baselineListeners = await mountHeldOfflineLaunch();
-    const splash = tv.page.locator(".auger-startup-splash");
+    const splash = tv.page.locator(".sauger-startup-splash");
     await splash.waitFor({ state: "visible" });
     await tv.jump(500);
     assert.equal(await splash.count(), 1, "splash stays mounted while restoreOffline is pending");
     const state = await splash.evaluate(node => {
-        const img = node.querySelector("img.auger-loading-wordmark");
+        const img = node.querySelector("img.sauger-loading-wordmark");
         return {
             color: getComputedStyle(node).color,
             focused: document.activeElement === node,
@@ -1320,7 +1320,7 @@ tvTest("remembered-profile offline restore keeps the Auger startup splash mounte
     });
     assert.equal(state.color, "rgb(237, 237, 237)");
     assert.equal(state.focused, true);
-    assert.equal(state.src, "img/auger-wordmark.png");
+    assert.equal(state.src, "img/sauger-wordmark.png");
     assert.equal(state.loaded, true);
     assert.equal(state.hasSpinner, true);
     assert.equal(state.lang, "en");

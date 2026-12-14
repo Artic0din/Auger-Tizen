@@ -5,7 +5,7 @@
 import type { AVPlay } from "./player/avplay.ts";
 import type { PublicStorage } from "./session/deviceIdentity.ts";
 
-const STORAGE_KEY = "auger.screenLog";
+const STORAGE_KEY = "sauger.screenLog";
 const MAX_LINES = 30;
 const BOX_STYLE = "position:fixed;top:0;left:0;margin:0;padding:10px 14px;max-width:900px;z-index:2147483647;"
     + "background:rgba(0,0,0,.82);color:#7CFC00;font:16px/21px monospace;white-space:pre-wrap;word-break:break-all;pointer-events:none";

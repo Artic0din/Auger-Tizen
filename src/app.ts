@@ -73,7 +73,7 @@ export function mountApp(root: HTMLElement, options: AppOptions): SiloApp {
         stopStartupSplashCatalog = undefined;
         startupSplashNode?.remove();
         startupSplashNode = undefined;
-        for (const node of root.querySelectorAll(":scope > .auger-startup-splash")) node.remove();
+        for (const node of root.querySelectorAll(":scope > .sauger-startup-splash")) node.remove();
     };
     const showStartupSplash = (): void => {
         clearStartupSplash();
