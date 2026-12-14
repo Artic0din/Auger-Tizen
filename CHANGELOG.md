@@ -6,6 +6,27 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.32.3] - 2026-12-13
+
+### Fixes
+
+- **Interface**: Route short episode labels through episodeLabel owner ([#1129](https://github.com/Artic0din/Auger-Tizen/pull/1129), [`973ff6f1`](https://github.com/Artic0din/Auger-Tizen/commit/973ff6f1))
+
+### Refactors & Maintenance
+
+- **Contracts**: Sync silo-server contracts to 400a9cf2ce ([#1130](https://github.com/Artic0din/Auger-Tizen/pull/1130), [`1205540a`](https://github.com/Artic0din/Auger-Tizen/commit/1205540a))
+- **Contracts**: Sync silo-server contracts to c219110a79 ([#1131](https://github.com/Artic0din/Auger-Tizen/pull/1131), [`4127349e`](https://github.com/Artic0din/Auger-Tizen/commit/4127349e))
+- **Contracts**: Sync silo-server contracts to fc9476cd0e ([#1133](https://github.com/Artic0din/Auger-Tizen/pull/1133), [`80ef8373`](https://github.com/Artic0din/Auger-Tizen/commit/80ef8373))
+
+### Tests
+
+- **Guards**: Ban bare docs/*.md paths that do not exist locally ([#1125](https://github.com/Artic0din/Auger-Tizen/pull/1125), [`9b035e32`](https://github.com/Artic0din/Auger-Tizen/commit/9b035e32))
+- **Guards**: Ban Chromium 108-unsupported CSS tokens ([#1123](https://github.com/Artic0din/Auger-Tizen/pull/1123), [`22239d70`](https://github.com/Artic0din/Auger-Tizen/commit/22239d70))
+
+### CI
+
+- Ban Apple TV jargon from PR Release Notes ([#1127](https://github.com/Artic0din/Auger-Tizen/pull/1127), [`3aa9c293`](https://github.com/Artic0din/Auger-Tizen/commit/3aa9c293))
+
 ## [0.32.2] - 2026-12-11
 
 ### Fixes
