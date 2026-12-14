@@ -1,6 +1,7 @@
 import type { AppOptions } from "./app.ts";
 import { findAVPlay } from "./player/avplay.ts";
 import { probeHdrPanel } from "./player/capabilities.ts";
+import { screenLog } from "./screenLog.ts";
 import type { PublicStorage } from "./session/deviceIdentity.ts";
 import { findTizenKeyManager } from "./session/secretStore.ts";
 
@@ -90,9 +91,12 @@ export function platformOptions(appVersion: string): AppOptions {
     const hdrSupported = probeHdrPanel().hdr10;
     const avplay = findAVPlay();
     registerMediaKeys();
+    screenLog.attach(storage, appVersion);
+    if (typeof window !== "undefined") screenLog.watchPage(window, url => window.fetch(url, { cache: "reload", credentials: "omit" }));
+    if (avplay !== undefined) screenLog.watchPlayer(avplay);
     return {
         core: {
-            fetch: (url, init) => window.fetch(url, init),
+            fetch: (url, init) => screenLog.request(url, init, () => window.fetch(url, init)),
             publicStorage: storage,
             keyManager: findTizenKeyManager(),
             randomBytes,

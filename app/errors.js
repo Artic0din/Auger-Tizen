@@ -1,9 +1,12 @@
-// Tizen 5.0 test build only: print script errors on screen, because the TV shows no console.
+// Prints errors that stop the app from starting, because the TV shows no console. Once the app is up,
+// errors go to the on-screen log instead, which Settings, Diagnostics turns on and off.
 // Plain ES5 and loaded first, so it still works when main.js does not.
 (function () {
     var box;
     function show(text) {
         if (!document.body) return;
+        var screen = document.getElementById("screen");
+        if (!box && screen && screen.firstElementChild && !document.querySelector(".auger-startup-splash")) return;
         if (!box) {
             box = document.createElement("pre");
             var s = box.style;

@@ -5,6 +5,7 @@ import { STILL_WATCHING_CHOICES, stillWatchingLabel, type StillWatchingPreferenc
 import { FocusHost, type FocusItem, type FocusTarget, type Zone } from "./browseFocus.ts";
 import { actionButton, zoneNode } from "./browseViews.ts";
 import { el } from "./screen.ts";
+import { screenLog } from "../screenLog.ts";
 import { remoteKey } from "./keys.ts";
 import { SettingsState } from "./settingsState.ts";
 import type { ProfileLaunch, LaunchBehavior } from "../session/profileLaunch.ts";
@@ -860,13 +861,26 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             const clear = actionButton("clear-diagnostics", "Clear Session Log", () => { diagnosticsCollector.clear(); diagnosticsStatus = { kind: "ok", text: "Session log cleared." }; render({ zone: "settings-rows", key: "send-diagnostics" }); });
             clear.element.classList.add("settings-server-action");
             clear.element.prepend(navigationIcon("reset"));
-            rows.push(send, share, autoToggle, clear);
+            const logToggle = actionButton("screen-log", "On-screen Log", () => {
+                screenLog.setEnabled(!screenLog.enabled);
+                render({ zone: "settings-rows", key: "screen-log" });
+            });
+            logToggle.element.appendChild(el("span", "settings-row-value", onOffText(screenLog.enabled)));
+            logToggle.element.setAttribute("role", "switch");
+            logToggle.element.setAttribute("aria-label", "On-screen Log");
+            logToggle.element.setAttribute("aria-checked", String(screenLog.enabled));
+            const logDisclosure = el("p", "settings-value", "Shows playback steps and errors over the app, to photograph when something goes wrong. Nothing is sent from this TV by this log.");
+            logDisclosure.id = "screen-log-disclosure";
+            logToggle.element.setAttribute("aria-describedby", logDisclosure.id);
+            rows.push(send, share, autoToggle, clear, logToggle);
             body.append(
                 send.element,
                 share.element,
                 autoToggle.element,
                 disclosure,
                 clear.element,
+                logToggle.element,
+                logDisclosure,
             );
             if (diagnosticsStatus !== undefined) {
                 const note = el("p", diagnosticsStatus.kind === "error" ? "browse-text browse-error settings-warning" : "settings-value", diagnosticsStatus.text);
