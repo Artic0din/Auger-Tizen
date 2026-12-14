@@ -117,8 +117,11 @@ export function detailsLoadingView(route: LoadingRoute, context: Pick<ViewContex
     const landscape = usesLandscapeRail(seed?.type ?? (route.seriesContext !== undefined ? "series" : undefined));
     const rail = el("div", "details-loading-rail");
     const cards = el("div", "details-loading-cards");
-    cards.style.gap = `${landscape ? 34 : 44}px`;
-    for (let index = 0; index < (landscape ? 4 : 6); index++) cards.append(landscape ? placeholder(400, 225, 12) : placeholder(220, 330, 12));
+    for (let index = 0; index < (landscape ? 4 : 6); index++) {
+        const card = landscape ? placeholder(400, 225, 12) : placeholder(220, 330, 12);
+        if (index > 0) card.style.marginLeft = `${landscape ? 34 : 44}px`;
+        cards.append(card);
+    }
     rail.append(placeholder(220, 26, 6), cards);
 
     const page = el("div", "details-loading-page");

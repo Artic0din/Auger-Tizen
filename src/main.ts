@@ -1,3 +1,4 @@
+import "./compat/tizen5.ts";
 import { boot } from "./bootstrap.ts";
 import { probeYouTubeHandoff, runHardwareProbe, startMediaKeyCapture } from "./diagnosticsHardwareProbe.ts";
 import "./theme.css";

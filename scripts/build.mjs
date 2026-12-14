@@ -1,5 +1,5 @@
 // Stage the Tizen web app in dist/wgt: static files from app/ plus one
-// classic-script bundle of src/main.ts for Tizen 8.0's Chromium 108 engine.
+// classic-script bundle of src/main.ts for Tizen 5.0's Chromium 63 engine.
 import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import { cpSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -7,6 +7,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeCatalogFiles } from "./catalog-files.ts";
 import { checkCycles } from "./check-cycles.mjs";
+import { lowerRegex } from "./lower-regex.ts";
+import { lowerCss } from "./lower-css.ts";
 
 const DEFAULT_VERSION = "0.0.1";
 const WIDGET_VERSION = /(<widget\b[^>]*\bversion=")([^"]+)(")/;
@@ -60,13 +62,17 @@ const result = await build({
     outfile: join(stageDir, "js", "main.js"),
     bundle: true,
     format: "iife",
-    target: "chrome108",
+    target: "chrome63",
     // app/fonts is copied beside js/; the stylesheet's relative URL must stay as written.
     external: ["../fonts/*"],
     define: { APP_VERSION: JSON.stringify(version) },
     metafile: true,
     logLevel: "info"
 });
+
+console.log(`Rewrote ${lowerRegex(join(stageDir, "js", "main.js"))} regular expressions for Chromium 63`);
+
+console.log(lowerCss(join(stageDir, "js", "main.css"), join(stageDir, "tizen5-dom.js")).join("\n"));
 
 checkCycles(result.metafile, undefined, { rootDir: root, srcDir: realpathSync(join(root, "src")) });
 

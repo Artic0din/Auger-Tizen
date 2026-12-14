@@ -14,9 +14,9 @@ const EXPECTED_PRIVILEGES = [
 ];
 const TMDB_LOGO_SHA256 = "8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c";
 
-test("the packaged app requires Tizen 8.0", () => {
+test("the packaged app requires Tizen 5.0", () => {
     const config = readFileSync(new URL("../../dist/wgt/config.xml", import.meta.url), "utf8");
-    assert.match(config, /<tizen:application\b[^>]*\brequired_version="8\.0"/);
+    assert.match(config, /<tizen:application\b[^>]*\brequired_version="5\.0"/);
 });
 
 test("the package requests only the three allowed privileges and enables hardware keys", () => {
@@ -85,6 +85,8 @@ test("build stamps staged config.xml and APP_VERSION from an exact release tag w
         mkdirSync(join(workDir, "scripts"), { recursive: true });
         cpSync(join(repoRoot, "scripts", "build.mjs"), join(workDir, "scripts", "build.mjs"));
         cpSync(join(repoRoot, "scripts", "catalog-files.ts"), join(workDir, "scripts", "catalog-files.ts"));
+        cpSync(join(repoRoot, "scripts", "lower-regex.ts"), join(workDir, "scripts", "lower-regex.ts"));
+        cpSync(join(repoRoot, "scripts", "lower-css.ts"), join(workDir, "scripts", "lower-css.ts"));
         cpSync(join(repoRoot, "scripts", "check-cycles.mjs"), join(workDir, "scripts", "check-cycles.mjs"));
         symlinkSync(join(repoRoot, "src"), join(workDir, "src"));
         symlinkSync(nodeModulesDir, join(workDir, "node_modules"));

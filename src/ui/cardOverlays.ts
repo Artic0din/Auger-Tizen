@@ -341,9 +341,13 @@ export function overlayLayer(card: Card, prefs: CardOverlayPrefs, variant: "post
     layer.setAttribute("aria-hidden", "true");
     const stack = (name: string, badges: readonly Resolved[], align: "flex-start" | "flex-end" | "stretch", rail?: Rail): HTMLElement => {
         const node = el("span", `card-overlay-stack card-overlay-${name}`);
-        node.style.gap = px(preset.gap);
         node.style.alignItems = align;
-        for (const badge of badges) node.appendChild(badgeNode(badge, preset, scale, px, rail));
+        // Margins rather than `gap`, which Chromium 63 ignores on a flex box.
+        for (const badge of badges) {
+            const child = badgeNode(badge, preset, scale, px, rail);
+            if (node.firstChild) child.style.marginTop = px(preset.gap);
+            node.appendChild(child);
+        }
         return layer.appendChild(node);
     };
     const topTrailing = variant === "poster" ? EDGE_INSET + WATCH_STATUS_SIZE + EDGE_GAP : EDGE_INSET;
@@ -378,12 +382,17 @@ export function overlayLayer(card: Card, prefs: CardOverlayPrefs, variant: "post
         node.style.bottom = bottom;
         for (let level = 0; level < levels; level += 1) {
             const row = node.appendChild(el("span", "card-overlay-row"));
-            row.style.columnGap = px(EDGE_GAP);
-            row.style.rowGap = px(preset.gap);
+            if (level > 0) row.style.marginTop = px(preset.gap);
             const leading = left[left.length - levels + level];
             const trailing = right[right.length - levels + level];
-            if (leading !== undefined) row.appendChild(badgeNode(leading, preset, scale, px));
-            if (trailing !== undefined) row.appendChild(badgeNode(trailing, preset, scale, px)).classList.add("card-overlay-trailing");
+            const first = leading === undefined ? undefined : row.appendChild(badgeNode(leading, preset, scale, px));
+            if (trailing === undefined) continue;
+            const second = row.appendChild(badgeNode(trailing, preset, scale, px));
+            second.classList.add("card-overlay-trailing");
+            // The row gap shows only if the pair wraps; both badges sit on the row's bottom edge.
+            if (first === undefined) continue;
+            first.style.marginRight = px(EDGE_GAP);
+            second.style.marginTop = px(preset.gap);
         }
     }
     return layer.childElementCount === 0 ? undefined : layer;
