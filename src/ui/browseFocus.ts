@@ -12,6 +12,7 @@ import { readsInlineRightToLeft, startOffset, startsAtOrPast } from "./inlineAxi
 import { remoteKey } from "./keys.ts";
 import { heldSelect, isFreshSelect, listenSelectRelease, moveSelect } from "./selectRelease.ts";
 import { SkylineScroll } from "./skylineScroll.ts";
+import { reducedMotion } from "./performanceMode.ts";
 
 const SELECT_HOLD_MS = 650;
 
@@ -177,7 +178,7 @@ export class FocusHost {
         const holding = sameVisit && held !== undefined && held.element === document.activeElement ? this.focused() : undefined;
         this.cancelPress();
         const changed = (this.view?.transition?.key ?? this.view?.name) !== (view.transition?.key ?? view.name);
-        const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const reduced = reducedMotion();
         const animate = changed && this.view !== undefined && this.container.classList.contains("skyline-root") && !reduced;
         const drift = view.transition !== undefined && view.transition.group === this.view?.transition?.group;
         if (changed || reduced) {
@@ -215,6 +216,8 @@ export class FocusHost {
         const revealViewport = this.viewport();
         const revealing = sameVisit && view.name.startsWith("item:") ? this.scroll.motion(revealViewport) : undefined;
         const previous = sameVisit ? this.locate(document.activeElement) : undefined;
+        // An instant reveal leaves no motion to resume: rows a Details repaint adds above focus must not move the focused card.
+        const focusedTop = reduced && revealing === undefined && sameVisit && view.name.startsWith("item:") ? previous?.item.element.getBoundingClientRect().top : undefined;
         const kept = previous === undefined ? undefined : { zone: previous.zone.id, key: previous.item.key };
         const unchanged = sameVisit ? kept ?? focus ?? this.memoryTarget() : undefined;
         const previousZone = view.zones.find(zone => zone.id === previous?.zone.id);
@@ -273,6 +276,10 @@ export class FocusHost {
                 this.scroll.resume(revealViewport, aim === undefined ? revealing : { ...revealing, fromLeft: revealing.fromLeft + aim.left - revealing.left, fromTop: revealing.fromTop + aim.top - revealing.top, left: aim.left, top: aim.top });
             }
             const element = this.locate(document.activeElement)?.item.element;
+            if (focusedTop !== undefined && element !== undefined) {
+                const shift = element.getBoundingClientRect().top - focusedTop;
+                if (Math.abs(shift) >= 1) this.viewport().scrollTop += shift;
+            }
             if ((this.container.dataset.view === "search" || this.container.dataset.view?.startsWith("person:") || this.container.classList.contains("section-catalog") || this.container.classList.contains("library-browse") || this.container.classList.contains("requests-hub") || this.container.classList.contains("details-series-scene") || this.container.classList.contains("accounts-screen") || this.container.dataset.view === "watchParty:lobby" || element?.closest(".settings-modal-options, .audiobook-description-body") != null) && element !== undefined) {
                 const viewport = element.closest<HTMLElement>(".browse-panel-list, .settings-modal-options, .settings-pane, .skyline-content, .accounts-rail, .accounts-pane, .accounts-settings, .audiobook-description-body") ?? this.container;
                 const card = element.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();

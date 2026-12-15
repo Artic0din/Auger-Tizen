@@ -9,6 +9,7 @@ import { shownLocale } from "../i18n/format.ts";
 import { integerText } from "../i18n/numbers.ts";
 import { translate } from "../i18n/translate.ts";
 import { runtimeText } from "./cardPresentation.ts";
+import { performanceMode } from "./performanceMode.ts";
 
 const palette = new Map<string, Tints>();
 export function requestTrack(progress: RequestProgress, labels = false): HTMLElement {
@@ -156,7 +157,8 @@ export function requestHero(title: RequestTitle | MediaRequest, baseUrl: string,
     const path = metadata?.backdropPath ?? title.backdropPath;
     const reference = path?.startsWith("/") && !path.startsWith("//") ? `https://image.tmdb.org/t/p/w1280${path}` : path;
     const url = artworkUrl(reference, baseUrl);
-    if (url !== undefined) root.appendChild(heroBackdrop(url, undefined, palette, detail));
+    // Performance Mode drops the hub backdrop; the detail page keeps it.
+    if (url !== undefined && (detail || !performanceMode())) root.appendChild(heroBackdrop(url, undefined, palette, detail));
     const copy = el("div", "requests-hero-copy");
     // Apple's detail progress and discover hub preview exclude unavailable: the action or card says so, and nothing was requested (RequestDetailViewModel.progress, TVRequestsPage.marqueeContent).
     const titleProgress = requestProgress(title), progress = titleProgress?.display === "unavailable" && (detail || "request" in title) ? undefined : titleProgress;

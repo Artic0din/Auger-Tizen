@@ -13,6 +13,7 @@ import { activeFacetCount, browseMediaType, canReset, cleared, directionLabel, e
 import type { DiscoveryState } from "./libraryDiscovery.ts";
 import { emptyState, type StateSymbol } from "./libraryStates.ts";
 import { el } from "./screen.ts";
+import { reducedMotion } from "./performanceMode.ts";
 
 /** TVLibraryGridViewModel.pageSize and TVCatalogGrid's prefetch lead. */
 export const BROWSE_PAGE_SIZE = 100;
@@ -46,7 +47,7 @@ function fitText(node: HTMLElement, minimum: number): void {
  * layer beside the page, since each render replaces the page's children; the live panel closes at once, so focus moves now.
  */
 export function leavePanel(container: HTMLElement): void {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (reducedMotion()) return;
     const live = Array.from(container.querySelectorAll<HTMLElement>(".browse-panel-scrim, .browse-sort-panel, .browse-filter-panel"));
     if (live.length === 0) return;
     const layer = el("div", "browse library-browse browse-panel-layer");
@@ -291,7 +292,7 @@ export function browsePage(route: LibraryRoute, state: DiscoveryState, handlers:
     shownPanels.set(route, panel?.kind);
     if (panel === undefined) return { content, zones, back: undefined };
     // TVLibraryGridView.swift:121 animates on `openPanel` changing; a draft edit re-renders the same panel without a fade.
-    const entering = shownPanel !== panel.kind ? " browse-panel-enter" : "";
+    const entering = shownPanel !== panel.kind && !reducedMotion() ? " browse-panel-enter" : "";
     const scrim = el("div", `browse-panel-scrim${entering}`);
     if (panel.kind === "sort") {
         const items = sortKeysFor(route.library.type, handlers.ratingSources, filter.sort, filter).map(entry => {

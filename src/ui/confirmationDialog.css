@@ -80,3 +80,10 @@
         animation: none;
     }
 }
+
+html[data-performance-mode] :is(.skyline-selector, .skyline-selector-leaving)[data-confirmation],
+html[data-performance-mode] :is(.skyline-dropdown-scrim, .skyline-dropdown-scrim-leaving)[data-confirmation],
+html[data-performance-mode] .confirm-dialog,
+html[data-performance-mode] .confirm-dialog-scrim {
+    animation: none;
+}

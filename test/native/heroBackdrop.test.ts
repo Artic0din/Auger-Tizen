@@ -7,6 +7,7 @@ import {
     backdropFrame,
     coverFrame,
     cssColor,
+    HeroWash,
     hsv,
     resolveHeroArtwork,
     sampleCorners,
@@ -16,6 +17,7 @@ import {
     type HeroArtwork,
     type RGB,
 } from "../../src/ui/heroBackdrop.ts";
+import type { Clock } from "../../src/api/clock.ts";
 
 const close = (actual: RGB, expected: readonly [number, number, number], what: string): void => {
     for (const [index, channel] of (["r", "g", "b"] as const).entries()) {
@@ -202,4 +204,42 @@ test("framed cover geometry matches TVRootHeroBackdrop in both layout directions
     assert.deepEqual(coverFrame("poster", true), { ...ltrPoster, left: 150 });
     assert.deepEqual(coverFrame("square", false), { left: 1920 - 150 - 380, top: 170, width: 380, height: 380, radius: 14 });
     assert.deepEqual(coverFrame("square", true), { left: 150, top: 170, width: 380, height: 380, radius: 14 });
+});
+
+test("a repeat wash update with the same canvas, tint and cover draws nothing", () => {
+    // Minimal DOM: getContext is called once per wash draw, and null keeps the draw to its fallback.
+    let draws = 0;
+    class FakeElement {
+        className = "";
+        readonly style = { cssText: "", background: "" };
+        readonly classList = { add: (): void => undefined, remove: (): void => undefined, contains: (): boolean => false };
+        readonly children: FakeElement[] = [];
+        parent: FakeElement | undefined;
+        get lastElementChild(): FakeElement | null { return this.children.at(-1) ?? null; }
+        setAttribute(): void { /* unused */ }
+        appendChild(child: FakeElement): void { child.parent = this; this.children.push(child); }
+        remove(): void { this.parent?.children.splice(this.parent.children.indexOf(this), 1); }
+    }
+    class FakeCanvas extends FakeElement {
+        width = 0;
+        height = 0;
+        getContext(): null { draws++; return null; }
+    }
+    Reflect.set(globalThis, "HTMLCanvasElement", FakeCanvas);
+    Reflect.set(globalThis, "document", { createElement: (tag: string) => tag === "canvas" ? new FakeCanvas() : new FakeElement() });
+    try {
+        const clock = { now: () => 0, schedule: () => () => undefined } as unknown as Clock;
+        const flat = px(0.2, 0.2, 0.2);
+        const tints = { base: flat, accent: flat, shadow: flat, corners: { topLeading: flat, topTrailing: flat, bottomTrailing: flat, bottomLeading: flat } };
+        const wash = new HeroWash(clock);
+        wash.show(tints, false);
+        assert.equal(draws, 1);
+        wash.update(tints);
+        assert.equal(draws, 1, "an identical update is skipped");
+        wash.update({ ...tints });
+        assert.equal(draws, 2, "a new tint is drawn");
+    } finally {
+        Reflect.deleteProperty(globalThis, "HTMLCanvasElement");
+        Reflect.deleteProperty(globalThis, "document");
+    }
 });

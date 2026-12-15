@@ -24,6 +24,7 @@ import { type MessageKey, translate } from "../i18n/translate.ts";
 import type { PersonalSource } from "./personalLists.ts";
 import { waveformIcon } from "../player/playerIcons.ts";
 import { signOutConfirmationCopy } from "./signOutConfirmation.ts";
+import { performanceMode, reducedMotion } from "./performanceMode.ts";
 
 export interface SkylineNowPlaying {
     readonly title: string;
@@ -185,6 +186,8 @@ export class Skyline {
     private previewId: string | undefined;
     /** The marquee's backdrop layer and what it draws; the text layer above it follows focus on its own. */
     private art: HTMLElement | undefined;
+    private pendingLogo: HTMLImageElement | undefined;
+    private cancelLogo = (): void => undefined;
     private artKey: string | undefined;
     /** TVRootHeroBackdrop.hasDisplayedArtwork: only artwork after the first crossfades. */
     private artShown = false;
@@ -565,7 +568,9 @@ export class Skyline {
     }
 
     private fillDetails(layer: HTMLElement, card: Card, continuing: boolean): void {
-        layer.querySelector(".skyline-meta-line")?.replaceWith(renderMetaLine(this.filled(card), continuing));
+        // A detail answer usually changes little: nodes that read the same stay, so the marquee is not laid out and painted again.
+        const meta = layer.querySelector(".skyline-meta-line"), fresh = renderMetaLine(this.filled(card), continuing);
+        if (meta !== null && !meta.isEqualNode(fresh)) meta.replaceWith(fresh);
         const details = this.details(card, continuing);
         const line = layer.querySelector(".skyline-detail-line");
         if (line !== null) {
@@ -574,10 +579,11 @@ export class Skyline {
                 text = el("span", "skyline-detail-text");
                 line.appendChild(text);
             }
-            text.textContent = details.line ?? "";
+            if (text.textContent !== (details.line ?? "")) text.textContent = details.line ?? "";
         }
-        const badges = layer.querySelector(".skyline-badges");
-        if (badges !== null) replaceNodes(badges as HTMLElement, (details.badges ?? marqueeBadges(card.overlay)).map(badge => el("span", "skyline-chip", badge)));
+        const badges = layer.querySelector<HTMLElement>(".skyline-badges");
+        const chips = details.badges ?? marqueeBadges(card.overlay);
+        if (badges !== null && Array.from(badges.children, chip => chip.textContent).join("\n") !== chips.join("\n")) replaceNodes(badges, chips.map(badge => el("span", "skyline-chip", badge)));
     }
 
     /** The card the marquee shows now, with its row. */
@@ -695,6 +701,8 @@ export class Skyline {
      * AsyncImageView's default `.surface`: the backdrop ThumbHash until the image decodes (TVRootHeroBackdrop.swift:181-186).
      */
     private showBackdrop(card: Card, continuing: boolean, animate: boolean, retryFailed = true): void {
+        // Performance Mode draws no marquee backdrop (docs/parity-decisions.md).
+        if (performanceMode()) return;
         const settings = this.spoilers();
         const enrichment = this.heroEnrichment(card, continuing);
         const detailArt = enrichment.artwork;
@@ -782,7 +790,14 @@ export class Skyline {
         this.cancelFade();
         this.cancelFade = () => undefined;
         if (background !== undefined) this.artShown = true;
-        const clear = (): void => { for (const old of Array.from(this.marquee.querySelectorAll(".skyline-marquee-art"))) if (old !== layer) old.remove(); };
+        const clear = (): void => {
+            for (const old of Array.from(this.marquee.querySelectorAll(".skyline-marquee-art"))) {
+                if (old === layer) continue;
+                // Clearing src stops a backdrop a rolled-past card is still downloading, and its tint decode on load.
+                for (const image of Array.from(old.querySelectorAll("img"))) image.removeAttribute("src");
+                old.remove();
+            }
+        };
         if (!fade) { clear(); return; }
         // An empty layer has nothing to fade in, so the outgoing art fades out instead.
         if (layer.childElementCount > 0) layer.classList.add("skyline-art-enter");
@@ -859,17 +874,26 @@ export class Skyline {
         this.fillDetails(layer, card, continuing);
         // `.transaction { $0.animation = nil }`: the new text replaces the old in the same frame.
         for (const old of Array.from(this.marquee.querySelectorAll(".skyline-marquee-layer"))) old.remove();
+        // The previous card's logo is not in its layer until decoded, so its download is stopped here.
+        this.cancelLogo();
+        this.cancelLogo = () => undefined;
+        this.pendingLogo?.removeAttribute("src");
+        this.pendingLogo = undefined;
         this.marquee.appendChild(layer);
         // A two-line title costs the synopsis a line (Apple synopsisLineLimit).
         layer.classList.toggle("skyline-title-wrapped", title.offsetHeight > parseFloat(getComputedStyle(title).fontSize) * 1.4);
         this.refreshTranslation(layer);
         // The text title shows first; the logo replaces it only once decoded and only while title art is on.
         const logo = this.titleArt() ? artworkUrl(card.logoUrl, this.baseUrl) : undefined;
-        if (logo !== undefined) {
+        if (logo === undefined) return;
+        const load = (): void => {
+            this.cancelLogo = () => undefined;
             const image = el("img", "skyline-logo");
             image.alt = title.textContent ?? "";
             image.referrerPolicy = "no-referrer";
+            this.pendingLogo = image;
             onDecoded(image, () => {
+                if (this.pendingLogo === image) this.pendingLogo = undefined;
                 if (!this.titleArt() || !layer.isConnected) return;
                 title.textContent = "";
                 title.classList.add("skyline-title-logo");
@@ -877,7 +901,10 @@ export class Skyline {
                 layer.classList.add("skyline-title-wrapped");
             });
             image.src = logo;
-        }
+        };
+        // Performance Mode loads the logo once focus rests, so a run of presses decodes one logo, not one per card.
+        if (performanceMode()) this.cancelLogo = this.clock.schedule(() => { if (layer.isConnected) load(); }, MARQUEE_REST_MILLISECONDS);
+        else load();
     }
 
     /**
@@ -886,7 +913,7 @@ export class Skyline {
      * (`Components/AccountRemovalConfirmation.swift:31,34`). Reduce Motion snaps it away.
      */
     private leave(): void {
-        if (!this.visible || this.selector.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        if (!this.visible || this.selector.hidden || reducedMotion()) return;
         const panel = this.selector.getBoundingClientRect();
         // The live order, scrim first: copies share z-index 6, so their order is their stacking.
         const live = [this.scrim, this.selector, this.flyout].filter(node => !node.hidden);
@@ -1190,6 +1217,7 @@ export class Skyline {
         this.hide();
         this.cancelTranslation();
         this.cancelFade();
+        this.cancelLogo();
         this.scroll.stop();
         this.container.removeEventListener("focusin", this.onFocus);
         this.container.removeEventListener("keydown", this.onKey, true);

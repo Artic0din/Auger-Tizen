@@ -13,6 +13,7 @@
 import { decodeThumbhash } from "./thumbhash.ts";
 import { el, onDecoded } from "./screen.ts";
 import { artworkMark } from "./defaultArtwork.ts";
+import { artworkBitmap, canReadArtwork } from "./artworkFetch.ts";
 import type { Clock } from "../api/clock.ts";
 import { documentIsRightToLeft } from "../i18n/direction.ts";
 import type { HeroEnrichmentState } from "./homeEnrichment.ts";
@@ -226,16 +227,9 @@ function rgbaPixels(data: ArrayLike<number>): RGB[] {
     return pixels;
 }
 
-/** Samples a loaded image as Apple does (a 64px decode redrawn at 24 x 24); undefined when the canvas is tainted. */
-export function sampleImage(image: HTMLImageElement): Tints | undefined {
-    const width = image.naturalWidth, height = image.naturalHeight;
-    if (width <= 0 || height <= 0) return undefined;
+/** The 24 x 24 palette of an already 64 px decode; undefined when the canvas is tainted. */
+function sampleThumb(thumb: CanvasImageSource): Tints | undefined {
     try {
-        const scale = Math.min(1, PALETTE_MAX_PIXEL / Math.max(width, height));
-        const thumb = document.createElement("canvas");
-        thumb.width = Math.max(1, Math.round(width * scale));
-        thumb.height = Math.max(1, Math.round(height * scale));
-        thumb.getContext("2d")?.drawImage(image, 0, 0, thumb.width, thumb.height);
         const edge = document.createElement("canvas");
         edge.width = SAMPLE_EDGE;
         edge.height = SAMPLE_EDGE;
@@ -243,6 +237,28 @@ export function sampleImage(image: HTMLImageElement): Tints | undefined {
         if (context === null) return undefined;
         context.drawImage(thumb, 0, 0, SAMPLE_EDGE, SAMPLE_EDGE);
         return samplePalette(rgbaPixels(context.getImageData(0, 0, SAMPLE_EDGE, SAMPLE_EDGE).data), SAMPLE_EDGE, SAMPLE_EDGE);
+    } catch {
+        return undefined;
+    }
+}
+
+/** The 64 px decode size Apple samples a backdrop at. */
+function thumbSize(width: number, height: number): { width: number; height: number } {
+    const scale = Math.min(1, PALETTE_MAX_PIXEL / Math.max(width, height));
+    return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
+/** Samples a loaded image as Apple does (a 64px decode redrawn at 24 x 24); undefined when the canvas is tainted. */
+export function sampleImage(image: HTMLImageElement): Tints | undefined {
+    const width = image.naturalWidth, height = image.naturalHeight;
+    if (width <= 0 || height <= 0) return undefined;
+    try {
+        const size = thumbSize(width, height);
+        const thumb = document.createElement("canvas");
+        thumb.width = size.width;
+        thumb.height = size.height;
+        thumb.getContext("2d")?.drawImage(image, 0, 0, thumb.width, thumb.height);
+        return sampleThumb(thumb);
     } catch {
         // A server that sends no CORS headers for artwork leaves the canvas tainted on some runtimes.
         return undefined;
@@ -337,6 +353,9 @@ function roundedRectPath(context: CanvasRenderingContext2D, x: number, y: number
     context.closePath();
 }
 
+/** At most 4 entries: 2 cover aspects x 2 text directions at the one wash size. */
+const COVER_SHADOWS = new Map<string, HTMLCanvasElement>();
+
 function drawCoverEffects(context: CanvasRenderingContext2D, width: number, height: number, cover: CoverWash): void {
     const frame = coverFrame(cover.aspect, cover.rtl);
     const source = cover.source;
@@ -367,6 +386,10 @@ function drawCoverEffects(context: CanvasRenderingContext2D, width: number, heig
         }
     }
 
+    // The shadow depends only on the frame and the bitmap size, and blurring it is most of a wash draw on the TV.
+    const shadowKey = `${cover.aspect}|${cover.rtl}|${width}|${height}`;
+    const cachedShadow = COVER_SHADOWS.get(shadowKey);
+    if (cachedShadow !== undefined) { context.drawImage(cachedShadow, 0, 0, WASH_WIDTH, WASH_HEIGHT); return; }
     const shadowCanvas = document.createElement("canvas");
     shadowCanvas.width = width;
     shadowCanvas.height = height;
@@ -387,6 +410,7 @@ function drawCoverEffects(context: CanvasRenderingContext2D, width: number, heig
         roundedRectPath(shadow, sx, sy, sw, sh, sr);
         shadow.fill();
         shadow.restore();
+        COVER_SHADOWS.set(shadowKey, shadowCanvas);
         context.drawImage(shadowCanvas, 0, 0, WASH_WIDTH, WASH_HEIGHT);
     }
 }
@@ -471,6 +495,8 @@ export class HeroWash {
     private readonly clock: Clock;
     private cancel = (): void => undefined;
     private fadeStart = 0;
+    /** What the newest bitmap was drawn from, so a repeat of the same tint and cover is not drawn again. */
+    private drawn: { readonly canvas: HTMLCanvasElement; readonly tints: Tints | undefined; readonly source: unknown } | undefined;
 
     constructor(clock: Clock) {
         this.clock = clock;
@@ -494,6 +520,7 @@ export class HeroWash {
         }
         const below = Array.from(this.element.children);
         const next = washBitmap(tints, options);
+        this.drawn = { canvas: next, tints, source: options?.cover?.source };
         this.element.appendChild(next);
         const drop = (): void => { for (const old of below) old.remove(); next.classList.remove("skyline-wash-enter"); };
         if (!fade || below.length === 0) { drop(); return; }
@@ -505,8 +532,13 @@ export class HeroWash {
     /** Redraws the newest bitmap with the tint sampled from its image, in place, so a fade under way carries on. */
     update(tints: Tints | undefined, options?: WashOptions): void {
         const newest = this.element.lastElementChild;
-        if (newest instanceof HTMLCanvasElement) drawWash(newest, tints, options);
-        else this.show(tints, false, options);
+        if (newest instanceof HTMLCanvasElement) {
+            const source = options?.cover?.source;
+            const drawn = this.drawn;
+            if (drawn !== undefined && drawn.canvas === newest && drawn.tints === tints && drawn.source === source) return;
+            drawWash(newest, tints, options);
+            this.drawn = { canvas: newest, tints, source };
+        } else this.show(tints, false, options);
     }
 }
 
@@ -567,14 +599,12 @@ export function heroPlaceholder(encoded: string | undefined, rtl: boolean): HTML
 }
 
 function attachTintSampling(image: HTMLImageElement, url: string, cache: Map<string, Tints>, apply: (tints: Tints) => void): void {
-    image.addEventListener("load", () => {
-        const cached = cache.get(url);
-        if (cached !== undefined) { apply(cached); return; }
-        const commit = (tints: Tints | undefined): void => {
-            if (tints === undefined) return;
-            cache.set(url, tints);
-            apply(tints);
-        };
+    const commit = (tints: Tints | undefined): void => {
+        if (tints === undefined) return;
+        cache.set(url, tints);
+        apply(tints);
+    };
+    const sampleOnMainThread = (): void => {
         const local = sampleImage(image);
         if (local !== undefined) { commit(local); return; }
         // Keep the visible image credential-free and usable when the server refuses CORS sampling.
@@ -583,6 +613,17 @@ function attachTintSampling(image: HTMLImageElement, url: string, cache: Map<str
         sample.referrerPolicy = "no-referrer";
         sample.addEventListener("load", () => commit(sampleImage(sample)));
         sample.src = url;
+    };
+    image.addEventListener("load", () => {
+        const cached = cache.get(url);
+        if (cached !== undefined) { apply(cached); return; }
+        if (!canReadArtwork()) { sampleOnMainThread(); return; }
+        // Drawing the full-size image decoded a 1920 px backdrop on the main thread (about 110 ms on a Q60C, Tizen 9),
+        // so the 64 px sample is decoded off the main thread from the bytes read again.
+        void artworkBitmap(url, thumbSize(image.naturalWidth, image.naturalHeight)).then(thumb => {
+            if (thumb === undefined) { sampleOnMainThread(); return; }
+            try { commit(sampleThumb(thumb)); } finally { thumb.close(); }
+        });
     });
 }
 

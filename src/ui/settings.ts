@@ -6,6 +6,7 @@ import { FocusHost, type FocusItem, type FocusTarget, type Zone } from "./browse
 import { actionButton, zoneNode } from "./browseViews.ts";
 import { el } from "./screen.ts";
 import { remoteKey } from "./keys.ts";
+import { performanceMode, setPerformanceMode } from "./performanceMode.ts";
 import { SettingsState } from "./settingsState.ts";
 import type { ProfileLaunch, LaunchBehavior } from "../session/profileLaunch.ts";
 import { acknowledgementsDocument } from "./acknowledgements.ts";
@@ -1321,6 +1322,17 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
             item.element.setAttribute("aria-checked", String(on));
             rows.push(item);
             body.append(el("h3", "settings-section-header", translate("settings.general.topMenuHeaderTv")), item.element, el("p", "settings-value", translate("settings.general.topMenuFooterTv")));
+        }
+        if (category === "general") {
+            // Tizen-only owner setting (docs/parity-decisions.md); hardcoded English like Automatic Error Reports.
+            const on = performanceMode();
+            const item = button("performance-mode", "Performance Mode", () => { setPerformanceMode(!performanceMode()); render({ zone: "settings-rows", key: "performance-mode" }); });
+            item.element.appendChild(el("span", "settings-row-value", onOffText(on)));
+            item.element.setAttribute("role", "switch");
+            item.element.setAttribute("aria-label", "Performance Mode");
+            item.element.setAttribute("aria-checked", String(on));
+            rows.push(item);
+            body.append(el("h3", "settings-section-header", "PERFORMANCE"), item.element, el("p", "settings-value", "Turns off backgrounds and animations outside the player for smoother navigation on slower TVs."));
         }
         if (state.loaded && rows.length === 0) body.appendChild(el("p", "browse-text settings-empty", "No supported settings in this category."));
         if (category === "server") {

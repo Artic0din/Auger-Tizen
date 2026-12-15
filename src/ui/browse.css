@@ -1342,6 +1342,12 @@ svg.library-empty-icon { width: auto; }
     .browse *, .browse *::before, .browse *::after { animation: none !important; transition: none !important; }
     .skyline-route-outgoing { display: none; animation: none; }
 }
+/* Performance Mode (performanceMode.ts): no backdrop on Home, For You, library landings or the Requests hub; this hides art drawn before the toggle. */
+html[data-performance-mode] :is(.skyline-wash, .skyline-hero-scrim, .skyline-marquee-art, .requests-hero:not(.requests-detail-hero) .skyline-backdrop) { display: none; }
+/* Performance Mode: nothing outside the player moves except loading spinners and the wrong-entry shake. */
+html[data-performance-mode] .browse :not(.section-catalog-loading svg, .search-progress-icon, .requests-loading-spinner, .requests-action-spinner, .marquee-spinner, .signin-shake),
+html[data-performance-mode] .browse *::before, html[data-performance-mode] .browse *::after { animation: none !important; transition: none !important; }
+html[data-performance-mode] .skyline-route-outgoing { display: none; }
 /* Apple TVCardOutlineButtonStyle and TVCardCaption share artwork focus across screens. */
 .browse-card:not(.details-person):not(.requests-card) .browse-card-title { font-weight: 500; color: rgba(237,237,237,.45); }
 .browse-card:not(.details-person):not(.requests-card) .browse-card-subtitle { font-weight: 400; color: rgba(237,237,237,.32); }
@@ -1361,6 +1367,10 @@ svg.library-empty-icon { width: auto; }
 :is(.browse, .player-next-deck) .browse-card:focus { transform: none; border-color: transparent; box-shadow: none; }
 :is(.browse, .player-next-deck) .browse-card .browse-art { transition: transform var(--silo-fast) ease-out, box-shadow var(--silo-fast) ease-out, outline-color var(--silo-fast) ease-out; outline: 4px solid transparent; outline-offset: -2px; }
 :is(.browse, .player-next-deck) .browse-card:is(:focus, [aria-current="true"]) .browse-art { outline-color: rgba(255,255,255,.7); }
+/* Only the focused art gets its own layer; a layer on every card (150 on Home) cost a layer-tree update on each move. */
+:is(.browse, .player-next-deck) .browse-card:focus .browse-art { will-change: transform; }
+/* A resting transform lets focus change only its value, which needs no layout. */
+:is(.browse, .player-next-deck) .browse-card :is(.browse-card-title, .browse-card-subtitle) { transform: translateY(0); }
 /* CSS box-shadow blur is twice the SwiftUI Gaussian radius. */
 :is(.browse, .player-next-deck) .browse-card:focus .browse-art { --card-focus-scale: 1.05; transform: scale(var(--card-focus-scale)); box-shadow: 0 8px 36px rgba(0,0,0,.45); }
 /* Continue Watching and Up Next On Deck add EpisodeThumbCard's focused shadow on top of the shared lift. */
@@ -1372,6 +1382,12 @@ svg.library-empty-icon { width: auto; }
 :is(.browse, .player-next-deck) .browse-card:is(:focus, [aria-current="true"]) .browse-card-title { color: #fff; }
 :is(.browse, .player-next-deck) .browse-card:is(:focus, [aria-current="true"]) .browse-card-subtitle { color: rgba(255,255,255,.92); }
 :is(.browse, .player-next-deck) .browse-card:is(:focus, [aria-current="true"]) :is(.browse-card-title, .browse-card-subtitle) { transform: translateY(max(0px, calc(var(--card-art-height) * .025 + 8px - var(--card-caption-gap)))); text-shadow: 0 0 8px rgba(255,255,255,.22), 0 0 3px rgba(255,255,255,.12); }
+/* Performance Mode: no focus shadow or caption glow, so a move repaints only the two card-sized areas. */
+html[data-performance-mode] :is(.browse, .player-next-deck) .browse-card:focus .browse-art,
+html[data-performance-mode] .browse .home-section .skyline-continue:not(.skyline-explore):focus .browse-art,
+html[data-performance-mode] .player-next-deck.home-section .skyline-continue:not(.skyline-explore):focus .browse-art { box-shadow: none; }
+html[data-performance-mode] :is(.browse, .player-next-deck) .browse-card:is(:focus, [aria-current="true"]) :is(.browse-card-title, .browse-card-subtitle) { text-shadow: none; }
+html[data-performance-mode] .skyline-title { text-shadow: none; }
 /* CastCardLabel sits inside the scaled SwiftUI button, including its captions. */
 .browse .details-person:focus { transform: scale(1.05); }
 .browse .details-person:focus .browse-art { transform: none; box-shadow: 0 6px 28px rgba(0,0,0,.35); }
@@ -1716,6 +1732,7 @@ svg.library-empty-icon { width: auto; }
 .calendar-event:focus { transform: none; box-shadow: none; }
 .calendar-event .browse-art { transition: transform var(--silo-fast) ease-out; }
 .calendar-event:focus .browse-art { transform: scale(1.05); box-shadow: 0 0 0 4px rgba(255,255,255,.7); }
+html[data-performance-mode] .calendar-event:focus .browse-art { box-shadow: none; }
 .calendar-event:focus .browse-card-title { color: #ededed; }
 .calendar-event .browse-card-subtitle { margin: 0; padding: 0; font-size: calc(22px * var(--silo-sf-cap-scale)); line-height: 25.91px; color: rgba(237,237,237,.6); }
 .calendar-shelf-empty .browse-section-title { color: rgba(237,237,237,.6); }
