@@ -24,7 +24,7 @@ import { type MessageKey, translate } from "../i18n/translate.ts";
 import type { PersonalSource } from "./personalLists.ts";
 import { waveformIcon } from "../player/playerIcons.ts";
 import { signOutConfirmationCopy } from "./signOutConfirmation.ts";
-import { performanceMode, reducedMotion } from "./performanceMode.ts";
+import { PERFORMANCE_MODE_CHANGE, performanceMode, reducedMotion } from "./performanceMode.ts";
 
 export interface SkylineNowPlaying {
     readonly title: string;
@@ -272,6 +272,7 @@ export class Skyline {
         this.marquee.setAttribute("aria-live", "polite");
         this.marquee.setAttribute("aria-atomic", "true");
         container.addEventListener("focusin", this.onFocus);
+        document.addEventListener(PERFORMANCE_MODE_CHANGE, this.onPerformanceMode);
         container.addEventListener("keydown", this.onKey, true);
         this.body.addEventListener(SCROLL_START_EVENT, this.onRowScrollStart);
     }
@@ -1220,10 +1221,19 @@ export class Skyline {
         this.cancelLogo();
         this.scroll.stop();
         this.container.removeEventListener("focusin", this.onFocus);
+        document.removeEventListener(PERFORMANCE_MODE_CHANGE, this.onPerformanceMode);
         this.container.removeEventListener("keydown", this.onKey, true);
         this.scopes.clear();
     }
     private cancelFade = (): void => undefined;
+
+    /** Performance Mode skipped the backdrop while it was on, so turning it off draws the art for the card shown now. */
+    private readonly onPerformanceMode = (): void => {
+        const shown = this.shown;
+        if (performanceMode() || shown === undefined || !this.marqueeOnScreen()) return;
+        this.dropPendingBackdrop();
+        this.showBackdrop(shown.card, shown.continuing, false);
+    };
 
     /** The marquee the dwell was armed for is still the one on screen. */
     private marqueeOnScreen(): boolean {

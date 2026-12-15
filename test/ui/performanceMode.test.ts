@@ -3,7 +3,9 @@
 // test sets the root attribute itself before mount, as a stored choice would at start.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import type { Browser } from "playwright";
+import { crc32, deflateSync } from "node:zlib";
+import { build } from "esbuild";
+import type { Browser, Route } from "playwright";
 import { FakeCatalog } from "../native/support/fakeCatalog.ts";
 import { FakeHome } from "../native/support/fakeHome.ts";
 import { FakeRequests } from "../native/support/fakeRequests.ts";
@@ -85,6 +87,38 @@ test("Home draws no wash or marquee art and reads no backdrop in Performance Mod
     assert.deepEqual(orders[1], orders[0], "Performance Mode keeps the default focus order");
 });
 
+test("turning Performance Mode off on Home draws the marquee art for the card shown now, with no focus move", async () => {
+    const marqueeArt = (tv: Tv): Promise<string> => tv.page.locator(".skyline-marquee-art").last().evaluate(node => (node as HTMLImageElement).src || (node.querySelector("img")?.src ?? ""));
+    const settle = async (tv: Tv): Promise<void> => { await tv.remote(39); await tv.jump(1000); await afterPaint(tv); };
+    // The same move with the mode off from the start shows the art the toggle must restore.
+    const reference = await openTv(browser, { app: "browse" });
+    let expected: string, expectedFocus: string | null;
+    try {
+        await start(reference, withBackdrops(new FakeHome()), false);
+        await settle(reference);
+        await reference.eventually(async () => await reference.page.locator(".skyline-marquee-art").count() > 0, "default marquee art");
+        expected = await marqueeArt(reference);
+        expectedFocus = await reference.focused();
+    } finally { await reference.page.context().close(); }
+    const tv = await openTv(browser, { app: "browse" });
+    try {
+        await start(tv, withBackdrops(new FakeHome()), true);
+        await settle(tv);
+        assert.equal(await tv.page.locator(".skyline-marquee-art").count(), 0);
+        assert.equal(await tv.focused(), expectedFocus);
+        // setPerformanceMode(false) as the Settings switch runs it: the attribute goes and the change is announced.
+        await tv.page.evaluate(() => {
+            document.documentElement.removeAttribute("data-performance-mode");
+            document.dispatchEvent(new Event("auger-performance-mode-change"));
+        });
+        await tv.eventually(async () => await tv.page.locator(".skyline-marquee-art").count() > 0, "marquee art after the mode turns off");
+        await tv.eventually(async () => await shown(tv, ".skyline-wash") > 0, "the wash after the mode turns off");
+        assert.equal(await marqueeArt(tv), expected, "the art belongs to the card shown now");
+        assert.equal(await tv.focused(), expectedFocus);
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
 test("the Requests hub drops its backdrop in Performance Mode while the request detail keeps it", async () => {
     for (const on of [false, true]) {
         const tv = await openTv(browser, { app: "browse" });
@@ -125,4 +159,106 @@ test("a deliberate library mode switch leaves no outgoing snapshot in Performanc
             assert.deepEqual(tv.console, []);
         } finally { await tv.page.context().close(); }
     }
+});
+
+/** A solid-colour RGB PNG: raster art createImageBitmap can decode, unlike the fake server's SVG. */
+function png(width: number, height: number, [r, g, b]: readonly [number, number, number]): Buffer {
+    const chunk = (type: string, data: Buffer): Buffer => {
+        const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+        const frame = Buffer.alloc(8 + body.length);
+        frame.writeUInt32BE(data.length, 0);
+        body.copy(frame, 4);
+        frame.writeUInt32BE(crc32(body), 4 + body.length);
+        return frame;
+    };
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(width, 0);
+    header.writeUInt32BE(height, 4);
+    header[8] = 8; // bit depth
+    header[9] = 2; // truecolour
+    const row = Buffer.alloc(1 + width * 3);
+    for (let x = 0; x < width; x++) row.set([r, g, b], 1 + x * 3);
+    const pixels = deflateSync(Buffer.concat(Array.from({ length: height }, () => row)));
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", pixels), chunk("IEND", Buffer.alloc(0))]);
+}
+
+const BIG_ART = png(1920, 1080, [200, 40, 40]);
+const SMALL_ART = png(100, 150, [40, 40, 200]);
+
+test("Performance Mode swaps oversized raster card art for a WebP copy and keeps art already near its drawn size", async () => {
+    for (const on of [false, true]) {
+        const tv = await openTv(browser, { app: "browse" });
+        const reads: string[] = [];
+        try {
+            // Recently Added posters: m0008 is a 1920 x 1080 PNG on a poster card, m0009 is smaller than its card.
+            await tv.page.route("**/art/**", async (route: Route) => {
+                const path = decodeURIComponent(new URL(route.request().url()).pathname);
+                const body = path === "/art/movie:m0008.svg" ? BIG_ART : path === "/art/movie:m0009.svg" ? SMALL_ART : undefined;
+                if (body === undefined) { await route.fallback(); return; }
+                if (route.request().resourceType() === "fetch") reads.push(path);
+                await route.fulfill({ status: 200, contentType: "image/png", body });
+            });
+            await tv.page.evaluate(() => window.browseHarness.useArtworkFetch());
+            await start(tv, new FakeHome(), on);
+            const art = (id: string) => tv.page.locator(`[data-focus="${id}"] .browse-art-image`).first();
+            const settled = async (id: string): Promise<boolean> => await art(id).evaluate(node => node.classList.contains("is-loaded"));
+            for (const id of ["movie:m0008", "movie:m0009"]) {
+                await art(id).waitFor({ state: "attached" });
+                await tv.eventually(() => settled(id), `${id} art fades in`);
+            }
+            // A slow read fades the original in after 400 ms and swaps in the copy when it lands.
+            if (on) await tv.eventually(async () => (await art("movie:m0008").getAttribute("src"))?.startsWith("data:") === true, "the downscaled copy");
+            const big = await art("movie:m0008").evaluate(node => ({ src: (node as HTMLImageElement).src, width: (node as HTMLImageElement).naturalWidth, box: (node.parentElement as HTMLElement).clientWidth }));
+            const small = await art("movie:m0009").evaluate(node => ({ src: (node as HTMLImageElement).src, width: (node as HTMLImageElement).naturalWidth }));
+            if (on) {
+                assert.match(big.src, /^data:image\/webp;base64,/, "oversized art is drawn from its downscaled copy");
+                assert.ok(big.width < 1920 && big.width >= big.box, `the copy (${big.width} px) still covers its ${big.box} px card`);
+                // A card redrawn while the first read is in flight shares it, so the oversized art is read again once.
+                assert.deepEqual(reads, ["/art/movie:m0008.svg"], "only the oversized art is read again, once");
+            } else {
+                assert.match(big.src, /\/art\/movie%3Am0008\.svg$/, "default draws the original art");
+                assert.equal(big.width, 1920);
+                assert.deepEqual(reads, [], "default reads no artwork again");
+            }
+            assert.match(small.src, /\/art\/movie%3Am0009\.svg$/, "art near its drawn size keeps its original URL");
+            assert.equal(small.width, 100);
+            assert.deepEqual(tv.console, []);
+        } finally { await tv.page.context().close(); }
+    }
+});
+
+/** heroBackdrop with the artwork read and Performance Mode it consults, in one bundle so they share module state. */
+const heroBundle = build({
+    stdin: { contents: 'export * from "./src/ui/heroBackdrop.ts"; export { useArtworkFetch } from "./src/ui/artworkFetch.ts";', resolveDir: new URL("../../", import.meta.url).pathname, loader: "ts" },
+    bundle: true, format: "iife", globalName: "HeroFixture", target: "chrome108", write: false,
+}).then(result => result.outputFiles[0]?.text ?? "");
+
+for (const read of ["served", "missing", "rejected"] as const) test(`Performance Mode samples the hero tint off the main thread when the artwork read is ${read}`, async () => {
+    const url = "https://art.example.test/hero.png";
+    const page = await browser.newPage();
+    const requests: string[] = [];
+    try {
+        await page.route(url, async route => {
+            const request = route.request();
+            const headers = request.headers();
+            // `fetch` is the artwork read, `image` with an Origin the main thread's anonymous sample, `image` alone the visible image.
+            const kind = request.resourceType() === "fetch" ? "read" : headers.origin === undefined ? "display" : "sample";
+            requests.push(kind);
+            if (kind === "read" && read === "missing") { await route.fulfill({ status: 404, headers: { "Access-Control-Allow-Origin": "*" } }); return; }
+            // Playwright adds CORS headers to any fulfilled CORS request, so a network failure stands in for a CORS refusal (both reject the fetch).
+            if (kind === "read" && read === "rejected") { await route.abort("failed"); return; }
+            await route.fulfill({ status: 200, contentType: "image/png", headers: { "Access-Control-Allow-Origin": "*" }, body: BIG_ART });
+        });
+        await page.setContent("<html><body></body></html>");
+        await page.addScriptTag({ content: await heroBundle });
+        await page.evaluate(url => {
+            const fixture = Reflect.get(window, "HeroFixture") as typeof import("../../src/ui/heroBackdrop.ts") & typeof import("../../src/ui/artworkFetch.ts");
+            document.documentElement.setAttribute("data-performance-mode", "");
+            fixture.useArtworkFetch((input, init) => window.fetch(input, init));
+            document.body.appendChild(fixture.heroBackdrop(url, undefined, new Map()));
+        }, url);
+        // The PNG's (200, 40, 40) red as the wash's base tint.
+        await page.waitForFunction(() => document.querySelector<HTMLElement>(".skyline-tint-wash")?.style.background.includes("rgb(152, 30, 30)") === true, undefined, { timeout: 5000 });
+        assert.deepEqual(requests, read === "served" ? ["display", "read"] : ["display", "read", "sample"], read === "served" ? "the read alone samples the tint" : "a failed read falls back to the main thread's anonymous sample");
+    } finally { await page.context().close(); }
 });

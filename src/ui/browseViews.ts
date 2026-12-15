@@ -244,13 +244,21 @@ function shrinkOnLoad(image: HTMLImageElement, box: HTMLElement, src: string): v
         const size = shrinking || unshrinkable.has(src) ? undefined : drawnSize(image, box);
         if (size === undefined) { void image.decode().then(loaded, loaded); return; }
         shrinking = true;
+        // A slow read shows the original rather than leaving the card blank until the read times out.
+        const reveal = window.setTimeout(() => { void image.decode().then(loaded, loaded); }, DOWNSCALE_GRACE_MS);
         void downscaledArtwork(src, size).then(small => {
+            window.clearTimeout(reveal);
             if (small === undefined) { unshrinkable.add(src); void image.decode().then(loaded, loaded); return; }
             rememberDownscaled(src, small);
-            if (image.isConnected && image.getAttribute("src") === src) image.src = small;
+            // Turning the mode off while this ran keeps the original on screen.
+            if (performanceMode() && image.isConnected && image.getAttribute("src") === src) image.src = small;
+            else void image.decode().then(loaded, loaded);
         });
     });
 }
+
+/** How long a loaded card stays hidden waiting for its downscaled copy. */
+const DOWNSCALE_GRACE_MS = 400;
 
 /** Downscaled copies by original URL, so a redrawn card never decodes the original again. */
 const downscaledCopies = new Map<string, string>();
@@ -300,12 +308,29 @@ function drawnSize(image: HTMLImageElement, box: HTMLElement): { width: number; 
  * refuses CORS or the runtime cannot decode the type (SVG), so the caller keeps the original image.
  * A data: URL because the widget CSP's `img-src * data:` excludes blob: (docs/tizen-platform.md).
  */
-async function downscaledArtwork(url: string, size: { width: number; height: number }): Promise<string | undefined> {
+function downscaledArtwork(url: string, size: { width: number; height: number }): Promise<string | undefined> {
+    // A card redrawn while its copy is still being made shares that read.
+    let pending = downscaling.get(url);
+    if (pending === undefined) {
+        pending = encodeDownscaled(url, size).finally(() => downscaling.delete(url));
+        downscaling.set(url, pending);
+    }
+    return pending;
+}
+
+/** Copies being made, by original URL. */
+const downscaling = new Map<string, Promise<string | undefined>>();
+
+async function encodeDownscaled(url: string, size: { width: number; height: number }): Promise<string | undefined> {
     const bitmap = await artworkBitmap(url, size);
     if (bitmap === undefined) return undefined;
     try {
         const canvas = new OffscreenCanvas(size.width, size.height);
-        try { canvas.getContext("2d")?.drawImage(bitmap, 0, 0); } finally { bitmap.close(); }
+        const context = canvas.getContext("2d");
+        // No 2D context would encode a blank canvas, so the card keeps its original.
+        if (context === null) return undefined;
+        context.drawImage(bitmap, 0, 0);
+        bitmap.close();
         const blob = await canvas.convertToBlob({ type: "image/webp", quality: 0.9 });
         return await new Promise<string | undefined>(resolve => {
             const reader = new FileReader();
@@ -315,6 +340,9 @@ async function downscaledArtwork(url: string, size: { width: number; height: num
         });
     } catch {
         return undefined;
+    } finally {
+        // Closing twice is harmless; this covers a canvas or context that threw before the draw.
+        bitmap.close();
     }
 }
 

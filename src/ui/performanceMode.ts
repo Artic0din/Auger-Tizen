@@ -4,10 +4,14 @@ import type { PublicStorage } from "../session/deviceIdentity.ts";
 
 const KEY = "auger.performanceMode";
 const ATTRIBUTE = "data-performance-mode";
+/** Fired on document when the mode flips, for drawing that does not follow the root attribute by itself. */
+export const PERFORMANCE_MODE_CHANGE = "auger-performance-mode-change";
 let store: PublicStorage | undefined;
 
 function apply(on: boolean): void {
+    if (performanceMode() === on) return;
     document.documentElement.toggleAttribute(ATTRIBUTE, on);
+    document.dispatchEvent(new Event(PERFORMANCE_MODE_CHANGE));
 }
 
 /** Reads the stored choice and applies it; an unreadable store leaves the mode off. */

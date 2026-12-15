@@ -1383,10 +1383,9 @@ html[data-performance-mode] .skyline-route-outgoing { display: none; }
 :is(.browse, .player-next-deck) .browse-card:is(:focus, [aria-current="true"]) .browse-card-subtitle { color: rgba(255,255,255,.92); }
 :is(.browse, .player-next-deck) .browse-card:is(:focus, [aria-current="true"]) :is(.browse-card-title, .browse-card-subtitle) { transform: translateY(max(0px, calc(var(--card-art-height) * .025 + 8px - var(--card-caption-gap)))); text-shadow: 0 0 8px rgba(255,255,255,.22), 0 0 3px rgba(255,255,255,.12); }
 /* Performance Mode: no focus shadow or caption glow, so a move repaints only the two card-sized areas. */
-html[data-performance-mode] :is(.browse, .player-next-deck) .browse-card:focus .browse-art,
-html[data-performance-mode] .browse .home-section .skyline-continue:not(.skyline-explore):focus .browse-art,
-html[data-performance-mode] .player-next-deck.home-section .skyline-continue:not(.skyline-explore):focus .browse-art { box-shadow: none; }
-html[data-performance-mode] :is(.browse, .player-next-deck) .browse-card:is(:focus, [aria-current="true"]) :is(.browse-card-title, .browse-card-subtitle) { text-shadow: none; }
+html[data-performance-mode] .browse .browse-card:focus .browse-art,
+html[data-performance-mode] .browse .home-section .skyline-continue:not(.skyline-explore):focus .browse-art { box-shadow: none; }
+html[data-performance-mode] .browse .browse-card:is(:focus, [aria-current="true"]) :is(.browse-card-title, .browse-card-subtitle) { text-shadow: none; }
 html[data-performance-mode] .skyline-title { text-shadow: none; }
 /* CastCardLabel sits inside the scaled SwiftUI button, including its captions. */
 .browse .details-person:focus { transform: scale(1.05); }

@@ -2,7 +2,7 @@
 // root `data-performance-mode` attribute, which CSS and every TS reader follow.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { initPerformanceMode, performanceMode, reducedMotion, setPerformanceMode } from "../../src/ui/performanceMode.ts";
+import { initPerformanceMode, PERFORMANCE_MODE_CHANGE, performanceMode, reducedMotion, setPerformanceMode } from "../../src/ui/performanceMode.ts";
 import { MemoryPublicStorage } from "./support/keyManager.ts";
 
 const KEY = "auger.performanceMode";
@@ -10,11 +10,13 @@ const holder = globalThis as { document?: unknown; matchMedia?: unknown };
 const saved = { document: holder.document, matchMedia: holder.matchMedia };
 let attributes: Set<string>;
 let prefersReduced: boolean;
+let changes: string[];
 
 beforeEach(() => {
     attributes = new Set();
     prefersReduced = false;
-    holder.document = { documentElement: {
+    changes = [];
+    holder.document = { dispatchEvent: (event: Event) => { changes.push(event.type); return true; }, documentElement: {
         toggleAttribute: (name: string, force: boolean) => { if (force) attributes.add(name); else attributes.delete(name); return force; },
         hasAttribute: (name: string) => attributes.has(name),
     } };
@@ -69,4 +71,13 @@ test("reduced motion holds when either the viewer's preference or the mode is on
     prefersReduced = false;
     setPerformanceMode(true);
     assert.equal(reducedMotion(), true);
+});
+
+test("a flip announces itself once on document; setting the same value again does not", () => {
+    initPerformanceMode(new MemoryPublicStorage());
+    assert.deepEqual(changes, []);
+    setPerformanceMode(true);
+    setPerformanceMode(true);
+    setPerformanceMode(false);
+    assert.deepEqual(changes, [PERFORMANCE_MODE_CHANGE, PERFORMANCE_MODE_CHANGE]);
 });

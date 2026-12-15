@@ -14,6 +14,7 @@ import type { SettingValue, SettingsKey } from "../../src/contracts/v2/settings.
 import { ExperimentalFeatures, type ExperimentalFeature } from "../../src/session/experimentalFeatures.ts";
 import { appLanguageCacheKey } from "../../src/ui/appLanguagePreferences.ts";
 import { storeBranding } from "../../src/ui/brandingCache.ts";
+import { useArtworkFetch } from "../../src/ui/artworkFetch.ts";
 import { DiagnosticsCollector } from "../../src/diagnostics.ts";
 import { FakeKeyManager, MemoryPublicStorage } from "../native/support/keyManager.ts";
 
@@ -62,6 +63,8 @@ export interface BrowseHarness {
     /** As the profile screens do on Switch profile: clear the profile, which ends browse's authority. */
     clearProfile(): void;
     logout(): Promise<void>;
+    /** Installs the page's fetch for artwork reads, as the app's start does, so Performance Mode can downscale card art. */
+    useArtworkFetch(): void;
 }
 
 declare global {
@@ -272,6 +275,9 @@ const harness: BrowseHarness = {
     },
     async logout() {
         await connected().session.logout();
+    },
+    useArtworkFetch() {
+        useArtworkFetch((url, init) => window.fetch(url, init));
     },
 };
 
