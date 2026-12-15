@@ -25,7 +25,7 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: Artic0din/devkit/.github/workflows/issue-triage.yml@10511c9527a817a14fada9558df3c367b27f9b30
+    uses: Artic0din/devkit/.github/workflows/issue-triage.yml@b2f9b5ebb2c14556890b0f1a43db3dbcd7ff455c
     with:
       agent-scripts-ref: 10511c9527a817a14fada9558df3c367b27f9b30
       issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue-number) }}
