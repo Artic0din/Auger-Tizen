@@ -241,20 +241,22 @@ function shrinkOnLoad(image: HTMLImageElement, box: HTMLElement, src: string): v
             void image.decode().then(loaded, loaded);
             return;
         }
-        const size = shrinking ? undefined : drawnSize(image, box);
+        const size = shrinking || unshrinkable.has(src) ? undefined : drawnSize(image, box);
         if (size === undefined) { void image.decode().then(loaded, loaded); return; }
         shrinking = true;
         void downscaledArtwork(src, size).then(small => {
-            if (small === undefined) { void image.decode().then(loaded, loaded); return; }
+            if (small === undefined) { unshrinkable.add(src); void image.decode().then(loaded, loaded); return; }
             rememberDownscaled(src, small);
-            image.src = small;
+            if (image.isConnected && image.getAttribute("src") === src) image.src = small;
         });
     });
 }
 
 /** Downscaled copies by original URL, so a redrawn card never decodes the original again. */
 const downscaledCopies = new Map<string, string>();
-/** About 6 MB of data: URLs at 15 KB a card. */
+/** Originals whose copy failed (CORS refusal, stalled read, undecodable type), so a redraw does not read them again. */
+const unshrinkable = new Set<string>();
+/** About 8 MB of data: URLs at 15 KB a card plus base64. */
 const DOWNSCALED_COPIES_KEPT = 400;
 
 function rememberDownscaled(src: string, copy: string): void {

@@ -66,6 +66,7 @@ test("Home draws no wash or marquee art and reads no backdrop in Performance Mod
             } else {
                 await tv.eventually(async () => backdrops.length > 0, "default Home reads its backdrop");
                 await tv.eventually(async () => await tv.page.locator(".skyline-marquee-art").count() > 0, "default Home draws marquee art");
+                await tv.eventually(async () => await shown(tv, ".skyline-wash") > 0, "default Home shows its wash");
             }
             const order = [await tv.focused()];
             for (const key of [39, 39, 40, 39, 37, 38]) {

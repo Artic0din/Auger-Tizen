@@ -1,5 +1,5 @@
 import { episodeRailOffset } from "./episodeRail.ts";
-import { reducedMotion } from "./performanceMode.ts";
+import { performanceMode, reducedMotion } from "./performanceMode.ts";
 
 /** Apple's focused History rows 2 and 3 put the unlifted poster top here. */
 const HISTORY_POSTER_TOP = 554;
@@ -112,7 +112,7 @@ export class SkylineScroll {
     restoreDetailsAnchor(element: HTMLElement, viewport: HTMLElement, immediate = false): boolean {
         // TVDetailFocusScroll pins actions; TVSeriesDetailView pins the primary episode viewport.
         if (element.closest(".details-editorial, .details-season-chips, .details-episodes, .audiobook-actions") === null) return false;
-        immediate ||= reducedMotion();
+        immediate ||= performanceMode();
         if (immediate) {
             // Repaints must not restart the hero move from an intermediate scrollTop.
             const previous = this.frames.get(viewport);
@@ -289,9 +289,12 @@ export class SkylineScroll {
         let cardRect: DOMRect | undefined;
         if (row !== null) {
             const bounds = row.getBoundingClientRect();
-            // The layout box without the focus scale (centred origin), so an instant or mid-transition scale reveals at Apple's unscaled offsets.
-            const scaled = element.getBoundingClientRect(), width = element.offsetWidth, height = element.offsetHeight;
-            cardRect = new DOMRect((scaled.left + scaled.right - width) / 2, (scaled.top + scaled.bottom - height) / 2, width, height);
+            cardRect = element.getBoundingClientRect();
+            if (performanceMode()) {
+                // The focus scale lands at once here, so the reveal measures the layout box without it (centred origin), as Apple's unscaled offsets.
+                const width = element.offsetWidth, height = element.offsetHeight;
+                cardRect = new DOMRect((cardRect.left + cardRect.right - width) / 2, (cardRect.top + cardRect.bottom - height) / 2, width, height);
+            }
             // Rows padded for a focus lift keep the lifted card inside that padding.
             const style = getComputedStyle(row);
             // --reveal-end is the row's end inset: the right edge, or the left one when the row reads right to left.

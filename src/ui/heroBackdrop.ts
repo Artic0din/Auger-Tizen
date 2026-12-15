@@ -14,6 +14,7 @@ import { decodeThumbhash } from "./thumbhash.ts";
 import { el, onDecoded } from "./screen.ts";
 import { artworkMark } from "./defaultArtwork.ts";
 import { artworkBitmap, canReadArtwork } from "./artworkFetch.ts";
+import { performanceMode } from "./performanceMode.ts";
 import type { Clock } from "../api/clock.ts";
 import { documentIsRightToLeft } from "../i18n/direction.ts";
 import type { HeroEnrichmentState } from "./homeEnrichment.ts";
@@ -617,10 +618,11 @@ function attachTintSampling(image: HTMLImageElement, url: string, cache: Map<str
     image.addEventListener("load", () => {
         const cached = cache.get(url);
         if (cached !== undefined) { apply(cached); return; }
-        if (!canReadArtwork()) { sampleOnMainThread(); return; }
+        if (!canReadArtwork() || !performanceMode()) { sampleOnMainThread(); return; }
         // Drawing the full-size image decoded a 1920 px backdrop on the main thread (about 110 ms on a Q60C, Tizen 9),
         // so the 64 px sample is decoded off the main thread from the bytes read again.
         void artworkBitmap(url, thumbSize(image.naturalWidth, image.naturalHeight)).then(thumb => {
+            if (!image.isConnected) { thumb?.close(); return; }
             if (thumb === undefined) { sampleOnMainThread(); return; }
             try { commit(sampleThumb(thumb)); } finally { thumb.close(); }
         });
