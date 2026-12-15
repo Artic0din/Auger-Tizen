@@ -17,6 +17,6 @@ concurrency:
 jobs:
   shared:
     name: Standards
-    uses: Artic0din/devkit/.github/workflows/baseline.yml@1131378c986f0efdc35779acce8e431a8e9cd946  # DevKit #97
+    uses: Artic0din/devkit/.github/workflows/baseline.yml@b2f9b5ebb2c14556890b0f1a43db3dbcd7ff455c  # DevKit #97
     with:
       required-files: README.md, LICENSE, .gitignore, AGENTS.md, CHANGELOG.md
