@@ -2,7 +2,7 @@
 
 This guide explains what to include in a bug report and where to find each piece of information on a Samsung TV, in Auger, and in Silo.
 
-Open a [GitHub bug report](https://github.com/Artic0din/Auger-Tizen/issues/new?template=bug-report.yml) when you can.
+Open a [GitHub bug report](https://github.com/threadalus/Auger-Tizen/issues/new?template=bug-report.yml) when you can.
 If you cannot create a GitHub account, post the same details in the Silo Discord thread and a maintainer can log the issue for you.
 
 Before reporting, check whether the same problem happens in the Silo web app.
