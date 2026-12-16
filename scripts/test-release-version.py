@@ -41,7 +41,7 @@ class ClassifyCommitTest(unittest.TestCase):
             'Revert "feat: add search"': Bump.PATCH,
             "feat!: drop Tizen 7": Bump.MAJOR,
             "fix(ui)!: change the remote keys": Bump.MAJOR,
-            "Merge pull request #5 from Artic0din/Auger-Tizen": Bump.NONE,
+            "Merge pull request #5 from threadalus/Auger-Tizen": Bump.NONE,
             "update readme": Bump.NONE,
             "feat:missing space": Bump.NONE,
         }

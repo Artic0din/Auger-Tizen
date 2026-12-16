@@ -26,9 +26,9 @@ import { browserNavigationEnvironment, NAV_SAMPLING_KEY, type NavigationEnvironm
 import { bufferingPayload, type DiagnosticsBufferingPayload } from "./diagnosticsBuffering.ts";
 import type { BufferingEvidenceTrace } from "./player/bufferingEvidence.ts";
 
-export const DIAGNOSTICS_REPORT_URL = "https://artic0din.github.io/Auger-Tizen/report/";
+export const DIAGNOSTICS_REPORT_URL = "https://threadalus.github.io/Auger-Tizen/report/";
 export const DIAGNOSTICS_RELAY_URL = "https://auger-diagnostics.plaintextlab.com/report";
-export const GITHUB_BUG_REPORT_URL = "https://github.com/Artic0din/Auger-Tizen/issues/new";
+export const GITHUB_BUG_REPORT_URL = "https://github.com/threadalus/Auger-Tizen/issues/new";
 
 const MAX_EVENTS = 12;
 const MAX_EVENT_TEXT = 96;

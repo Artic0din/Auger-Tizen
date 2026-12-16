@@ -6,7 +6,7 @@ Security fixes apply to the latest published release of Auger on Samsung TVs run
 
 ## Reporting a vulnerability
 
-Report vulnerabilities in Auger privately through GitHub's [Private Vulnerability Reporting](https://github.com/Artic0din/Auger-Tizen/security/advisories/new) instead of opening a public issue.
+Report vulnerabilities in Auger privately through GitHub's [Private Vulnerability Reporting](https://github.com/threadalus/Auger-Tizen/security/advisories/new) instead of opening a public issue.
 
 - Include reproduction steps, affected Auger version, TV model, and Tizen OS version.
 - Never include access tokens, passwords, signing certificates, or TV DUIDs in reports.

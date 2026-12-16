@@ -2,7 +2,7 @@
 // cases can run under node:test and in a browser harness on the TV (Chromium 108).
 
 export const RELAY_URL = "https://auger-diagnostics.plaintextlab.com/report";
-const REPO = "Artic0din/Auger-Tizen";
+const REPO = "threadalus/Auger-Tizen";
 const ISSUES_URL = `https://api.github.com/repos/${REPO}/issues`;
 
 /** A fresh destination. `seed` pre-loads open issues as `{ number, title, body, comments? }`. */

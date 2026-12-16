@@ -213,7 +213,7 @@ test("diagnostics hash URL round-trips, stays under the QR length budget, and fo
     }
 
     const url = buildDiagnosticsReportUrl(collector.snapshot());
-    assert.ok(url.startsWith(`${DIAGNOSTICS_REPORT_URL}#d=`));
+    assert.ok(url.startsWith("https://threadalus.github.io/Auger-Tizen/report/#d="));
     assert.ok(url.length <= 960, `URL length ${url.length} exceeds QR scanability budget`);
 
     const hash = url.slice(url.indexOf("#"));
@@ -239,6 +239,7 @@ test("diagnostics hash URL round-trips, stays under the QR length budget, and fo
     assert.ok(discord.includes("Playback: Direct play · MKV"));
 
     const github = new URL(buildGitHubBugReportUrl(decoded));
+    assert.equal(github.origin + github.pathname, "https://github.com/threadalus/Auger-Tizen/issues/new");
     assert.equal(github.searchParams.get("template"), "bug-report.yml");
     assert.equal(github.searchParams.get("device-details"), "UE50CU7095");
     assert.equal(github.searchParams.get("firmware-version"), "1650");
@@ -322,7 +323,7 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
             if (paginatePageTwo && !url.includes("page=2")) {
                 return new Response(JSON.stringify([{ number: 700, body: "unrelated", comments: 0 }]), {
                     status: 200,
-                    headers: { Link: `<https://api.github.com/repos/Artic0din/Auger-Tizen/issues?state=open&labels=diagnostics&per_page=100&page=2>; rel="next"` },
+                    headers: { Link: `<https://api.github.com/repos/threadalus/Auger-Tizen/issues?state=open&labels=diagnostics&per_page=100&page=2>; rel="next"` },
                 });
             }
             return new Response(JSON.stringify(openIssues), { status: 200 });
@@ -351,7 +352,7 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
         }
         return new Response("not found", { status: 404 });
     };
-    const env = { GITHUB_TOKEN: "test-secret-not-real", GITHUB_REPO: "Artic0din/Auger-Tizen", DIAGNOSTICS_RATE_LIMITER: atomicLimiter };
+    const env = { GITHUB_TOKEN: "test-secret-not-real", DIAGNOSTICS_RATE_LIMITER: atomicLimiter };
 
     const bad = await handleRequest(new Request("https://auger-diagnostics.plaintextlab.com/report", { method: "POST", body: "{}" }), env, { fetch: fakeFetch });
     assert.equal(bad.status, 400);
@@ -423,7 +424,7 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
     assert.equal(first.status, 201);
     assert.deepEqual(await first.json(), { ok: true, status: "created", issueNumber: 888, reportId: "AUG-888" });
     assert.equal(posted.length, 1);
-    assert.equal(posted[0]?.url, "https://api.github.com/repos/Artic0din/Auger-Tizen/issues");
+    assert.equal(posted[0]?.url, "https://api.github.com/repos/threadalus/Auger-Tizen/issues");
     assert.equal(posted[0]?.body.type, "Bug");
     assert.deepEqual(posted[0]?.body.labels, ["diagnostics", "needs-triage"]);
     const issueBody = String(posted[0]?.body.body ?? "");
@@ -467,7 +468,7 @@ test("Cloudflare Worker diagnostics relay validates, redacts, atomically rate-li
     assert.equal(diff.status, 200);
     assert.deepEqual(await diff.json(), { ok: true, status: "updated", issueNumber: 888, reportId: "AUG-888" });
     assert.equal(posted.length, 2);
-    assert.equal(posted[1]?.url, "https://api.github.com/repos/Artic0din/Auger-Tizen/issues/888/comments");
+    assert.equal(posted[1]?.url, "https://api.github.com/repos/threadalus/Auger-Tizen/issues/888/comments");
     const commentBody = String(posted[1]?.body.body ?? "");
     assert.ok(commentBody.includes("**Firmware:** `1650` → `1661`"));
     assert.ok(commentBody.includes("rebuffer #3"));
@@ -768,7 +769,7 @@ test("playback failure diagnostics capture AVPlay error codes, route fallbacks, 
         }
         return new Response(JSON.stringify({ id: 1 }), { status: 201 });
     };
-    const env = { GITHUB_TOKEN: "test-secret-not-real", GITHUB_REPO: "Artic0din/Auger-Tizen" };
+    const env = { GITHUB_TOKEN: "test-secret-not-real", GITHUB_REPO: "threadalus/Auger-Tizen" };
 
     const first = await handleRequest(
         new Request("https://auger-diagnostics.plaintextlab.com/report", {
@@ -936,7 +937,7 @@ test("diagnostics relay retries issue creation without type when GitHub rejects 
         }),
         {
             GITHUB_TOKEN: "ghp_test_token",
-            GITHUB_REPO: "Artic0din/Auger-Tizen",
+            GITHUB_REPO: "threadalus/Auger-Tizen",
             DIAGNOSTICS_RATE_LIMITER: { limit: async () => ({ success: true }) },
         },
         { fetch: fakeFetch },

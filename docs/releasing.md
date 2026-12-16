@@ -50,7 +50,7 @@ Each release carries two files:
 - `Auger.wgt`, the signed package, with `<widget version="X.Y.Z">` in its `config.xml`.
 - `Auger.wgt.sha256`, its checksum.
 
-Every release is marked Latest, so `https://github.com/Artic0din/Auger-Tizen/releases/latest/download/Auger.wgt` always serves the newest build.
+Every release is marked Latest, so `https://github.com/threadalus/Auger-Tizen/releases/latest/download/Auger.wgt` always serves the newest build.
 
 ## Release notes and the changelog
 
@@ -109,7 +109,7 @@ Auger is listed in the [Apps2Samsung community catalog](https://github.com/Apps2
 3. Update with one click.
    Every release raises `X.Y.Z` in `app/config.xml`, so Apps2Samsung's updater sees every release.
 
-Do not add `github.com/Artic0din/Auger-Tizen` as a custom source unless you are testing an unlisted build.
+Do not add `github.com/threadalus/Auger-Tizen` as a custom source unless you are testing an unlisted build.
 Adding it alongside the community catalog creates a duplicate `Unverified · Auger-Tizen` entry, which can be removed in Apps2Samsung under **Settings > Installing > Your sources**.
 
 Upgrading from a `0.1.0-beta.*` build requires uninstalling the older build first, because the package ID is now `AugerTv001.Auger` and Tizen treats a new package ID as a separate app.
@@ -121,7 +121,7 @@ Public GitHub Releases use the Tizen SDK public distributor certificate so no pe
 To sideload directly onto a Samsung TV in Developer Mode, build and sign locally with your own Samsung certificate profile:
 
 1. Create a Samsung author and distributor certificate profile in Tizen Studio Certificate Manager for your TV's DUID.
-2. Clone the release tag into a temporary directory (`git clone --depth 1 --branch vX.Y.Z https://github.com/Artic0din/Auger-Tizen.git auger-release && cd auger-release`), install dependencies (`npm ci`), and stamp its version into `app/config.xml`: `scripts/ci/set-wgt-version.sh X.Y.Z` (required on `v0.11.0` and earlier; newer tags also stamp `dist/wgt/config.xml` automatically during `npm run build`).
+2. Clone the release tag into a temporary directory (`git clone --depth 1 --branch vX.Y.Z https://github.com/threadalus/Auger-Tizen.git auger-release && cd auger-release`), install dependencies (`npm ci`), and stamp its version into `app/config.xml`: `scripts/ci/set-wgt-version.sh X.Y.Z` (required on `v0.11.0` and earlier; newer tags also stamp `dist/wgt/config.xml` automatically during `npm run build`).
 3. Package locally: `export TIZEN_SECURITY_PROFILE="YourProfileName" && ./scripts/build-wgt.sh`.
 4. Install through Tizen Studio Device Manager or run `tizen install -n dist/Auger.wgt -t <device>`, then delete the temporary `auger-release` directory when done.
 

@@ -59,7 +59,7 @@ release = load_release_version()
 CommitMessage = release.CommitMessage
 
 RELEASES_MARKER = "<!-- changelog:releases -->"
-DEFAULT_REPO = "Artic0din/Auger-Tizen"
+DEFAULT_REPO = "threadalus/Auger-Tizen"
 NO_CHANGES = "General maintenance and stability improvements."
 PR_SUFFIX = re.compile(r"(?:\s*\(#\d+\))+\s*$")
 BREAKING_FOOTER = re.compile(r"^BREAKING[- ]CHANGE:[ \t]*(.*)$", re.MULTILINE)
