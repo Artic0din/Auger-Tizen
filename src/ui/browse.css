@@ -2692,3 +2692,23 @@ button.watch-party-seat-invite { box-sizing: content-box; padding: 0; margin: 0;
 .inbox-poster { position: relative; flex: none; width: 72px; height: 108px; border-radius: 6px; overflow: hidden; }
 .inbox-unread { width: 14px; height: 14px; border-radius: 50%; background: currentColor; flex: none; }
 .inbox-badge { margin-inline-start: auto; padding: 2px 10px; border-radius: 20px; background: var(--silo-selected); }
+
+/* Performance Mode (performanceMode.ts): focused controls outside cards drop their blurred drop shadows and glows; white rings that mark focus stay. */
+html[data-performance-mode] .browse :is(
+    .details-person:focus .browse-art,
+    .requests-detail-actions .browse-button:focus,
+    .details-editorial .details-play:focus,
+    :is(.details-editorial, .audiobook-actions) .details-circle:is(:focus, [aria-expanded="true"]),
+    .discovery-collection:not(.collection-poster):focus,
+    .details-extra:focus .browse-still,
+    .details-season-chips .browse-button:focus,
+    .browse-button.audiobook-pill:focus,
+    .browse-button.audiobook-row:focus,
+    .browse-card.card-menu-lifted .browse-art
+),
+html[data-performance-mode] :is(.audiobook-chapter[data-current="true"]:focus, .rows-editor .rows-editor-add-card:focus),
+html[data-performance-mode] .settings .settings-categories .browse-button:not(.settings-signout):focus,
+html[data-performance-mode] .card-menu-row:focus::before { box-shadow: none; }
+html[data-performance-mode] .rows-editor .rows-editor-row:focus { box-shadow: inset 0 0 0 2px #fff; }
+html[data-performance-mode] :is(.browse.requests-scene .requests-failure, .personal-failure) .browse-button:focus { box-shadow: inset 0 0 0 2px #fff, 0 0 0 2px #fff; }
+html[data-performance-mode] .personal-lists .personal-grid .browse-card:focus .browse-art { box-shadow: 0 0 0 4px rgba(255,255,255,.7); }

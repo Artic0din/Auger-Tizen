@@ -220,7 +220,7 @@ export function artwork(className: string, reference: string | undefined, baseUr
     // (silo-apple 85679e7 `Components/Images/AsyncImageView.swift:80-86`, `:123`; `Theme/SiloTheme.swift:164`).
     if (performanceMode() && canReadArtwork()) {
         shrinkOnLoad(image, box, src);
-        image.src = downscaledCopies.get(src) ?? src;
+        image.src = downscaledCopies.get(src)?.copy ?? src;
     } else {
         onDecoded(image, () => image.classList.add("is-loaded"));
         image.src = src;
@@ -249,7 +249,7 @@ function shrinkOnLoad(image: HTMLImageElement, box: HTMLElement, src: string): v
         void downscaledArtwork(src, size).then(small => {
             window.clearTimeout(reveal);
             if (small === undefined) { unshrinkable.add(src); void image.decode().then(loaded, loaded); return; }
-            rememberDownscaled(src, small);
+            rememberDownscaled(src, small, size.width);
             // Turning the mode off while this ran keeps the original on screen.
             if (performanceMode() && image.isConnected && image.getAttribute("src") === src) image.src = small;
             else void image.decode().then(loaded, loaded);
@@ -261,15 +261,17 @@ function shrinkOnLoad(image: HTMLImageElement, box: HTMLElement, src: string): v
 const DOWNSCALE_GRACE_MS = 400;
 
 /** Downscaled copies by original URL, so a redrawn card never decodes the original again. */
-const downscaledCopies = new Map<string, string>();
+const downscaledCopies = new Map<string, { readonly copy: string; readonly width: number }>();
 /** Originals whose copy failed (CORS refusal, stalled read, undecodable type), so a redraw does not read them again. */
 const unshrinkable = new Set<string>();
 /** About 8 MB of data: URLs at 15 KB a card plus base64. */
 const DOWNSCALED_COPIES_KEPT = 400;
 
-function rememberDownscaled(src: string, copy: string): void {
+/** Keeps the widest copy per URL: it serves smaller cards too, so cards of two sizes never replace each other's copy. */
+function rememberDownscaled(src: string, copy: string, width: number): void {
+    const kept = downscaledCopies.get(src);
     downscaledCopies.delete(src);
-    downscaledCopies.set(src, copy);
+    downscaledCopies.set(src, kept !== undefined && kept.width >= width ? kept : { copy, width });
     if (downscaledCopies.size > DOWNSCALED_COPIES_KEPT) {
         const oldest = downscaledCopies.keys().next().value;
         if (oldest !== undefined) downscaledCopies.delete(oldest);
@@ -310,15 +312,17 @@ function drawnSize(image: HTMLImageElement, box: HTMLElement): { width: number; 
  */
 function downscaledArtwork(url: string, size: { width: number; height: number }): Promise<string | undefined> {
     // A card redrawn while its copy is still being made shares that read.
-    let pending = downscaling.get(url);
+    // Keyed by size too, so a larger card never waits for a copy made for a smaller one.
+    const key = `${size.width}x${size.height} ${url}`;
+    let pending = downscaling.get(key);
     if (pending === undefined) {
-        pending = encodeDownscaled(url, size).finally(() => downscaling.delete(url));
-        downscaling.set(url, pending);
+        pending = encodeDownscaled(url, size).finally(() => downscaling.delete(key));
+        downscaling.set(key, pending);
     }
     return pending;
 }
 
-/** Copies being made, by original URL. */
+/** Copies being made, by size and original URL. */
 const downscaling = new Map<string, Promise<string | undefined>>();
 
 async function encodeDownscaled(url: string, size: { width: number; height: number }): Promise<string | undefined> {
