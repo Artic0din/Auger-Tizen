@@ -1,6 +1,6 @@
 {
   "api_version": 1,
-  "revision": 35,
+  "revision": 37,
   "definitions": [
     {
       "key": "player.video_skip_back_seconds",
