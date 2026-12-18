@@ -7,7 +7,7 @@ routes = [
 ]
 
 [vars]
-GITHUB_REPO = "Artic0din/Auger-Tizen"
+GITHUB_REPO = "threadalus/Auger-Tizen"
 
 [[ratelimits]]
 name = "DIAGNOSTICS_RATE_LIMITER"

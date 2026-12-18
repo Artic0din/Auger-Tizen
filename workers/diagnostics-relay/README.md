@@ -4,7 +4,7 @@ Cloudflare Worker (`workers/diagnostics-relay/worker.js`) turning Auger diagnost
 
 ## Deploy
 
-1. Create a fine-grained GitHub PAT scoped **only** to `Artic0din/Auger-Tizen` with `Issues: Read and write` (no other permissions).
+1. Create a fine-grained GitHub PAT scoped **only** to `threadalus/Auger-Tizen` with `Issues: Read and write` (no other permissions).
 2. Add `GITHUB_TOKEN` to the Cloudflare Worker as type **Secret**, never **Text**: every deploy overwrites Text variables with `wrangler.toml` `[vars]`, causing HTTP 503 `relay_not_configured`.
    - CLI alternative (run from `workers/diagnostics-relay` so Wrangler reads its `wrangler.toml`): `cd workers/diagnostics-relay && npx wrangler secret put GITHUB_TOKEN && npx wrangler deploy`.
    - `.github/workflows/deploy-diagnostics-worker.yml` checks for the `GITHUB_TOKEN` secret on the Worker and **fails (`exit 1`)** if missing.

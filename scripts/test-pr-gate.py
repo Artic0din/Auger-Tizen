@@ -222,7 +222,7 @@ class KodyOutageTest(unittest.TestCase):
         pr = kody_failed_pr(
             [
                 kody_comment(OUTAGE, login="chatgpt-codex-connector"),
-                kody_comment(OUTAGE, login="Artic0din"),
+                kody_comment(OUTAGE, login="threadalus"),
             ]
         )
         self.assertEqual(
@@ -325,11 +325,16 @@ class MainTest(unittest.TestCase):
             }
         }
         with (
-            mock.patch.object(gate, "gh", side_effect=[pr, threads]),
+            mock.patch.object(gate, "gh", side_effect=[pr, threads]) as gh,
             mock.patch.object(gate.sys, "argv", ["pr-gate.py", *argv]),
             mock.patch("builtins.print") as printed,
         ):
-            return gate.main(), printed
+            result = gate.main()
+        view, graphql = gh.call_args_list
+        self.assertEqual("threadalus/Auger-Tizen", view.args[view.args.index("-R") + 1])
+        self.assertIn("owner=threadalus", graphql.args)
+        self.assertIn("name=Auger-Tizen", graphql.args)
+        return result, printed
 
     def test_the_flag_reaches_the_verdict(self):
         pr = kody_failed_pr([kody_comment(OUTAGE)])
@@ -386,9 +391,9 @@ class WorkflowAlignmentTest(unittest.TestCase):
         workflows_dir = Path(__file__).resolve().parent.parent / ".github" / "workflows"
         job_names: set[str] = set()
         workflow_names: dict[str, str] = {}
-        # External reusable workflow checks whose child job names live in Artic0din/devkit.
+        # External reusable workflow checks whose child job names live in threadalus/devkit.
         reusable_workflow_checks = {
-            ("Standards", "Artic0din/devkit/.github/workflows/baseline.yml@"): {
+            ("Standards", "threadalus/devkit/.github/workflows/baseline.yml@"): {
                 "Standards / Repository baseline",
                 "Standards / Pull request hygiene",
             },

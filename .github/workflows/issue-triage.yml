@@ -1,8 +1,8 @@
 name: Issue triage
 
-# Adopted from Artic0din/devkit templates/github/workflows/issue-triage.yml.
+# Adopted from threadalus/devkit templates/github/workflows/issue-triage.yml.
 # Needs the CLAUDE_CODE_OAUTH_TOKEN repository secret.
-# See docs/github-intake.md in Artic0din/devkit.
+# See docs/github-intake.md in threadalus/devkit.
 
 on:
   issues:
@@ -25,8 +25,9 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: Artic0din/devkit/.github/workflows/issue-triage.yml@10511c9527a817a14fada9558df3c367b27f9b30
+    uses: threadalus/devkit/.github/workflows/issue-triage.yml@edd5389bf0b743c3af985ab3c74653ba25dcc9e4
     with:
+      # Keep the existing triage script and playbook while updating the workflow checkout owner.
       agent-scripts-ref: 10511c9527a817a14fada9558df3c367b27f9b30
       issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue-number) }}
     secrets:

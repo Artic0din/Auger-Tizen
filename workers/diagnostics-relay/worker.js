@@ -17,7 +17,7 @@ const BINDING_RATE_LIMIT_WINDOW_SECONDS = 60;
 const FALLBACK_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
 const FALLBACK_RATE_LIMIT_MAX_REQUESTS = 5;
 const MAX_DIFF_COMMENTS_PER_ISSUE = 5;
-const DEFAULT_REPO = "Artic0din/Auger-Tizen";
+const DEFAULT_REPO = "threadalus/Auger-Tizen";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",

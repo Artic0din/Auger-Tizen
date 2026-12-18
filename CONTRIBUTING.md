@@ -7,7 +7,7 @@
 
 ## Write a useful issue
 
-Open an [issue](https://github.com/Artic0din/Auger-Tizen/issues) for problems
+Open an [issue](https://github.com/threadalus/Auger-Tizen/issues) for problems
 in the Samsung TV app. See [docs/reporting-bugs.md](docs/reporting-bugs.md) for
 where to find your TV model, Auger version, and the player's **Stats** tab. Server
 and API problems belong in the upstream
@@ -37,7 +37,7 @@ The rest of this guide applies to those pull requests.
 
 ## Before you start
 
-Open or link an [issue](https://github.com/Artic0din/Auger-Tizen/issues) before opening a pull request so changes stay scoped and tracked.
+Open or link an [issue](https://github.com/threadalus/Auger-Tizen/issues) before opening a pull request so changes stay scoped and tracked.
 
 This repository owns Auger, a third-party Samsung TV (Tizen) client for Silo.
 Server/API work belongs in the upstream

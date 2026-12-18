@@ -19,6 +19,15 @@ Hardware, AVPlay, Chromium 108, and Samsung remote facts that cannot be inferred
 - **Theme music handoff:** AVPlay is single-instance (video-owned), so Details theme music uses `<audio>` and must `pause()`, clear `src`, and `load()` before AVPlay opens to release the hardware audio decoder (S95C verified for mp3 only, muted; other codecs unverified).
 - **Background services / MSE rejected (#314):** Tizen kills `<tizen:service>` after 5 min and crashes playback on TVs without service support; `hls.js` rejects E-AC-3 in MPEG-TS and `default-src *` excludes `blob:` under CSP Level 3.
 
+## Current web app limits
+
+Auger stays a web app; a native `.tpk` client is [out of scope](../.out-of-scope/native-tpk-client.md).
+
+- **LAN server discovery:** a `.wgt` has no raw UDP or mDNS sockets, and the server's LAN responder answers only multicast queries sent from UDP source port 5353.
+- **Nearby phone pairing:** plain JavaScript cannot listen for a phone or announce the TV. The one documented route, a WebAssembly module with the Tizen Sockets Extension, is untested on a TV.
+- **Smart Hub preview:** `webapis.preview.setPreviewData` must be called from a web background service, which Auger does not use (see "Background services / MSE rejected" above).
+- **Styled ASS and bitmap subtitles:** no client renderer is proven within TV memory and frame-time limits. ASS text is drawn without its styling or burned in by the server, and bitmap subtitles are always burned in. A renderer is unproven, not shown to be impossible.
+
 ## Remote, focus, and Chromium 108 quirks
 
 - **Remote and IME:** Samsung remotes have no `Tab` key; Chromium fires `click` on `Enter` `keydown` (so `selectRelease.ts` defers activation to `keyup`) and may omit `KeyboardEvent.repeat` on held Enter (`SELECT_HOLD_MS = 650` is untuned on TV). Samsung's IME shrinks `visualViewport.height` (`568` on S95C, with `1079` transient frames while closing) without shrinking the layout viewport, so CSS media queries miss it (`824` px threshold).

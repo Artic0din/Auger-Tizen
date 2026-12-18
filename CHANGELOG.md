@@ -6,6 +6,21 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.32.4] - 2026-12-18
+
+### Fixes
+
+- **Diagnostics**: Point Auger reports and support links to threadalus ([#1147](https://github.com/threadalus/Auger-Tizen/pull/1147), [`87f6bb11`](https://github.com/threadalus/Auger-Tizen/commit/87f6bb11))
+
+### Refactors & Maintenance
+
+- **Contracts**: Sync silo-server contracts to 4ff6fdc288 ([#1134](https://github.com/threadalus/Auger-Tizen/pull/1134), [`33f634f2`](https://github.com/threadalus/Auger-Tizen/commit/33f634f2))
+- **Contracts**: Sync silo-server contracts to 8e36c6bc6c ([#1138](https://github.com/threadalus/Auger-Tizen/pull/1138), [`5c2aba07`](https://github.com/threadalus/Auger-Tizen/commit/5c2aba07))
+
+### Documentation
+
+- Record native .tpk client as out of scope ([#1150](https://github.com/threadalus/Auger-Tizen/pull/1150), [`8109c3cb`](https://github.com/threadalus/Auger-Tizen/commit/8109c3cb))
+
 ## [0.32.3] - 2026-12-13
 
 ### Fixes

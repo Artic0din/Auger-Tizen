@@ -2079,7 +2079,7 @@ test("Diagnostics sends a redacted report to the relay and offers the QR helper 
         // Load the actual zero-backend pages/report/index.html with the emitted #d= hash in Playwright.
         const helperPage = await browser.newPage();
         try {
-            await helperPage.route("https://artic0din.github.io/Auger-Tizen/report/**", route => route.fulfill({ status: 200, contentType: "text/html", body: helperHtml }));
+            await helperPage.route("https://threadalus.github.io/Auger-Tizen/report/**", route => route.fulfill({ status: 200, contentType: "text/html", body: helperHtml }));
             await helperPage.goto(reportUrl);
             await helperPage.locator("#content").waitFor({ state: "visible" });
             assert.equal(await helperPage.locator("#empty").isVisible(), false);
@@ -2095,6 +2095,7 @@ test("Diagnostics sends a redacted report to the relay and offers the QR helper 
             assert.ok(rawText.includes("AVPlay error: PLAYER_ERROR_NOT_SUPPORTED_FORMAT"), rawText);
             const githubHref = await helperPage.locator("#open-github").getAttribute("href") ?? "";
             const githubUrl = new URL(githubHref);
+            assert.equal(githubUrl.origin + githubUrl.pathname, "https://github.com/threadalus/Auger-Tizen/issues/new");
             assert.equal(githubUrl.searchParams.get("template"), "bug-report.yml");
             assert.equal(githubUrl.searchParams.get("app-version"), "0.0.1");
             assert.equal(githubUrl.searchParams.get("device-details"), "Samsung TV");
