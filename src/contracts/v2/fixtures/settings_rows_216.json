@@ -160,7 +160,7 @@
       "default_value": null,
       "category": "catalog",
       "label": "Metadata language",
-      "description": "Fallback language Silo prefers for titles, descriptions, and artwork.",
+      "description": "Preferred language for titles, descriptions, and artwork when available.",
       "recommended_control": "select",
       "suggested_options": "catalog_metadata_languages",
       "unset_label": "Library default",
@@ -183,7 +183,7 @@
       "default_value": false,
       "category": "catalog",
       "label": "Show advisory age",
-      "description": "Show a recommended minimum viewer age from an advisory service, such as Common Sense Media, on item detail.",
+      "description": "Show suggested viewer ages on title pages. Doesn't restrict playback.",
       "recommended_control": "switch",
       "notes": "Profile scope because the reader is a household parent deciding what a child may watch, and they browse on their own profile. Default false: the advisory is extra chrome most viewers do not want, and only the profiles that ask for it should carry it. This setting only controls whether the badge is shown: turning it on or off never changes what a profile is allowed to watch. Restricting a profile by advisory age is a separate access field, the profile's max_advisory_age, which a household manager sets on the profile itself. Coverage is partial by nature: the provider that supplies the advisory is rate limited per day, so on a large library some titles carry one and others do not."
     },
