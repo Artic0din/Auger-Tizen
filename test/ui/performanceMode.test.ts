@@ -87,6 +87,31 @@ test("Home draws no wash or marquee art and reads no backdrop in Performance Mod
     assert.deepEqual(orders[1], orders[0], "Performance Mode keeps the default focus order");
 });
 
+async function toggle(tv: Tv, on: boolean): Promise<void> {
+    await tv.page.evaluate(on => {
+        document.documentElement.toggleAttribute("data-performance-mode", on);
+        document.dispatchEvent(new Event("auger-performance-mode-change"));
+    }, on);
+}
+
+test("turning Performance Mode on cancels an in-flight marquee and clears the wash", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    try {
+        await tv.page.route("**/art/bd-**", () => { /* Leave the request pending until the context closes. */ });
+        await start(tv, withBackdrops(new FakeHome()), false);
+        const image = tv.page.locator(".skyline-marquee-art img[src]").last();
+        await image.waitFor({ state: "attached" });
+        const pending = await image.elementHandle();
+        await toggle(tv, true);
+        assert.equal(await pending.evaluate(node => node.hasAttribute("src")), false);
+        assert.equal(await tv.page.locator(".skyline-marquee-art, .skyline-wash canvas").count(), 0);
+        await toggle(tv, false);
+        await image.waitFor({ state: "attached" });
+    } finally {
+        await tv.page.context().close();
+    }
+});
+
 test("turning Performance Mode off on Home draws the marquee art for the card shown now, with no focus move", async () => {
     const marqueeArt = (tv: Tv): Promise<string> => tv.page.locator(".skyline-marquee-art").last().evaluate(node => (node as HTMLImageElement).src || (node.querySelector("img")?.src ?? ""));
     const settle = async (tv: Tv): Promise<void> => { await tv.remote(39); await tv.jump(1000); await afterPaint(tv); };
@@ -106,11 +131,7 @@ test("turning Performance Mode off on Home draws the marquee art for the card sh
         await settle(tv);
         assert.equal(await tv.page.locator(".skyline-marquee-art").count(), 0);
         assert.equal(await tv.focused(), expectedFocus);
-        // setPerformanceMode(false) as the Settings switch runs it: the attribute goes and the change is announced.
-        await tv.page.evaluate(() => {
-            document.documentElement.removeAttribute("data-performance-mode");
-            document.dispatchEvent(new Event("auger-performance-mode-change"));
-        });
+        await toggle(tv, false);
         await tv.eventually(async () => await tv.page.locator(".skyline-marquee-art").count() > 0, "marquee art after the mode turns off");
         await tv.eventually(async () => await shown(tv, ".skyline-wash") > 0, "the wash after the mode turns off");
         assert.equal(await marqueeArt(tv), expected, "the art belongs to the card shown now");
@@ -135,6 +156,10 @@ test("the Requests hub drops its backdrop in Performance Mode while the request 
             await card.focus();
             await tv.page.locator(".requests-preview .requests-hero-title").getByText("Heat", { exact: true }).waitFor();
             assert.equal(await tv.page.locator(".requests-preview .skyline-backdrop").count(), on ? 0 : 1, on ? "hub draws no backdrop" : "default hub draws its backdrop");
+            await toggle(tv, !on);
+            assert.equal(await tv.page.locator(".requests-preview .skyline-hero-backdrop").count(), on ? 1 : 0);
+            assert.equal(await tv.focused(), "movie:949");
+            await toggle(tv, on);
             await card.click();
             await tv.page.locator('.browse[data-view="requests:media"]').waitFor();
             await tv.page.locator(".requests-detail-hero .skyline-backdrop").waitFor();
@@ -225,6 +250,34 @@ test("Performance Mode swaps oversized raster card art for a WebP copy and keeps
             assert.deepEqual(tv.console, []);
         } finally { await tv.page.context().close(); }
     }
+});
+
+test("a Profile switch keeps Performance Mode but drops the previous Profile's artwork copies", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    try {
+        let reads = 0;
+        await tv.page.route("**/art/movie%3Am0008.svg", async route => {
+            if (route.request().resourceType() === "fetch") reads++;
+            await route.fulfill({ contentType: "image/png", body: BIG_ART });
+        });
+        await tv.page.evaluate(() => window.browseHarness.useArtworkFetch());
+        await start(tv, new FakeHome(), true);
+        const copy = tv.page.locator('[data-focus="movie:m0008"] .browse-art-image[src^="data:image/webp"]').first();
+        await copy.waitFor({ state: "attached" });
+        assert.equal(reads, 1);
+        for (const profile of ["p-kid", "p-owner"]) {
+            await tv.page.evaluate(async profile => {
+                window.browseHarness.clearProfile();
+                await window.browseHarness.selectProfile(profile, "2468");
+                window.browseHarness.mount();
+            }, profile);
+            await tv.page.locator('[data-view="home"] [data-section]').first().waitFor();
+            assert.equal(await tv.page.evaluate(() => document.documentElement.hasAttribute("data-performance-mode")), true);
+            if (profile === "p-kid") assert.equal(await copy.count(), 0);
+        }
+        await copy.waitFor({ state: "attached" });
+        assert.equal(reads, 2, "a new Profile session must read its own artwork");
+    } finally { await tv.page.context().close(); }
 });
 
 /** heroBackdrop with the artwork read and Performance Mode it consults, in one bundle so they share module state. */

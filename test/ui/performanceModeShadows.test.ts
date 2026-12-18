@@ -22,6 +22,8 @@ interface Fixture {
 
 const RING_2 = "rgb(255, 255, 255) 0px 0px 0px 2px inset";
 const FIXTURES: readonly Fixture[] = [
+    { name: "account card", html: '<div class="accounts-screen"><div class="accounts-pane"><button class="account-card" data-focus-target></button></div></div>', on: "none" },
+    { name: "account settings", html: '<div class="accounts-settings"><button data-focus-target></button></div>', on: "none" },
     { name: "Details cast card art", html: '<div class="browse"><div class="details-people"><button class="details-person" data-focus-target><span class="browse-art" data-measure></span></button></div></div>', on: "none" },
     { name: "Requests detail action", html: '<div class="browse"><div class="requests-detail-actions"><button class="browse-button" data-focus-target></button></div></div>', on: "none" },
     { name: "Details Play", html: '<div class="browse"><div class="details-editorial"><button class="details-play" data-focus-target></button></div></div>', on: "none" },
@@ -44,7 +46,7 @@ const FIXTURES: readonly Fixture[] = [
 ];
 
 test("focused controls drop blurred shadows in Performance Mode and keep their white rings, and keep every shadow by default", async () => {
-    const tv = await openTv(browser, { app: "browse" });
+    const tv = await openTv(browser, { app: "application" });
     try {
         await tv.page.emulateMedia({ reducedMotion: "no-preference" });
         const read = async (on: boolean): Promise<string[]> => {
@@ -78,5 +80,43 @@ test("focused controls drop blurred shadows in Performance Mode and keep their w
             assert.notEqual(off[index], fixture.on, `${fixture.name} draws more than the Performance Mode shadow by default`);
         });
         assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
+test("Performance Mode keeps focus scale, spinners and player motion while stopping browse motion and glow", async () => {
+    const tv = await openTv(browser, { app: "application" });
+    try {
+        await tv.page.emulateMedia({ reducedMotion: "no-preference" });
+        await tv.page.evaluate(() => {
+            document.body.insertAdjacentHTML("beforeend", `
+                <div class="browse">
+                    <button class="browse-card"><span class="browse-art"></span><span class="browse-card-title">Title</span></button>
+                    <div class="skyline-selector"></div><div class="requests-loading-spinner"></div>
+                    <div class="browse-nav"><button class="skyline-profile"></button></div>
+                </div>
+                <div class="player"><div class="player-error"></div></div>`);
+            document.querySelector<HTMLElement>(".browse-card")?.focus();
+        });
+        const read = (on: boolean) => tv.page.evaluate(on => {
+            document.documentElement.toggleAttribute("data-performance-mode", on);
+            const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
+            return {
+                transition: style(".skyline-profile").transitionDuration,
+                animation: style(".skyline-selector").animationName,
+                spinner: style(".requests-loading-spinner").animationName,
+                player: style(".player-error").transitionDuration,
+                scale: new DOMMatrix(style(".browse-art").transform).a,
+                glow: style(".browse-card-title").textShadow,
+            };
+        }, on);
+        const off = await read(false);
+        assert.notEqual(off.transition, "0s");
+        assert.notEqual(off.animation, "none");
+        assert.notEqual(off.glow, "none");
+        assert.deepEqual(await read(true), {
+            transition: "0s", animation: "none", spinner: "search-spin", player: "0.12s", scale: 1.05, glow: "none",
+        });
+        await tv.page.emulateMedia({ reducedMotion: "reduce" });
+        assert.equal((await read(false)).scale, 1);
     } finally { await tv.page.context().close(); }
 });
