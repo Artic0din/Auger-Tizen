@@ -232,6 +232,7 @@ export function artwork(className: string, reference: string | undefined, baseUr
 
 /** Performance Mode: swaps card art for a copy downscaled to its drawn size, then fades it in. */
 function shrinkOnLoad(image: HTMLImageElement, box: HTMLElement, src: string): void {
+    const pending = downscaling;
     let shrinking = false;
     image.addEventListener("load", () => {
         const loaded = (): void => { image.classList.add("is-loaded"); };
@@ -241,13 +242,14 @@ function shrinkOnLoad(image: HTMLImageElement, box: HTMLElement, src: string): v
             void image.decode().then(loaded, loaded);
             return;
         }
-        const size = shrinking || unshrinkable.has(src) ? undefined : drawnSize(image, box);
+        const size = pending !== downscaling || !performanceMode() || shrinking || unshrinkable.has(src) ? undefined : drawnSize(image, box);
         if (size === undefined) { void image.decode().then(loaded, loaded); return; }
         shrinking = true;
         // A slow read shows the original rather than leaving the card blank until the read times out.
         const reveal = window.setTimeout(() => { void image.decode().then(loaded, loaded); }, DOWNSCALE_GRACE_MS);
         void downscaledArtwork(src, size).then(small => {
             window.clearTimeout(reveal);
+            if (pending !== downscaling) return;
             if (small === undefined) { unshrinkable.add(src); void image.decode().then(loaded, loaded); return; }
             rememberDownscaled(src, small, size.width);
             // Turning the mode off while this ran keeps the original on screen.
@@ -316,14 +318,22 @@ function downscaledArtwork(url: string, size: { width: number; height: number })
     const key = `${size.width}x${size.height} ${url}`;
     let pending = downscaling.get(key);
     if (pending === undefined) {
-        pending = encodeDownscaled(url, size).finally(() => downscaling.delete(key));
+        const reads = downscaling;
+        pending = encodeDownscaled(url, size).finally(() => reads.delete(key));
         downscaling.set(key, pending);
     }
     return pending;
 }
 
 /** Copies being made, by size and original URL. */
-const downscaling = new Map<string, Promise<string | undefined>>();
+let downscaling = new Map<string, Promise<string | undefined>>();
+
+/** A new Profile must neither join outstanding reads nor reuse artwork from the previous Authority. */
+export function clearArtworkCopies(): void {
+    downscaling = new Map();
+    downscaledCopies.clear();
+    unshrinkable.clear();
+}
 
 async function encodeDownscaled(url: string, size: { width: number; height: number }): Promise<string | undefined> {
     const bitmap = await artworkBitmap(url, size);

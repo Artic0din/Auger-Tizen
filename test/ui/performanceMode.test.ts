@@ -315,3 +315,45 @@ for (const read of ["served", "missing", "rejected"] as const) test(`Performance
         assert.deepEqual(requests, read === "served" ? ["display", "read"] : ["display", "read", "sample"], read === "served" ? "the read alone samples the tint" : "a failed read falls back to the main thread's anonymous sample");
     } finally { await page.context().close(); }
 });
+
+test("For You and library landings follow the mode and Browse appends one page without losing focus", async () => {
+    for (const on of [false, true]) {
+        const tv = await openTv(browser, { app: "browse" });
+        try {
+            const catalog = new FakeCatalog(260);
+            const route = catalog.route.bind(catalog);
+            catalog.route = (method, path, profile, body) => {
+                if (!path.startsWith("/recommendations/discover")) return route(method, path, profile, body);
+                const movie = { content_id: "movie:m0001", type: "movie", title: "Movie 0001", backdrop_url: "/art/bd-1.svg" };
+                return { status: 200, body: { items: [{ type: "popular", title: "For You", kind: "popular", items: [movie] }] } };
+            };
+            await start(tv, catalog, on);
+            for (const [tab, view] of [["for_you", "for_you"], ["movies", "library:12"]] as const) {
+                await tv.page.locator(`[data-focus="${tab}"]`).click();
+                await tv.page.locator(`[data-view="${view}"] .browse-card`).first().focus();
+                await tv.jump(1000);
+                await afterPaint(tv);
+                assert.equal(await shown(tv, ".skyline-wash") > 0, !on, view);
+                if (on) assert.equal(await tv.page.locator(".skyline-marquee-art").count(), 0, view);
+            }
+            await selectLibraryMode(tv, "Browse");
+            const cards = tv.page.locator(".catalog-grid .browse-card");
+            await tv.eventually(async () => await cards.count() === 100, "first page");
+            const reads = () => tv.fake.requests.filter(r => r.path.startsWith("/catalog/query")).length;
+            const before = reads();
+            const hold = tv.fake.hold("/catalog/query", true);
+            await cards.last().focus();
+            await tv.remote(37);
+            await tv.remote(39);
+            await tv.jump(300);
+            await tv.eventually(async () => reads() === before + 1, "one append request");
+            await tv.remote(40);
+            assert.equal(await tv.focused(), "movie:m0100");
+            hold.release();
+            await tv.eventually(async () => await cards.count() === 200, "second page");
+            assert.equal(reads(), before + 1);
+            await tv.remote(40);
+            assert.equal(await tv.focused(), "movie:m0106");
+        } finally { await tv.page.context().close(); }
+    }
+});

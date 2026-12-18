@@ -504,6 +504,12 @@ export class HeroWash {
         this.element.setAttribute("aria-hidden", "true");
     }
 
+    clear(): void {
+        this.cancel();
+        this.drawn = undefined;
+        this.element.replaceChildren();
+    }
+
     show(tints: Tints | undefined, fade: boolean, options?: WashOptions): void {
         this.cancel();
         // A fade still under way is baked into the bitmap below it, at the opacity it has reached, so a roll of swaps never holds a third full-screen bitmap.

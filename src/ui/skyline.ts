@@ -791,19 +791,21 @@ export class Skyline {
         this.cancelFade();
         this.cancelFade = () => undefined;
         if (background !== undefined) this.artShown = true;
-        const clear = (): void => {
-            for (const old of Array.from(this.marquee.querySelectorAll(".skyline-marquee-art"))) {
-                if (old === layer) continue;
-                // Clearing src stops a backdrop a rolled-past card is still downloading, and its tint decode on load.
-                for (const image of Array.from(old.querySelectorAll("img"))) image.removeAttribute("src");
-                old.remove();
-            }
-        };
+        const clear = (): void => this.removeBackdropLayers(layer);
         if (!fade) { clear(); return; }
         // An empty layer has nothing to fade in, so the outgoing art fades out instead.
         if (layer.childElementCount > 0) layer.classList.add("skyline-art-enter");
         else outgoing.classList.add("skyline-art-leave");
         this.cancelFade = this.clock.schedule(clear, MARQUEE_CROSSFADE_MILLISECONDS);
+    }
+
+    private removeBackdropLayers(keep?: HTMLElement): void {
+        for (const old of this.marquee.querySelectorAll(".skyline-marquee-art")) {
+            if (old === keep) continue;
+            // Clearing src stops a pending download and its tint decode on load.
+            for (const image of old.querySelectorAll("img")) image.removeAttribute("src");
+            old.remove();
+        }
     }
 
     /** Featured cards in auto mode only, after the card has held the marquee. Rolling focus never reaches this. */
@@ -1229,9 +1231,19 @@ export class Skyline {
 
     /** Performance Mode skipped the backdrop while it was on, so turning it off draws the art for the card shown now. */
     private readonly onPerformanceMode = (): void => {
-        const shown = this.shown;
-        if (performanceMode() || shown === undefined || !this.marqueeOnScreen()) return;
         this.dropPendingBackdrop();
+        if (performanceMode()) {
+            this.cancelFade();
+            this.removeBackdropLayers();
+            this.art = undefined;
+            this.artKey = undefined;
+            this.artShown = false;
+            this.topScrim.hidden = true;
+            this.wash.clear();
+            return;
+        }
+        const shown = this.shown;
+        if (shown === undefined || !this.marqueeOnScreen()) return;
         this.showBackdrop(shown.card, shown.continuing, false);
     };
 
