@@ -326,7 +326,11 @@ const heroBundle = build({
     bundle: true, format: "iife", globalName: "HeroFixture", target: "chrome108", write: false,
 }).then(result => result.outputFiles[0]?.text ?? "");
 
-test("a lazy card reuses the copy another card finished after both were created", async () => {
+// A 16:9 card gets 10% headroom for focus, rounded up to whole pixels.
+for (const { name, width, expectedReads, expectedSize } of [
+    { name: "a lazy card reuses the copy another card finished after both were created", width: 240, expectedReads: 1, expectedSize: [264, 149] },
+    { name: "a larger lazy card requests its own resize when the cached copy is too small", width: 480, expectedReads: 2, expectedSize: [528, 297] },
+]) test(name, async () => {
     const page = await browser.newPage();
     const url = "https://art.example.test/shared.png";
     let reads = 0;
@@ -335,21 +339,28 @@ test("a lazy card reuses the copy another card finished after both were created"
             if (route.request().resourceType() === "fetch") reads++;
             await route.fulfill({ contentType: "image/png", body: BIG_ART });
         });
-        await page.setContent('<style>.card { width: 240px; height: 135px; } img { width: 100%; }</style>');
+        await page.setContent('<style>.card { width: 240px; aspect-ratio: 16 / 9; } img { width: 100%; }</style>');
         await page.addScriptTag({ content: await heroBundle });
-        await page.evaluate(url => {
+        await page.evaluate(({ url, width }) => {
             const fixture = Reflect.get(window, "HeroFixture") as typeof import("../../src/ui/browseViews.ts") & typeof import("../../src/ui/artworkFetch.ts");
             document.documentElement.setAttribute("data-performance-mode", "");
             fixture.useArtworkFetch((input, init) => window.fetch(input, init));
             const card = () => fixture.artwork("card", url, "https://art.example.test", "Poster");
             const first = card(), later = card();
+            later.style.width = `${width}px`;
             later.style.marginTop = "20000px";
             document.body.append(first, later);
-        }, url);
-        await page.locator('.card:first-child img[src^="data:image/webp"]').waitFor();
+        }, { url, width });
+        const copySize = (card: string) => page.locator(`${card} img[src^="data:image/webp"]`).evaluate(async (img: HTMLImageElement) => {
+            await img.decode();
+            return [img.naturalWidth, img.naturalHeight];
+        });
+        assert.deepEqual(await copySize(".card:first-child"), [264, 149]);
+        assert.equal(reads, 1, "only the visible card has requested a resize");
         await page.locator(".card:last-child").scrollIntoViewIfNeeded();
-        await page.locator('.card:last-child img[src^="data:image/webp"]').waitFor();
-        assert.equal(reads, 1, "both cards share one resize read");
+        await page.locator(".card:last-child img.is-loaded").waitFor();
+        assert.equal(reads, expectedReads, name);
+        assert.deepEqual(await copySize(".card:last-child"), expectedSize);
     } finally { await page.close(); }
 });
 
