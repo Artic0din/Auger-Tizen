@@ -1,0 +1,455 @@
+// Writes the Tizen 8.0 stylesheet in words Chromium 63 knows, plus a small script for what CSS alone cannot say there.
+//
+// Flex `gap` (Chromium 84) becomes margins. Which elements a gap reaches is left to the browser: every rule that sets a
+// container's display, direction or gap also sets `--tz-*` on its children with the same weight and order, so the cascade
+// settles them as it settled the container.
+import { readFileSync, writeFileSync } from "node:fs";
+import postcss, { type AtRule, type Declaration, type Root, type Rule } from "postcss";
+import parser from "postcss-selector-parser";
+
+type Weight = readonly [ids: number, classes: number, tags: number];
+
+const HEAVIER_CLASS = ":not(.tz-)", HEAVIER_TAG = ":not(tz-)";
+const OWN_DEFAULTS = "--tz-f: 0; --tz-r: 1; --tz-a: 1; --tz-gx: 0px; --tz-gy: 0px; --tz-ms: 0px; --tz-mt: 0px; --tz-as: initial; --tz-at: initial";
+const GAP = "var(--tz-a) * var(--tz-f)";
+const SPACED = `-webkit-margin-start: var(--tz-as, calc(var(--tz-ms) + ${GAP} * var(--tz-r) * var(--tz-gx))) !important; `
+    + `margin-top: var(--tz-at, calc(var(--tz-mt) + ${GAP} * (1 - var(--tz-r)) * var(--tz-gy))) !important`;
+/** True below Chromium 84, the release that added both flex `gap` and this property without its prefix. */
+const NO_FLEX_GAP = "not (appearance: none)";
+
+function selectorsOf(text: string): parser.Selector[] {
+    return parser().astSync(text).nodes;
+}
+
+function total(weights: readonly Weight[]): Weight {
+    return weights.reduce<Weight>((sum, weight) => [sum[0] + weight[0], sum[1] + weight[1], sum[2] + weight[2]], [0, 0, 0]);
+}
+
+function heaviest(weights: readonly Weight[]): Weight {
+    return weights.reduce<Weight>((best, weight) => (weight[0] - best[0] || weight[1] - best[1] || weight[2] - best[2]) > 0 ? weight : best, [0, 0, 0]);
+}
+
+function weigh(node: parser.Node): Weight {
+    if (node.type === "selector") return total(node.nodes.map(weigh));
+    if (node.type === "id") return [1, 0, 0];
+    if (node.type === "class" || node.type === "attribute") return [0, 1, 0];
+    if (node.type === "tag") return [0, 0, 1];
+    if (node.type !== "pseudo") return [0, 0, 0];
+    if (node.value === ":where") return [0, 0, 0];
+    if (node.value.startsWith("::")) return [0, 0, 1];
+    return node.nodes.length > 0 ? heaviest(node.nodes.map(weigh)) : [0, 1, 0];
+}
+
+const text = (nodes: readonly parser.Node[]): string => nodes.map(String).join("");
+const isChoice = (node: parser.Node): boolean => node.type === "pseudo" && (node.value === ":is" || node.value === ":where");
+
+/** Where the compound holding `index` starts and ends. */
+function compoundAround(nodes: readonly parser.Node[], index: number): readonly [number, number] {
+    let start = index, end = index + 1;
+    while (start > 0 && nodes[start - 1]?.type !== "combinator") start--;
+    while (end < nodes.length && nodes[end]?.type !== "combinator") end++;
+    return [start, end];
+}
+
+/** One selector per choice of every `:is()` and `:where()`, each weighing what the longhand weighed. `:where()` cannot be made weightless. */
+export function expandIs(selector: string): string[] {
+    return selectorsOf(selector).flatMap(parsed => {
+        for (const node of parsed.nodes) {
+            if (node.type !== "pseudo" || isChoice(node) || node.nodes.length === 0) continue;
+            const inside = node.nodes.flatMap(each => expandIs(String(each).trim()));
+            node.replaceWith(parser.pseudo({ value: `${node.value}(${inside.join(", ")})` }));
+        }
+        const nodes = selectorsOf(String(parsed).trim())[0]?.nodes ?? [], index = nodes.findIndex(isChoice);
+        const choice = nodes[index];
+        if (choice?.type !== "pseudo") return [text(nodes)];
+        const [start, end] = compoundAround(nodes, index), before = nodes.slice(0, start);
+        const most = choice.value === ":is" ? weigh(choice) : undefined;
+        return choice.nodes.flatMap(argument => {
+            const parts = selectorsOf(String(argument).trim())[0]?.nodes ?? [];
+            const last = parts.map(node => node.type).lastIndexOf("combinator") + 1, lead = text(parts.slice(0, last));
+            const own = weigh(argument), short = most === undefined ? 0 : most[1] - own[1];
+            const padding = short > 0 ? HEAVIER_CLASS.repeat(short) : short === 0 && most !== undefined ? HEAVIER_TAG.repeat(Math.max(0, most[2] - own[2])) : "";
+            const others = [...nodes.slice(start, index), ...nodes.slice(index + 1, end)], chosen = parts.slice(last);
+            const tags = [...new Set([...others, ...chosen].filter(node => node.type === "tag").map(String))];
+            if (tags.length > 1) return [];
+            const simple = (list: readonly parser.Node[]): string => text(list.filter(node => node.type !== "tag" && node.type !== "universal"));
+            const compound = (tags[0] ?? "") + simple(nodes.slice(start, index)) + simple(chosen) + padding + simple(nodes.slice(index + 1, end)) || "*";
+            const after = text(nodes.slice(end)), ahead = text(before);
+            if (lead === "" || ahead === "") return expandIs(ahead + lead + compound + after);
+            if (String(nodes[start - 1]).trim() !== "") throw new Error(`Cannot expand ${selector}`);
+            // The choice's own ancestor may sit inside or outside what comes before it. Nothing sits outside the page.
+            const outside = /^(html|:root)/.test(ahead) ? [] : expandIs(`${lead}${ahead}${compound}${after}`);
+            return [...expandIs(ahead + lead + compound + after), ...outside];
+        });
+    });
+}
+
+/** What the page script keeps in step: `[where, what it must hold, class]` and `[needed root, selector, but not, class]`. */
+class PageClasses {
+    readonly has: (readonly [string, string, string])[] = [];
+    readonly inside: (readonly [string, string, string, string])[] = [];
+
+    holding(where: string, query: string): string {
+        const known = this.has.find(record => record[0] === where && record[1] === query);
+        if (known !== undefined) return known[2];
+        const name = `tz-has-${this.has.length}`;
+        this.has.push([where, query, name]);
+        return name;
+    }
+
+    matching(selector: string, unless = ""): string {
+        const known = this.inside.find(record => record[1] === selector && record[2] === unless);
+        if (known !== undefined) return known[3];
+        const name = `tz-in-${this.inside.length}`;
+        this.inside.push([/^:root[^\s>+~]*/.exec(selector)?.[0] ?? "", selector, unless, name]);
+        return name;
+    }
+}
+
+/** `:where()` adds no weight, which no older selector can say. The page marks what the whole selector matches with one class instead. */
+function lowerWeightless(selector: string, page: PageClasses): string {
+    const unless = new Set<string>();
+    const matched = expandIs(selector).map(each => (selectorsOf(each)[0]?.nodes ?? []).map(node => {
+        const argument = node.type === "pseudo" && node.value === ":not" ? node.nodes[0] : undefined;
+        if (argument === undefined || argument.nodes.length === 1) return String(node);
+        unless.add(String(argument).trim());
+        return "";
+    }).join(""));
+    if (unless.size > 1) throw new Error(`Cannot mark ${selector}`);
+    const weight = weigh(selectorsOf(selector)[0] ?? parser.selector({ value: "" }));
+    return `.${page.matching(matched.join(", "), [...unless][0])}`.repeat(Math.max(1, weight[1]));
+}
+
+function hasQuery(node: parser.Pseudo): string {
+    return node.nodes.map(each => String(each).trim()).map(query => query.startsWith("+") ? query : `:scope ${query}`).join(", ");
+}
+
+function lowerSelector(selector: string, page: PageClasses): string {
+    const nodes = selectorsOf(selector)[0]?.nodes ?? [];
+    const asHas = (node: parser.Node | undefined): parser.Pseudo | undefined => node?.type === "pseudo" && node.value === ":has" ? node : undefined;
+    const holdsHas = (node: parser.Node): boolean => node.type === "pseudo" && (node.value === ":has" || node.nodes.some(each => asHas(each.nodes[0]) !== undefined));
+    return nodes.map((node, index) => {
+        if (node.type !== "pseudo" || node.nodes.length === 0) return String(node);
+        const [start, end] = compoundAround(nodes, index);
+        const where = text(nodes.slice(start, end).filter(each => !holdsHas(each) && !String(each).startsWith("::"))) || "*";
+        if (node.value === ":has") return `.${page.holding(where, hasQuery(node))}`.repeat(Math.max(1, weigh(node)[1]));
+        if (node.value !== ":not") return String(node);
+        const [first, ...more] = node.nodes, held = asHas(first?.nodes[0]);
+        if (more.length === 0 && held !== undefined) return `:not(.${page.holding(where, hasQuery(held))})`;
+        if (more.length === 0 && first?.nodes.length === 1) return `:not(${String(first).trim()})`;
+        const [, classes, tags] = weigh(node);
+        return `:not(.${page.matching(node.nodes.map(each => String(each).trim()).join(", "))})`.repeat(Math.max(1, classes)) + HEAVIER_TAG.repeat(tags);
+    }).join("");
+}
+
+/** Splits a value where `separator` is outside brackets. */
+function split(value: string, separator: "space" | "comma"): string[] {
+    return separator === "space" ? postcss.list.space(value) : postcss.list.comma(value);
+}
+
+const length = (value: string | undefined): string => value === undefined || value === "" || value === "0" || value === "normal" ? "0px" : value;
+const sides = (value: string): readonly [string, string] => { const [first = "", second = first] = split(value, "space"); return [first, second]; };
+
+const RENAMED: Readonly<Record<string, readonly string[]>> = {
+    "margin-inline-end": ["-webkit-margin-end"], "margin-inline-start": ["-webkit-margin-start"], "margin-block-start": ["margin-top"], "margin-block-end": ["margin-bottom"],
+    "padding-inline-start": ["-webkit-padding-start"], "padding-inline-end": ["-webkit-padding-end"], "padding-block-start": ["padding-top"], "padding-block-end": ["padding-bottom"],
+    "border-inline-start": ["-webkit-border-start"], "border-inline-end": ["-webkit-border-end"], "border-block-start": ["border-top"], "border-block-end": ["border-bottom"],
+    "inset-block-start": ["top"], "inset-block-end": ["bottom"], "border-inline": ["-webkit-border-start", "-webkit-border-end"], "border-block": ["border-top", "border-bottom"],
+    "gap": ["grid-gap"], "row-gap": ["grid-row-gap"], "column-gap": ["grid-column-gap"],
+};
+const PAIRS: Readonly<Record<string, readonly [string, string]>> = {
+    "margin-inline": ["-webkit-margin-start", "-webkit-margin-end"], "margin-block": ["margin-top", "margin-bottom"],
+    "padding-inline": ["-webkit-padding-start", "-webkit-padding-end"], "padding-block": ["padding-top", "padding-bottom"], "inset-block": ["top", "bottom"],
+};
+/** Chromium 63 animates a logical margin only under its physical names. */
+const ANIMATED: Readonly<Record<string, string>> = { "scale": "transform", "translate": "transform", "margin-inline-start": "margin-left margin-right", "margin-inline-end": "margin-right margin-left" };
+
+/** The space under a card's artwork, and the least of it that the 1.05 focus enlargement of any card never reaches. */
+const CAPTION_GAP = "--card-caption-gap", CLEAR_CAPTION_GAP = 20;
+
+function lowerValue(declaration: Declaration): string {
+    let value = declaration.value;
+    if (/^transition(-property)?$/.test(declaration.prop)) {
+        value = split(value, "comma").flatMap(each => {
+            const [name = "", ...rest] = split(each, "space");
+            return (ANIMATED[name] ?? name).split(" ").map(property => [property, ...rest].join(" "));
+        }).join(", ");
+    }
+    value = value.replace(/circle (\d+)cqmax/g, "ellipse $1% $1%")
+        // Chromium 63 has no floor at zero. See CAPTION_GAP for the one place a negative answer would show.
+        .replace(/\bmax\(0px,\s*(?=.*--card-caption-gap)/g, "calc(var(--tz-cap) * ")
+        .replace(/\bmax\(0px,\s*/g, "calc(");
+    const unknown = /(?<![\w-])(?:min|max|clamp)\(|\d(?:[dsl]v[hwib]|v[ib]|cq\w+|lh|rlh)\b/.exec(value);
+    if (unknown !== null) throw new Error(`Chromium 63 has no ${unknown[0]} in "${declaration.prop}: ${declaration.value}" and scripts/lower-css.ts has no rule for it`);
+    return value;
+}
+
+/** The margins a child keeps on the two sides a gap may add to. */
+function ownMargins(prop: string, value: string): { readonly top?: string; readonly start?: string; readonly rtlStart?: string } {
+    if (prop === "margin") {
+        const [top = "", right = top, , left = right] = split(value, "space");
+        return { top, start: left, ...(left === right ? {} : { rtlStart: right }) };
+    }
+    if (prop === "margin-top" || prop === "margin-block-start") return { top: value };
+    if (prop === "margin-block") return { top: sides(value)[0] };
+    if (prop === "margin-inline") return { start: sides(value)[0] };
+    if (prop === "margin-inline-start") return { start: value };
+    if (prop === "margin-left") return { start: value, rtlStart: "0px" };
+    return {};
+}
+
+const own = (side: "s" | "t", value: string): (readonly [string, string])[] => value === "auto"
+    ? [[`--tz-a${side}`, "auto"]]
+    : [[`--tz-m${side}`, length(value)], [`--tz-a${side}`, "initial"]];
+
+/** `selector` under a right-to-left ancestor; `back` is a left-to-right part of one. */
+function mirrored(selector: string, back: boolean): string {
+    const root = /^(html|:root)[^\s>+~]*/.exec(selector)?.[0];
+    const rest = root === undefined ? ` ${selector}` : selector.slice(root.length);
+    return `${root ?? ""}[dir="rtl"]${back ? ' [dir="ltr"]' : ""}${rest}`;
+}
+
+const classesOf = (selector: string): string[] => /[^\s>+~]*$/.exec(selector.replace(/\([^)]*\)/g, ""))?.[0].match(/\.[\w-]+/g) ?? [];
+const pseudoElement = (selector: string): "before" | "after" | undefined => /::?before$/.test(selector) ? "before" : /::?after$/.test(selector) ? "after" : undefined;
+
+class Lowering {
+    readonly page = new PageClasses();
+    readonly squares = new Set<string>();
+    readonly gapped = new Set<string>();
+    /** Rules for the children of a container, in the order of the rules for the container itself. */
+    readonly #children: { readonly source: Rule; readonly css: string }[] = [];
+    constructor(root: Root) {
+        root.walkRules(rule => {
+            if (inKeyframes(rule)) return;
+            this.#selectors(rule);
+            this.#container(rule);
+            this.#declarations(rule);
+        });
+        this.#pseudoElements(root);
+    }
+
+    #selectors(rule: Rule): void {
+        rule.selectors = [...new Set(rule.selectors.flatMap(selector => /:where\((?!\*\))/.test(selector)
+            ? [lowerWeightless(selector, this.page)]
+            : expandIs(selector).map(each => lowerSelector(each, this.page))))];
+    }
+
+    #spaced(source: Rule, selectors: readonly string[], declarations: readonly string[]): void {
+        if (selectors.length > 0 && declarations.length > 0) this.#children.push({ source, css: `${selectors.join(", ")} { ${declarations.join("; ")} }` });
+    }
+
+    #container(rule: Rule): void {
+        const found = new Map<string, string>();
+        rule.each(node => { if (node.type === "decl") found.set(node.prop, node.value); });
+        const selectors = rule.selectors.filter(selector => !selector.includes("::"));
+        const display = found.get("display"), direction = found.get("flex-direction"), [down, across = down] = split(found.get("gap") ?? "", "space");
+        const rows = found.get("row-gap") ?? down, columns = found.get("column-gap") ?? across;
+        const wraps = found.get("flex-wrap") === "wrap" && (rows !== undefined || columns !== undefined);
+        const set: string[] = [];
+        if (wraps) set.push("--tz-f: 0");
+        else if (display !== undefined && !/^(none|contents)$/.test(display)) set.push(`--tz-f: ${display.endsWith("flex") ? 1 : 0}`);
+        if (direction !== undefined) set.push(`--tz-r: ${direction.startsWith("row") ? 1 : 0}`);
+        if (columns !== undefined) set.push(`--tz-gx: ${length(columns)}`);
+        if (rows !== undefined) set.push(`--tz-gy: ${length(rows)}`);
+        this.#spaced(rule, selectors.map(childOf), set);
+        if (rows !== undefined || columns !== undefined) for (const selector of selectors) this.gapped.add(selector);
+        if (!wraps) return;
+        // Lines break anywhere, so every child carries the gap after it and the container gives the last one back.
+        this.#spaced(rule, selectors.map(selector => `${selector} > *`), [`-webkit-margin-end: ${length(columns)}`, `margin-bottom: ${length(rows)}`]);
+        if (!/clip|hidden/.test(found.get("overflow") ?? "")) {
+            this.#spaced(rule, selectors, [`-webkit-margin-end: calc(-1 * ${length(columns)})`, `margin-bottom: calc(-1 * ${length(rows)})`]);
+        }
+    }
+
+    #declarations(rule: Rule): void {
+        const selectors = rule.selectors, rightToLeft = selectors.filter(selector => /\[dir="?rtl"?\]/.test(selector)).length > 0;
+        const mirror: { readonly rtl: string[]; readonly ltr: string[] } = { rtl: [], ltr: [] };
+        rule.each(node => {
+            if (node.type !== "decl") return;
+            const important = node.important ? " !important" : "", keep = (pairs: readonly (readonly [string, string])[]): void => {
+                for (const [prop, value] of pairs) node.cloneAfter({ prop, value });
+            };
+            const drawn = pseudoElement(selectors[0] ?? "");
+            if (drawn !== undefined && node.prop === (drawn === "before" ? "margin-inline-end" : "margin-inline-start")) keep([["--tz-me", length(node.value)]]);
+            const margins = drawn === undefined ? ownMargins(node.prop, node.value) : {};
+            if (margins.start !== undefined) keep(own("s", margins.start));
+            if (margins.top !== undefined) keep(own("t", margins.top));
+            if (margins.rtlStart !== undefined && !rightToLeft) {
+                mirror.rtl.push(...own("s", margins.rtlStart).map(([prop, value]) => `${prop}: ${value}${important}`));
+                mirror.ltr.push(...own("s", margins.start ?? "0px").map(([prop, value]) => `${prop}: ${value}${important}`));
+            }
+            if (node.prop === CAPTION_GAP) keep([["--tz-cap", Number.parseFloat(node.value) >= CLEAR_CAPTION_GAP ? "0" : "1"]]);
+            if (node.prop === "position" && drawn === undefined) keep([["--tz-a", /^(absolute|fixed)$/.test(node.value) ? "0" : "1"]]);
+            if (node.prop === "aspect-ratio") {
+                if (!/^1( \/ 1)?$/.test(node.value)) throw new Error(`Only square boxes keep their shape on Chromium 63: "${node.value}" on ${rule.selector}`);
+                for (const selector of selectors) this.squares.add(selector);
+            }
+            const inline = /^inset-inline(-start|-end)?$/.exec(node.prop);
+            if (inline === null) return lowerDeclaration(node);
+            const [start, end] = split(node.value, "space"), side = inline[1];
+            const near = side === "-end" ? undefined : start, far = side === "-start" ? undefined : side === "-end" ? start : end ?? start;
+            const placed = (first: string, last: string): (readonly [string, string])[] => [
+                ...(near === undefined ? [] : [[first, near] as const]), ...(far === undefined ? [] : [[last, far] as const]),
+            ];
+            const cleared = (pairs: (readonly [string, string])[]): string[] => pairs.length > 1 ? [] : pairs.map(([prop]) => `${prop}: auto${important}`);
+            const ltr = placed("left", "right"), rtl = placed("right", "left");
+            if (!rightToLeft) {
+                mirror.rtl.push(...cleared(ltr), ...rtl.map(([prop, value]) => `${prop}: ${value}${important}`));
+                mirror.ltr.push(...cleared(rtl), ...ltr.map(([prop, value]) => `${prop}: ${value}${important}`));
+            }
+            node.replaceWith((rightToLeft ? rtl : ltr).map(([prop, value]) => node.clone({ prop, value })));
+        });
+        for (const [back, declarations] of [[true, mirror.ltr], [false, mirror.rtl]] as const) {
+            if (declarations.length > 0) rule.after(`\n${selectors.map(selector => mirrored(selector, back)).join(", ")} { ${declarations.join("; ")} }`);
+        }
+    }
+
+    /** A `::before` or `::after` that takes up room is a flex item too, though no selector reaches it as a child. */
+    #pseudoElements(root: Root): void {
+        const inFlow = new Map<string, boolean>();
+        root.walkRules(rule => {
+            for (const selector of rule.selectors.filter(each => pseudoElement(each) !== undefined)) {
+                const position = valueOf(rule, "position");
+                inFlow.set(selector, position === undefined ? inFlow.get(selector) ?? true : !/^(absolute|fixed)$/.test(position));
+            }
+        });
+        const names = { before: new Set<string>(), after: new Set<string>() };
+        for (const [selector, flows] of inFlow) {
+            const pseudo = pseudoElement(selector);
+            if (flows && pseudo !== undefined) for (const name of classesOf(selector.replace(/::?\w+$/, ""))) names[pseudo].add(name);
+        }
+        root.walkRules(rule => {
+            const gap = valueOf(rule, "grid-column-gap") ?? split(valueOf(rule, "grid-gap") ?? "", "space").at(-1);
+            if (gap === undefined) return;
+            for (const [pseudo, side] of [["before", "end"], ["after", "start"]] as const) {
+                const selectors = rule.selectors.filter(selector => classesOf(selector).some(name => names[pseudo].has(name)));
+                this.#spaced(rule, selectors.map(selector => `${selector}::${pseudo}`), [`-webkit-margin-${side}: calc(var(--tz-me, 0px) + ${length(gap)}) !important`]);
+            }
+        });
+    }
+
+    /** The margins that stand in for flex gaps, with each rule's own `@media` around it. */
+    spacing(): string {
+        if (this.gapped.size === 0) return "";
+        const rules = this.#children.map(({ source, css }) => {
+            let wrapped = css;
+            for (let parent = source.parent; parent?.type === "atrule"; parent = parent.parent) {
+                const { name, params } = parent as AtRule;
+                wrapped = `@${name} ${params} { ${wrapped} }`;
+            }
+            return wrapped;
+        });
+        return `\n@supports ${NO_FLEX_GAP} {\n${[...this.gapped].map(childOf).join(",\n")} { ${SPACED} }\n${rules.join("\n")}\n}\n`;
+    }
+}
+
+/** Every child but the first: the ones a gap comes before. */
+const childOf = (selector: string): string => `${selector} > :not([hidden]) ~ :not([hidden])`;
+const inKeyframes = (rule: Rule): boolean => rule.parent?.type === "atrule" && /keyframes$/.test((rule.parent as AtRule).name);
+
+function valueOf(rule: Rule, prop: string): string | undefined {
+    let value: string | undefined;
+    rule.each(node => { if (node.type === "decl" && node.prop === prop) value = node.value; });
+    return value;
+}
+
+function lowerDeclaration(node: Declaration): void {
+    const width = node.prop === "width" ? /^clamp\((\d+px), (\d+)cqw, (\d+px)\)$/.exec(node.value) : null;
+    if (width !== null) {
+        node.replaceWith(node.clone({ value: `${width[2]}%` }), node.clone({ prop: "min-width", value: width[1] ?? "" }), node.clone({ prop: "max-width", value: width[3] ?? "" }));
+        return;
+    }
+    const value = lowerValue(node), pair = PAIRS[node.prop], renamed = RENAMED[node.prop];
+    if (node.prop === "overflow" && value === "clip") node.cloneBefore({ value: "hidden" });
+    else if (node.prop === "overflow-wrap" && value === "anywhere") node.cloneBefore({ prop: "word-break", value: "break-word" });
+    else if (node.prop === "display" && value === "contents") node.cloneBefore({ value: "inline" });
+    else if (node.prop === "scale") node.assign({ prop: "transform", value: `scale(${split(value, "space").join(", ")})` });
+    else if (node.prop === "translate") node.assign({ prop: "transform", value: `translate(${split(value, "space").join(", ")})` });
+    else if (pair !== undefined) {
+        const [start = "", end = start] = split(value, "space");
+        node.replaceWith(node.clone({ prop: pair[0], value: start }), node.clone({ prop: pair[1], value: end }));
+    } else if (renamed !== undefined) node.replaceWith(renamed.map(prop => node.clone({ prop, value })));
+    else if (value !== node.value) node.value = value;
+}
+
+/** The ES5 script that runs beside the lowered stylesheet. */
+function pageScript(lowering: Lowering): string {
+    const { has, inside } = lowering.page;
+    const queried = [...has.flatMap(([where, query]) => [where, query]), ...inside.flat()].join(" ");
+    const attributes = [...new Set(["class", ...[...queried.matchAll(/\[([\w-]+)/g)].map(match => match[1] ?? "")])];
+    return `(function () {
+"use strict";
+var HAS = ${JSON.stringify(has)};
+var INSIDE = ${JSON.stringify(inside)};
+var GAPPED = ${JSON.stringify([...lowering.gapped].join(","))};
+var SQUARE = ${JSON.stringify([...lowering.squares].join(","))};
+var WAIT = 50, last = -WAIT, waiting = false;
+function all(root, selector, run) { for (var i = 0, list = selector ? root.querySelectorAll(selector) : []; i < list.length; i++) run(list[i]); }
+function mark(element, name, on) { if (element.classList.contains(name) !== on) element.classList[on ? "add" : "remove"](name); }
+function holds(element, query) {
+    if (query.charAt(0) !== "+") return element.querySelector(query) !== null;
+    return element.nextElementSibling !== null && element.nextElementSibling.matches(query.slice(1));
+}
+function sync() {
+    waiting = false;
+    last = Date.now();
+    HAS.forEach(function (rule) { all(document, rule[0], function (element) { mark(element, rule[2], holds(element, rule[1])); }); });
+    INSIDE.forEach(function (rule) {
+        function fits(element) { mark(element, rule[3], element.matches(rule[1]) && !(rule[2] && element.matches(rule[2]))); }
+        all(document, "." + rule[3], fits);
+        if (!rule[0] || document.querySelector(rule[0])) all(document, rule[1], fits);
+    });
+    all(document, SQUARE, function (element) {
+        var width = element.offsetWidth + "px";
+        if (element.offsetWidth > 0 && element.style.height !== width) element.style.height = width;
+    });
+    observer.takeRecords();
+}
+// At once for a lone change, so code that measures next sees it; in a burst once a frame, which is still before it shows.
+function soon() {
+    var passed = Date.now() - last;
+    if (waiting) return;
+    if (passed < 0 || passed >= WAIT) return sync();
+    waiting = true;
+    requestAnimationFrame(sync);
+}
+// Text beside elements is its own flex item, but no selector can give it a margin until it has an element of its own.
+function wrap(parent) {
+    if (!parent.firstElementChild) return;
+    for (var node = parent.firstChild, next; node; node = next) {
+        next = node.nextSibling;
+        if (node.nodeType !== 3 || !/\\S/.test(node.data)) continue;
+        if (!GAPPED || !parent.matches(GAPPED)) return;
+        parent.insertBefore(document.createElement("tz-text"), node).appendChild(node);
+    }
+}
+var observer = new MutationObserver(function (records) {
+    records.forEach(function (record) {
+        if (record.type !== "childList" || record.addedNodes.length === 0) return;
+        wrap(record.target);
+        for (var i = 0; i < record.addedNodes.length; i++) {
+            if (record.addedNodes[i].nodeType !== 1) continue;
+            wrap(record.addedNodes[i]);
+            all(record.addedNodes[i], "*", wrap);
+        }
+    });
+    soon();
+});
+observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ${JSON.stringify(attributes)} });
+document.addEventListener("focusin", soon);
+document.addEventListener("focusout", function () { setTimeout(soon, 0); });
+})();
+`;
+}
+
+export function lowerCssSource(source: string): { readonly css: string; readonly domScript: string } {
+    const root = postcss.parse(source), lowering = new Lowering(root);
+    return { css: `* { ${OWN_DEFAULTS} }\ntz-text { letter-spacing: inherit }\n${String(root)}${lowering.spacing()}`, domScript: pageScript(lowering) };
+}
+
+/** Rewrites `cssFile` in place and writes the script it needs to `scriptFile`. */
+export function lowerCss(cssFile: string, scriptFile: string): void {
+    const { css, domScript } = lowerCssSource(readFileSync(cssFile, "utf8"));
+    writeFileSync(cssFile, css);
+    writeFileSync(scriptFile, domScript);
+}

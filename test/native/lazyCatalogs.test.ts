@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { parse } from "acorn";
 import english from "../../src/i18n/catalog/en.json" with { type: "json" };
 import { SHIPPED_LANGUAGES, setAppLanguage } from "../../src/i18n/language.ts";
 import { loadCatalog } from "../../src/i18n/load.ts";
@@ -50,6 +51,10 @@ test("the packaging script wraps a catalog so a classic script registers it unde
     const page: { siloCatalogs?: Record<string, Record<string, string>> } = {};
     runInNewContext(catalogScript("pt-BR", { "a.b": "Olá \"{nome}\"" }), page);
     assert.deepEqual(JSON.parse(JSON.stringify(page.siloCatalogs)), { "pt-BR": { "a.b": "Olá \"{nome}\"" } });
+});
+
+test("a language file is plain ES5, so the oldest supported TV can read it", () => {
+    for (const tag of packagedLanguages()) parse(readFileSync(new URL(`catalog/${tag}.js`, PACKAGED), "utf8"), { ecmaVersion: 5, sourceType: "script" });
 });
 
 test("every shipped language is its own packaged file holding exactly its vendored text", () => {
