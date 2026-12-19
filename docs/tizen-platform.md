@@ -75,8 +75,8 @@ The flow is sign-in, profile, Home, Settings, Search, Details and the player, ag
   - `src/compat/tizen5.css` holds the few styles written for these versions only.
 - **Checking a change:** `test/ui/legacyBundle.test.ts` boots the package both ways and compares where the two stylesheets put everything, in both directions.
 - **Known differences:** language names are codes below Chromium 81; Chromium 63 has no `scroll-margin` and no audiobook progress ring; panels have no background blur below 76; posters load all at once instead of as they come near below 77; watch party and player info outlines and the Requests rating chip have square corners below 94; the glow on missing artwork is an ellipse.
-- **Unproven:** `src/player/capabilities.ts` sends every version the formats Samsung lists for its 2021 TVs, so a 2019 or 2020 TV may be offered one it cannot play. Inter's optical sizes are set by hand for Chromium below 79. macOS ignores the setting there, so whether a TV applies it is unknown.
-- **Size, 19 Dec 2026:** `main.js` 3.32 MB, `main.css` 0.38 MB, `main-legacy.js` 4.19 MB, `main-legacy.css` 0.57 MB, `legacy-dom.js` 17 KB.
+- **Unproven:** playback. Samsung's [2019](https://developer.samsung.com/smarttv/develop/specifications/media-specifications/2019-tv-video-specifications.html) and [2020](https://developer.samsung.com/smarttv/develop/specifications/media-specifications/2020-tv-video-specifications.html) tables list every format `src/player/capabilities.ts` declares, but nothing has been played on one of those TVs. Inter's optical sizes are set by hand for Chromium below 79. macOS ignores the setting there, so whether a TV applies it is unknown.
+- **Size, 19 Dec 2026:** `main.js` 3.32 MB, `main.css` 0.38 MB, `main-legacy.js` 4.19 MB, `main-legacy.css` 0.57 MB, `legacy-dom.js` 17 KB. Zipped, the package goes from 1.93 MB to 2.92 MB.
 
 ## Hardware validation status
 
