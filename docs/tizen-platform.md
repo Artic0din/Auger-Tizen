@@ -56,7 +56,7 @@ One `.wgt` holds two builds of the same source.
 `app/boot.js` asks for three features Chromium 108 has (`Object.hasOwn`, `AbortSignal.prototype.throwIfAborted`, `:has()`) and loads `main.css` and `main.js` when all are there, or `main-legacy.css`, `legacy-dom.js` and `main-legacy.js` when any is missing.
 Tizen 8.0 and later never reads the second set.
 
-| Tizen | Chromium | Flow checked in that Chromium, on a Mac |
+| Tizen | Chromium | Flow checked in that Chromium, on Linux and a Mac |
 |---|---|---|
 | 5.0 | 63 | yes |
 | 5.5 | 69 | yes |
@@ -68,15 +68,16 @@ The flow is sign-in, profile, Home, Settings, Search, Details and the player, ag
 
 - **Missing web APIs:** `src/compat/tizen5.ts`, imported first by `src/mainLegacy.ts`. It also ends stalled downloads, stops `focus({ preventScroll: true })` from scrolling on Chromium 63, and gives right-to-left rows the standard `scrollLeft` below Chromium 85.
 - **Regular expressions and syntax:** esbuild targets `chrome63`, and `scripts/lower-regex.ts` turns `\p{…}` into plain ranges.
-- **CSS:** `scripts/lower-css.ts` rewrites the finished stylesheet, and stops the build at a selector, a container or new viewport unit, or a `min()`, `max()` or `clamp()` it has no rule for. `conic-gradient`, `backdrop-filter` and `color-mix()` pass through unchecked, so a new use needs a look on Chromium 63.
+- **CSS:** `scripts/lower-css.ts` rewrites the finished stylesheet, and stops the build at an `:is()` or `:where()` it cannot expand, an `aspect-ratio` that is not square, a container or new viewport unit, or a `min()`, `max()` or `clamp()` it has no rule for. Anything else it does not know passes through unchecked, such as a newer pseudo-class, `conic-gradient`, `backdrop-filter` or `color-mix()`, so a new use needs a look on Chromium 63.
   - Flex `gap` (Chromium 84) becomes margins worked out from `--tz-*` custom properties, inside `@supports not (appearance: none)`, so 6.5 and 7.0 keep real gaps.
   - `legacy-dom.js` adds `tz-*` classes where a selector is not enough: `:has()`, `:where()`, and text or `auto` margins beside a gap.
   - Children of a scrolling column get `flex-shrink: 0`, because a flex box there has no smallest height before Chromium 72.
   - `src/compat/tizen5.css` holds the few styles written for these versions only.
+- **Font:** Inter has a shape for each text size, which Chromium picks itself from 79. `scripts/lower-font.ts` writes a copy of Inter whose size axis answers to `font-stretch`, and `lower-css.ts` sets that beside each size. Do not use `font-variation-settings` for it: below 79 that makes a new font for every element, and 146 Home cards took 3 seconds to lay out on Chromium 63 instead of 14 ms.
 - **Checking a change:** `test/ui/legacyBundle.test.ts` boots the package both ways and compares where the two stylesheets put everything, in both directions.
-- **Known differences:** language names are codes below Chromium 81; Chromium 63 has no `scroll-margin` and no audiobook progress ring; panels have no background blur below 76; posters load all at once instead of as they come near below 77; watch party and player info outlines and the Requests rating chip have square corners below 94; the glow on missing artwork is an ellipse.
-- **Unproven:** playback. Samsung's [2019](https://developer.samsung.com/smarttv/develop/specifications/media-specifications/2019-tv-video-specifications.html) and [2020](https://developer.samsung.com/smarttv/develop/specifications/media-specifications/2020-tv-video-specifications.html) tables list every format `src/player/capabilities.ts` declares, but nothing has been played on one of those TVs. Inter's optical sizes are set by hand for Chromium below 79. macOS ignores the setting there, so whether a TV applies it is unknown.
-- **Size, 19 Dec 2026:** `main.js` 3.32 MB, `main.css` 0.38 MB, `main-legacy.js` 4.19 MB, `main-legacy.css` 0.57 MB, `legacy-dom.js` 17 KB. Zipped, the package goes from 1.93 MB to 2.92 MB.
+- **Known differences:** language names are codes below Chromium 81; Chromium 63 has no `scroll-margin` and no audiobook progress ring; panels have no background blur below 76; posters load all at once instead of as they come near below 77; Performance Mode also stills the player's own motion below 74 (`prefers-reduced-motion`); focus in Settings and Accounts changes size at once below 85 (`@property`); Settings category icons grow from a corner and scrolling lists have no `scroll-padding` on 5.0; watch party and player info outlines and the Requests rating chip have square corners below 94; the glow on missing artwork is an ellipse.
+- **Unproven:** playback. Samsung's [2019](https://developer.samsung.com/smarttv/develop/specifications/media-specifications/2019-tv-video-specifications.html) and [2020](https://developer.samsung.com/smarttv/develop/specifications/media-specifications/2020-tv-video-specifications.html) tables list every format `src/player/capabilities.ts` declares, but nothing has been played on one of those TVs.
+- **Size, 19 Dec 2026:** `main.js` 3.31 MB, `main.css` 0.38 MB, `main-legacy.js` 4.20 MB, `main-legacy.css` 0.55 MB, `legacy-dom.js` 19 KB, the second Inter 0.40 MB. Zipped, the package goes from 1.93 MB to 3.30 MB.
 
 ## Hardware validation status
 
