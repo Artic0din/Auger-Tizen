@@ -70,7 +70,11 @@ test("boot.js is ES5 and gives a Tizen 8.0 engine its own bundle and any older o
 
 test("the Tizen 8.0 bundle carries none of the older TVs' code and keeps its own CSS", () => {
     const script = staged("js/main.js"), css = staged("js/main.css");
-    for (const polyfill of ["core-js", "abortcontroller-polyfill", "intl-locale", "tz-text"]) assert.equal(script.includes(polyfill), false, polyfill);
+    // Text only the code of core-js, abortcontroller-polyfill and FormatJS holds: Acknowledgements names all three on every TV.
+    for (const polyfill of ["__core-js_shared__", "signal is aborted without reason", "initializedLocale"]) {
+        assert.equal(staged("js/main-legacy.js").includes(polyfill), true, `${polyfill} still marks the polyfill`);
+        assert.equal(script.includes(polyfill), false, polyfill);
+    }
     assert.match(css, /:has\(/);
     assert.match(css, /[^-]gap:/);
     assert.doesNotMatch(css, /--tz-/);
