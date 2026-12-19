@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.32.5] - 2026-12-19
+
+### Fixes
+
+- **Docs**: Refresh the TV feature matrix ([#1136](https://github.com/threadalus/Auger-Tizen/pull/1136), [`616439a6`](https://github.com/threadalus/Auger-Tizen/commit/616439a6))
+
+### Refactors & Maintenance
+
+- **Contracts**: Sync silo-server contracts to cdb2cc7360 ([#1151](https://github.com/threadalus/Auger-Tizen/pull/1151), [`cfa55615`](https://github.com/threadalus/Auger-Tizen/commit/cfa55615))
+
 ## [0.32.4] - 2026-12-18
 
 ### Fixes
