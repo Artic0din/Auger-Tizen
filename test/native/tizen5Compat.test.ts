@@ -1,0 +1,203 @@
+// The Tizen 5.0-7.0 bundle's runtime shims, run against stand-ins for an engine that lacks each API.
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+import { test } from "node:test";
+import { installAbortSignalShim, installDateTimeStyleShim, installDomShims, installNumberFormatPartsShim, installResizeObserverShim } from "../../src/compat/tizen5.ts";
+
+type FormatOptions = Intl.DateTimeFormatOptions;
+
+/** Chromium 63: unknown options are ignored, so a style alone prints the numeric default. */
+function oldIntl(seen: (FormatOptions | undefined)[]): { DateTimeFormat: Intl.DateTimeFormatConstructor } {
+    class OldDateTimeFormat {
+        private readonly native: Intl.DateTimeFormat;
+        constructor(locales?: string, options?: FormatOptions) {
+            seen.push(options);
+            const { dateStyle: _date, timeStyle: _time, hourCycle: _cycle, ...known } = options ?? {};
+            this.native = new Intl.DateTimeFormat(locales, known);
+        }
+        format(date: Date | number): string { return this.native.format(date); }
+        static supportedLocalesOf(locales: string | string[]): string[] { return Intl.DateTimeFormat.supportedLocalesOf(locales); }
+    }
+    return { DateTimeFormat: OldDateTimeFormat as unknown as Intl.DateTimeFormatConstructor };
+}
+
+const AT = Date.UTC(2026, 11, 19, 0, 5);
+
+test("date and time styles the engine ignores are written out as their parts", () => {
+    const seen: (FormatOptions | undefined)[] = [];
+    const intl = oldIntl(seen);
+    assert.equal(new intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" } as FormatOptions).format(AT), "12/19/2026", "the stand-in ignores styles");
+    assert.equal(installDateTimeStyleShim(intl), true);
+    const shown = (options: FormatOptions): string => new intl.DateTimeFormat("en", { ...options, timeZone: "UTC" }).format(AT);
+    assert.equal(shown({ dateStyle: "medium" }), "Dec 19, 2026");
+    assert.equal(shown({ dateStyle: "long" }), "December 19, 2026");
+    assert.match(shown({ timeStyle: "short" }), /^12:05\sAM$/);
+    assert.deepEqual(seen.at(-1), { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+});
+
+test("a 24-hour clock setting survives an engine that ignores hourCycle", () => {
+    const seen: (FormatOptions | undefined)[] = [];
+    const intl = oldIntl(seen);
+    installDateTimeStyleShim(intl);
+    const shown = (options: FormatOptions): string => new intl.DateTimeFormat("en", { ...options, timeZone: "UTC" }).format(Date.UTC(2026, 11, 19, 20, 5));
+    assert.equal(shown({ timeStyle: "short", hourCycle: "h23" }), "20:05");
+    assert.match(shown({ hour: "numeric", minute: "2-digit", hourCycle: "h12" }), /^8:05\sPM$/);
+    assert.equal(shown({ hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h12" }), "20:05", "an explicit hour12 wins, as in the standard");
+});
+
+test("options without a style, a missing options object and a call without new behave as before", () => {
+    const seen: (FormatOptions | undefined)[] = [];
+    const intl = oldIntl(seen);
+    installDateTimeStyleShim(intl);
+    new intl.DateTimeFormat("en");
+    assert.deepEqual(seen.at(-1) ?? {}, {});
+    assert.equal(intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" }).format(AT), "Dec 19");
+    assert.deepEqual(intl.DateTimeFormat.supportedLocalesOf("en"), ["en"]);
+});
+
+test("an engine that knows the styles is left alone", () => {
+    const intl = { DateTimeFormat: Intl.DateTimeFormat };
+    assert.equal(installDateTimeStyleShim(intl), false);
+    assert.equal(intl.DateTimeFormat, Intl.DateTimeFormat);
+});
+
+test("number parts name the locale's decimal mark where formatToParts is missing", () => {
+    const parts = (locale: string, value: number): Intl.NumberFormatPart[] => {
+        const native = new Intl.NumberFormat(locale, { useGrouping: false });
+        const proto: { format(value: number): string; formatToParts?: (value: number) => Intl.NumberFormatPart[] } = { format: amount => native.format(amount) };
+        assert.equal(installNumberFormatPartsShim(proto), true);
+        assert.ok(proto.formatToParts);
+        return proto.formatToParts(value);
+    };
+    assert.deepEqual(parts("ar-EG", 1.1), [{ type: "integer", value: "١" }, { type: "decimal", value: "٫" }, { type: "fraction", value: "١" }]);
+    assert.deepEqual(parts("de", 12.5), [{ type: "integer", value: "12" }, { type: "decimal", value: "," }, { type: "fraction", value: "5" }]);
+    assert.deepEqual(parts("en", 7), [{ type: "integer", value: "7" }], "a whole number has no decimal part");
+    const native = { format: () => "", formatToParts: () => [] };
+    assert.equal(installNumberFormatPartsShim(native), false);
+});
+
+test("a size observer reports once watching starts, when fonts land and when the window resizes, until it stops", async () => {
+    const fonts = new EventTarget();
+    const scope = Object.assign(new EventTarget(), { document: { fonts }, ResizeObserver: undefined as typeof ResizeObserver | undefined });
+    assert.equal(installResizeObserverShim(scope), true);
+    assert.ok(scope.ResizeObserver);
+    let calls = 0;
+    const observer = new scope.ResizeObserver(() => { calls += 1; });
+    const target = {} as Element;
+    observer.observe(target);
+    observer.observe(target);
+    assert.equal(calls, 0, "never during observe()");
+    await delay(5);
+    assert.equal(calls, 1, "several observe() calls in one turn report together");
+    fonts.dispatchEvent(new Event("loadingdone"));
+    assert.equal(calls, 2);
+    scope.dispatchEvent(new Event("resize"));
+    assert.equal(calls, 3);
+    observer.observe(target);
+    observer.disconnect();
+    fonts.dispatchEvent(new Event("loadingdone"));
+    scope.dispatchEvent(new Event("resize"));
+    await delay(5);
+    assert.equal(calls, 3, "a stopped observer hears nothing, even a report already on its way");
+    const native = Object.assign(new EventTarget(), { document: {}, ResizeObserver: scope.ResizeObserver });
+    assert.equal(installResizeObserverShim(native), false);
+});
+
+test("an abort signal without throwIfAborted or timeout gains both", async () => {
+    class OldSignal { aborted = false; }
+    const host = OldSignal as unknown as typeof AbortSignal;
+    assert.equal(installAbortSignalShim(host, AbortController), true);
+    const signal = new OldSignal() as unknown as AbortSignal;
+    assert.doesNotThrow(() => signal.throwIfAborted());
+    Object.assign(signal, { aborted: true });
+    assert.throws(() => signal.throwIfAborted(), { name: "AbortError" });
+    const timed = host.timeout(5);
+    assert.equal(timed.aborted, false);
+    await delay(20);
+    assert.equal(timed.aborted, true);
+    assert.equal(installAbortSignalShim(AbortSignal, AbortController), false);
+    assert.equal(installAbortSignalShim(undefined, AbortController), false);
+});
+
+/** Just enough of a node for the DOM shims: children, attributes and a parent. */
+class FakeElement extends EventTarget {
+    readonly children: (FakeElement | string)[] = [];
+    readonly attributes = new Map<string, string>();
+    parent: FakeElement | undefined;
+    focused = 0;
+    blurred = 0;
+    get firstChild(): FakeElement | string | null { return this.children[0] ?? null; }
+    removeChild(child: FakeElement | string): void { this.children.splice(this.children.indexOf(child), 1); }
+    append(...nodes: (FakeElement | string)[]): void { for (const node of nodes) { if (node instanceof FakeElement) node.parent = this; this.children.push(node); } }
+    hasAttribute(name: string): boolean { return this.attributes.has(name); }
+    setAttribute(name: string, value: string): void { this.attributes.set(name, value); }
+    removeAttribute(name: string): void { this.attributes.delete(name); }
+    closest(selector: string): FakeElement | null { return this.attributes.has(selector.slice(1, -1)) ? this : this.parent?.closest(selector) ?? null; }
+    contains(node: unknown): boolean { return node === this || this.children.some(child => child instanceof FakeElement && child.contains(node)); }
+    focus(): void { this.focused += 1; }
+    blur(): void { this.blurred += 1; }
+}
+interface Shimmed { replaceChildren(...nodes: unknown[]): void; toggleAttribute(name: string, force?: boolean): boolean; inert: boolean }
+
+function oldPage(): { make: () => FakeElement & Shimmed; image: new () => FakeElement & { complete: boolean; naturalWidth: number; decode(): Promise<void> }; active: (node: FakeElement) => void } {
+    class Element_ extends FakeElement {}
+    class Image_ extends Element_ { complete = false; naturalWidth = 0; }
+    class Fragment_ extends FakeElement {}
+    const document = { activeElement: undefined as unknown };
+    installDomShims({ document, Element: Element_, HTMLElement: Element_, HTMLImageElement: Image_, Document: Fragment_, DocumentFragment: Fragment_ });
+    assert.equal(typeof Reflect.get(Fragment_.prototype, "replaceChildren"), "function", "fragments too");
+    return { make: () => new Element_() as Element_ & Shimmed, image: Image_ as never, active: node => { document.activeElement = node; } };
+}
+
+test("replaceChildren swaps every child for the given ones", () => {
+    const { make } = oldPage();
+    const list = make(), kept = make();
+    list.append(make(), "old", make());
+    list.replaceChildren(kept, "new");
+    assert.deepEqual(list.children, [kept, "new"]);
+    list.replaceChildren();
+    assert.deepEqual(list.children, []);
+});
+
+test("toggleAttribute flips or forces an attribute and says whether it is there", () => {
+    const { make } = oldPage();
+    const node = make();
+    assert.equal(node.toggleAttribute("data-on"), true);
+    assert.equal(node.toggleAttribute("data-on", true), true);
+    assert.equal(node.hasAttribute("data-on"), true);
+    assert.equal(node.toggleAttribute("data-on"), false);
+    assert.equal(node.toggleAttribute("data-on", false), false);
+    assert.equal(node.hasAttribute("data-on"), false);
+});
+
+test("an inert page gives up the remote's focus and refuses it until it is active again", () => {
+    const { make, active } = oldPage();
+    const page = make(), button = make(), dialog = make();
+    page.append(button);
+    active(button);
+    assert.equal(page.inert, false);
+    page.inert = true;
+    assert.equal(page.hasAttribute("inert"), true);
+    assert.equal(button.blurred, 1);
+    button.focus();
+    assert.equal(button.focused, 0, "nothing behind the dialog takes focus");
+    dialog.focus();
+    assert.equal(dialog.focused, 1);
+    page.inert = false;
+    assert.equal(page.hasAttribute("inert"), false);
+    button.focus();
+    assert.equal(button.focused, 1);
+});
+
+test("decode settles with the image's own load", async () => {
+    const { image: FakeImage } = oldPage();
+    const loaded = Object.assign(new FakeImage(), { complete: true, naturalWidth: 10 });
+    await loaded.decode();
+    await assert.rejects(Object.assign(new FakeImage(), { complete: true }).decode(), "a finished image with no pixels is broken");
+    const loading = new FakeImage(), pending = loading.decode();
+    loading.dispatchEvent(new Event("load"));
+    await pending;
+    const broken = new FakeImage(), failing = broken.decode();
+    broken.dispatchEvent(new Event("error"));
+    await assert.rejects(failing);
+});
