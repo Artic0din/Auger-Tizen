@@ -64,11 +64,13 @@ test("every shipped language is its own packaged file holding exactly its vendor
     for (const tag of others) assert.deepEqual(packagedCatalog(tag), sourceFile(tag), `${tag} packaged as vendored`);
 });
 
-test("main.js carries English only: no other language's text is in the script", () => {
-    const main = readFileSync(new URL("js/main.js", PACKAGED), "utf8");
-    assert.ok(main.includes(english["settings.title"]), "English is bundled");
-    for (const [tag, text] of [["de", "Einstellungen"], ["fr", "Paramètres"], ["ja", "設定"], ["ru", "Настройки"]] as const) {
-        assert.equal(sourceFile(tag)["settings.title"], text, `${tag} fixture`);
-        assert.equal(main.includes(`"${text}"`), false, `${tag} text is not in main.js`);
+test("both bundles carry English only: no other language's text is in either script", () => {
+    for (const bundle of ["main.js", "main-legacy.js"]) {
+        const main = readFileSync(new URL(`js/${bundle}`, PACKAGED), "utf8");
+        assert.ok(main.includes(english["settings.title"]), `English is in ${bundle}`);
+        for (const [tag, text] of [["de", "Einstellungen"], ["fr", "Paramètres"], ["ja", "設定"], ["ru", "Настройки"]] as const) {
+            assert.equal(sourceFile(tag)["settings.title"], text, `${tag} fixture`);
+            assert.equal(main.includes(`"${text}"`), false, `${tag} text is not in ${bundle}`);
+        }
     }
 });

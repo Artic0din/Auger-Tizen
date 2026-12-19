@@ -438,6 +438,7 @@ var observer = new MutationObserver(function (records) {
 observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ${JSON.stringify(attributes)} });
 document.addEventListener("focusin", soon);
 document.addEventListener("focusout", function () { setTimeout(soon, 0); });
+sync();
 })();
 `;
 }
