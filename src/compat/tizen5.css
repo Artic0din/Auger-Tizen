@@ -20,3 +20,9 @@
 .details-editorial .details-play:not(.box-set-play):focus:is(:active, [data-pressed]),
 .browse .requests-detail-actions .browse-button:focus[data-pressed] { transform: scale(1.0045); }
 .player-error-wall .player-error-actions .player-button:focus[data-pressed] { transform: scale(1.0388); }
+@media (prefers-reduced-motion: reduce) {
+    .player-error-wall .player-error-actions .player-button:focus[data-pressed] { transform: scale(.98); }
+}
+
+/* Nothing shows before the eye then, so it takes no gap. */
+.rows-editor-row:not(:focus) .rows-editor-show + * { --tz-p: 0; }

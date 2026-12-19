@@ -214,6 +214,22 @@ test("a held button gives way on an older TV as it does on Tizen 8.0", async () 
         };
         assert.deepEqual(await sizes("main"), { Play: [1.025, 1.0045], Request: [1.025, 1.0045], Retry: [1.06, 1.0388] });
         assert.deepEqual(await sizes("main-legacy"), await sizes("main"));
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        assert.deepEqual((await sizes("main")).Retry, [1, 0.98]);
+        assert.deepEqual(await sizes("main-legacy"), await sizes("main"), "with Reduce Motion");
+    } finally { await page.close(); }
+});
+
+test("a word Customize Rows hides leaves no gap before the eye on an older TV", async () => {
+    const page = await browser.newPage();
+    try {
+        const start = async (bundle: string): Promise<number> => {
+            const css = readFileSync(new URL(`js/${bundle}.css`, PACKAGE), "utf8").replace("@supports not (appearance: none)", "@supports (appearance: none)");
+            await page.setContent(`<style>${css}\n${bundle === "main" ? "" : "* { gap: 0px !important }"}</style><div class="browse rows-editor"><button class="rows-editor-row"><span class="rows-editor-cue"><span class="rows-editor-show">Show</span><i class="rows-editor-eye"></i></span></button></div>`);
+            return page.evaluate(() => document.querySelector(".rows-editor-eye")!.getBoundingClientRect().left - document.querySelector(".rows-editor-cue")!.getBoundingClientRect().left);
+        };
+        assert.equal(await start("main"), 0);
+        assert.equal(await start("main-legacy"), 0);
     } finally { await page.close(); }
 });
 
