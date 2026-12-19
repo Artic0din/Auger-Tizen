@@ -322,9 +322,36 @@ test("an artwork read that finishes after clearProfile cannot seed the next sess
 
 /** heroBackdrop with the artwork read and Performance Mode it consults, in one bundle so they share module state. */
 const heroBundle = build({
-    stdin: { contents: 'export * from "./src/ui/heroBackdrop.ts"; export { useArtworkFetch } from "./src/ui/artworkFetch.ts";', resolveDir: new URL("../../", import.meta.url).pathname, loader: "ts" },
+    stdin: { contents: 'export * from "./src/ui/heroBackdrop.ts"; export { artwork } from "./src/ui/browseViews.ts"; export { useArtworkFetch } from "./src/ui/artworkFetch.ts";', resolveDir: new URL("../../", import.meta.url).pathname, loader: "ts" },
     bundle: true, format: "iife", globalName: "HeroFixture", target: "chrome108", write: false,
 }).then(result => result.outputFiles[0]?.text ?? "");
+
+test("a lazy card reuses the copy another card finished after both were created", async () => {
+    const page = await browser.newPage();
+    const url = "https://art.example.test/shared.png";
+    let reads = 0;
+    try {
+        await page.route(url, async route => {
+            if (route.request().resourceType() === "fetch") reads++;
+            await route.fulfill({ contentType: "image/png", body: BIG_ART });
+        });
+        await page.setContent('<style>.card { width: 240px; height: 135px; } img { width: 100%; }</style>');
+        await page.addScriptTag({ content: await heroBundle });
+        await page.evaluate(url => {
+            const fixture = Reflect.get(window, "HeroFixture") as typeof import("../../src/ui/browseViews.ts") & typeof import("../../src/ui/artworkFetch.ts");
+            document.documentElement.setAttribute("data-performance-mode", "");
+            fixture.useArtworkFetch((input, init) => window.fetch(input, init));
+            const card = () => fixture.artwork("card", url, "https://art.example.test", "Poster");
+            const first = card(), later = card();
+            later.style.marginTop = "20000px";
+            document.body.append(first, later);
+        }, url);
+        await page.locator('.card:first-child img[src^="data:image/webp"]').waitFor();
+        await page.locator(".card:last-child").scrollIntoViewIfNeeded();
+        await page.locator('.card:last-child img[src^="data:image/webp"]').waitFor();
+        assert.equal(reads, 1, "both cards share one resize read");
+    } finally { await page.close(); }
+});
 
 for (const read of ["served", "missing", "rejected"] as const) test(`Performance Mode samples the hero tint off the main thread when the artwork read is ${read}`, async () => {
     const url = "https://art.example.test/hero.png";
@@ -377,8 +404,10 @@ test("For You and library landings follow the mode and Browse appends one page w
                 if (on) {
                     assert.equal(await tv.page.locator(".skyline-marquee-art, .skyline-wash canvas").count(), 0, view);
                 } else {
+                    const art = tab === "for_you" ? "bd-1.svg" : "movie%3Am0001.svg";
+                    const image = `.skyline-marquee-art:not(.skyline-outgoing) img[src$="${art}"]`;
                     await tv.eventually(async () => await shown(tv, ".skyline-wash canvas") > 0
-                        && await shown(tv, ".skyline-marquee-art img[src]") > 0, `${view} draws its wash and artwork`);
+                        && await shown(tv, image) > 0, `${view} draws its own wash and artwork`);
                 }
             }
             await selectLibraryMode(tv, "Browse");
