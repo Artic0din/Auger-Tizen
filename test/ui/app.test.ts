@@ -56,6 +56,25 @@ async function signIn(tv: Tv, remember = false): Promise<void> {
     await homeDetailsRead(tv);
 }
 
+appTest("Performance Mode survives a cold start and turning it off restores default Home", async tv => {
+    await signIn(tv, true);
+    for (const on of [true, false]) {
+        await tv.page.locator('[data-focus="profiles"]').click();
+        await tv.page.locator('[data-focus="settings"]').click();
+        const row = tv.page.getByRole("switch", { name: "Performance Mode", exact: true });
+        assert.equal(await row.getAttribute("aria-checked"), String(!on));
+        await row.click();
+        await tv.page.evaluate(() => {
+            window.appHarness.destroy();
+            document.documentElement.removeAttribute("data-performance-mode");
+            window.appHarness.mount();
+        });
+        await tv.page.locator('[data-view="home"] .browse-card').first().waitFor();
+        assert.equal(await tv.page.evaluate(() => document.documentElement.hasAttribute("data-performance-mode")), on);
+        assert.equal(await tv.page.locator(".skyline-wash").isVisible(), !on);
+    }
+});
+
 appTest("unvisited offline For You uses Apple's centred error", async tv => {
     await signIn(tv);
     tv.offline = true;

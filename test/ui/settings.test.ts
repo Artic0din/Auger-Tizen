@@ -58,6 +58,29 @@ test("the Server pane adds Address under a server's own name (#773)", async () =
     } finally { await tv.page.context().close(); }
 });
 
+// Tizen-only owner setting (docs/parity-decisions.md): the browse harness keeps no store for it, so only the live root attribute is checked.
+test("General ends with a PERFORMANCE row that is Off by default and turns Performance Mode on in place", async () => {
+    const { tv } = await setup();
+    try {
+        await openSettings(tv);
+        const row = tv.page.getByRole("switch", { name: "Performance Mode", exact: true });
+        assert.equal(await row.getAttribute("aria-checked"), "false");
+        assert.equal(await row.locator(".settings-row-value").textContent(), "Off");
+        assert.equal(await tv.page.evaluate(() => document.documentElement.hasAttribute("data-performance-mode")), false);
+        await row.click();
+        assert.equal(await row.getAttribute("aria-checked"), "true");
+        assert.equal(await row.locator(".settings-row-value").textContent(), "On");
+        assert.equal(await tv.focused(), "performance-mode", "focus stays on the toggled row");
+        assert.equal(await tv.page.evaluate(() => document.documentElement.hasAttribute("data-performance-mode")), true);
+        const headers = await tv.page.locator(".settings-pane .settings-section-header").allTextContents();
+        assert.equal(headers.at(-1), "PERFORMANCE");
+        await row.click();
+        assert.equal(await row.getAttribute("aria-checked"), "false");
+        assert.equal(await tv.page.evaluate(() => document.documentElement.hasAttribute("data-performance-mode")), false);
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
 test("Settings rail symbols match Apple's per-symbol ink boxes and medium strokes", async () => {
     const { tv } = await setup();
     try {

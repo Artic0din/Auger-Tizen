@@ -9,6 +9,7 @@
 // `Color.mix`'s `.perceptual` space is not named by Apple, so it is taken as OKLab.
 
 import type { Clock } from "../api/clock.ts";
+import { PERFORMANCE_MODE_CHANGE, performanceMode } from "./performanceMode.ts";
 
 /** MarqueeScene.focus. Sign-in is account; Who's watching is profiles. */
 export type MarqueeFocus = "account" | "profiles";
@@ -328,6 +329,7 @@ export class MarqueeBackdrop {
         this.motion = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : undefined;
         this.motion?.addListener(this.restart);
         document.addEventListener("visibilitychange", this.restart);
+        document.addEventListener(PERFORMANCE_MODE_CHANGE, this.restart);
         this.restart();
     }
 
@@ -359,11 +361,12 @@ export class MarqueeBackdrop {
         this.cancelFrame = undefined;
         this.motion?.removeListener(this.restart);
         document.removeEventListener("visibilitychange", this.restart);
+        document.removeEventListener(PERFORMANCE_MODE_CHANGE, this.restart);
         this.element.parentNode?.removeChild(this.element);
     }
 
     private get reduced(): boolean {
-        return this.motion?.matches === true;
+        return this.motion?.matches === true || performanceMode();
     }
 
     private readonly restart = (): void => {

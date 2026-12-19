@@ -14,6 +14,7 @@ import type { CatalogPage } from "../contracts/v2/catalog.ts";
 import { NotificationBadge, NotificationsInbox } from "./notifications.ts";
 import type { MediaRequest } from "../contracts/v2/requests.ts";
 import type { ProfileSummary } from "../contracts/v2/wire.ts";
+import { PERFORMANCE_MODE_CHANGE } from "./performanceMode.ts";
 import { requestsView, type RequestsSource } from "./requests.ts";
 import { createRequests } from "./requestsModule.ts";
 import { RequestRecordMenu } from "./requestRecordMenu.ts";
@@ -43,7 +44,7 @@ import { type Destination, type PlayRequest, applySeriesLine, artworkUrl, destin
 import { errorState, failureBody, failureState, failureText, hasData, newPages, newRoute, PAGE_SIZE, type Pages, type Route, routeView } from "./browseRoutes.ts";
 import { browsableRows, shownRows } from "./recommendationsView.ts";
 import { collectionRowPreview } from "./collectionCards.ts";
-import { homeRows, removingDismissed, removingNotInterested, removingNotInterestedFromAll, withNotInterested, type ViewContext } from "./browseViews.ts";
+import { clearArtworkCopies, homeRows, removingDismissed, removingNotInterested, removingNotInterestedFromAll, withNotInterested, type ViewContext } from "./browseViews.ts";
 import { HomeEnrichment } from "./homeEnrichment.ts";
 import { el } from "./screen.ts";
 import { discoveryState, libraryScope, librarySectionQuery, readDiscovery, readSections, type LibraryMode, type VideoScope } from "./libraryDiscovery.ts";
@@ -1074,6 +1075,10 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         retryHomeLibraries?.();
     };
     document.addEventListener("visibilitychange", requestsVisibility);
+    const refreshRequestHero = (): void => {
+        if (isHubRoot(top()) && settingsScreen === undefined && !playing) render(host.focused());
+    };
+    document.addEventListener(PERFORMANCE_MODE_CHANGE, refreshRequestHero);
 
     const teardown = (): void => {
         cancelOfflineRefresh();
@@ -1108,6 +1113,8 @@ export function mountBrowse(root: HTMLElement, options: BrowseOptions): Browse {
         pendingWatchPartyContext = undefined;
         watchPartyPlayerMounted = false;
         document.removeEventListener("visibilitychange", requestsVisibility);
+        document.removeEventListener(PERFORMANCE_MODE_CHANGE, refreshRequestHero);
+        clearArtworkCopies();
         cardActions.destroy();
         requestMenu.destroy();
         menuOrigin = undefined;

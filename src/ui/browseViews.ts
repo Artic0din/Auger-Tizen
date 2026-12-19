@@ -17,6 +17,8 @@ import { blurEpisodeStill, cardUsesBackdrop, hidesCardImage, type EpisodeSpoiler
 import { thumbhashCanvas } from "./heroBackdrop.ts";
 import { el, onDecoded } from "./screen.ts";
 import type { MediaChoice } from "./watchPartyChoice.ts";
+import { artworkBitmap, canReadArtwork } from "./artworkFetch.ts";
+import { performanceMode } from "./performanceMode.ts";
 
 /** Home artwork widths in browse.css (Apple SiloTheme poster and EpisodeThumbCard widths); badges scale from them. */
 const HOME_POSTER_WIDTH = 176;
@@ -207,6 +209,8 @@ export function artwork(className: string, reference: string | undefined, baseUr
     // The signed URL authorizes itself; send nothing else about the app to the image host.
     image.referrerPolicy = "no-referrer";
     image.addEventListener("error", () => {
+        // A downscaled copy that fails to load falls back to the original art (raw attribute, so URL normalization never loops).
+        if (image.getAttribute("src") !== src) { image.src = src; return; }
         if (image.parentNode === box) {
             box.removeChild(image);
         }
@@ -214,11 +218,152 @@ export function artwork(className: string, reference: string | undefined, baseUr
     });
     // AsyncImageView fades a loaded image in with easeOut(fastDuration) unless a decode was already in memory
     // (silo-apple 85679e7 `Components/Images/AsyncImageView.swift:80-86`, `:123`; `Theme/SiloTheme.swift:164`).
-    onDecoded(image, () => image.classList.add("is-loaded"));
-    image.src = src;
+    if (performanceMode() && canReadArtwork()) {
+        shrinkOnLoad(image, box, src);
+        image.src = downscaledCopies.get(src)?.copy ?? src;
+    } else {
+        onDecoded(image, () => image.classList.add("is-loaded"));
+        image.src = src;
+    }
     if (image.complete && image.naturalWidth > 0) image.classList.add("is-cached");
     box.appendChild(image);
     return box;
+}
+
+/** Performance Mode: swaps card art for a copy downscaled to its drawn size, then fades it in. */
+function shrinkOnLoad(image: HTMLImageElement, box: HTMLElement, src: string): void {
+    const pending = downscaling;
+    let shrinking = false;
+    image.addEventListener("load", () => {
+        const loaded = (): void => { image.classList.add("is-loaded"); };
+        if (image.getAttribute("src") !== src) {
+            // A copy made for a smaller box goes back to the original, which is downscaled again for this one.
+            if (undersized(image, box)) { image.src = src; return; }
+            void image.decode().then(loaded, loaded);
+            return;
+        }
+        const size = pending !== downscaling || !performanceMode() || shrinking || unshrinkable.has(src) ? undefined : drawnSize(image, box);
+        if (size === undefined) { void image.decode().then(loaded, loaded); return; }
+        shrinking = true;
+        // A second card may have finished the copy while this lazy image waited off screen.
+        const cached = downscaledCopies.get(src);
+        if (cached !== undefined && cached.width >= size.width) {
+            image.src = cached.copy;
+            return;
+        }
+        // A slow read shows the original rather than leaving the card blank until the read times out.
+        const reveal = window.setTimeout(() => { void image.decode().then(loaded, loaded); }, DOWNSCALE_GRACE_MS);
+        void downscaledArtwork(src, size).then(small => {
+            window.clearTimeout(reveal);
+            if (pending !== downscaling) return;
+            if (small === undefined) { unshrinkable.add(src); void image.decode().then(loaded, loaded); return; }
+            rememberDownscaled(src, small, size.width);
+            // Turning the mode off while this ran keeps the original on screen.
+            if (performanceMode() && image.isConnected && image.getAttribute("src") === src) image.src = small;
+            else void image.decode().then(loaded, loaded);
+        });
+    });
+}
+
+/** How long a loaded card stays hidden waiting for its downscaled copy. */
+const DOWNSCALE_GRACE_MS = 400;
+
+/** Downscaled copies by original URL, so a redrawn card never decodes the original again. */
+const downscaledCopies = new Map<string, { readonly copy: string; readonly width: number }>();
+/** Originals whose copy failed (CORS refusal, stalled read, undecodable type), so a redraw does not read them again. */
+const unshrinkable = new Set<string>();
+/** About 8 MB of data: URLs at 15 KB a card plus base64. */
+const DOWNSCALED_COPIES_KEPT = 400;
+
+/** Keeps the widest copy per URL: it serves smaller cards too, so cards of two sizes never replace each other's copy. */
+function rememberDownscaled(src: string, copy: string, width: number): void {
+    const kept = downscaledCopies.get(src);
+    downscaledCopies.delete(src);
+    downscaledCopies.set(src, kept !== undefined && kept.width >= width ? kept : { copy, width });
+    if (downscaledCopies.size > DOWNSCALED_COPIES_KEPT) {
+        const oldest = downscaledCopies.keys().next().value;
+        if (oldest !== undefined) downscaledCopies.delete(oldest);
+    }
+}
+
+/** Whether a downscaled copy has fewer pixels than its box draws. */
+function undersized(image: HTMLImageElement, box: HTMLElement): boolean {
+    const scale = Math.max(1, window.devicePixelRatio);
+    const width = box.clientWidth * scale, height = box.clientHeight * scale;
+    if (width <= 0 || height <= 0) return false;
+    return Math.max(width / image.naturalWidth, height / image.naturalHeight) > 1;
+}
+
+/** Card art is downscaled once it is drawn below this share of its natural size. */
+const DOWNSCALE_BELOW = 0.8;
+/** Headroom over the box, so the 1.05 focus scale still draws from real pixels. */
+const DOWNSCALE_HEADROOM = 1.1;
+
+/**
+ * The pixel size an image covers its box at (object-fit: cover), with headroom, when that is well below its
+ * natural size. A 1920 px backdrop on a 360 px card cost the Mali-G31 QE55Q60C (Tizen 9) about 300 ms
+ * of raster decode each, repeated whenever the decode cache evicted it, which stalled every rail and grid.
+ */
+function drawnSize(image: HTMLImageElement, box: HTMLElement): { width: number; height: number } | undefined {
+    const naturalWidth = image.naturalWidth, naturalHeight = image.naturalHeight;
+    const width = box.clientWidth, height = box.clientHeight;
+    if (naturalWidth <= 0 || naturalHeight <= 0 || width <= 0 || height <= 0) return undefined;
+    const scale = Math.max(width / naturalWidth, height / naturalHeight) * DOWNSCALE_HEADROOM * Math.max(1, window.devicePixelRatio);
+    if (scale >= DOWNSCALE_BELOW) return undefined;
+    return { width: Math.ceil(naturalWidth * scale), height: Math.ceil(naturalHeight * scale) };
+}
+
+/**
+ * Re-encodes artwork at the size it is drawn, decoding and scaling off the main thread. Undefined when the server
+ * refuses CORS or the runtime cannot decode the type (SVG), so the caller keeps the original image.
+ * A data: URL because the widget CSP's `img-src * data:` excludes blob: (docs/tizen-platform.md).
+ */
+function downscaledArtwork(url: string, size: { width: number; height: number }): Promise<string | undefined> {
+    // A card redrawn while its copy is still being made shares that read.
+    // Keyed by size too, so a larger card never waits for a copy made for a smaller one.
+    const key = `${size.width}x${size.height} ${url}`;
+    let pending = downscaling.get(key);
+    if (pending === undefined) {
+        const reads = downscaling;
+        pending = encodeDownscaled(url, size).finally(() => reads.delete(key));
+        downscaling.set(key, pending);
+    }
+    return pending;
+}
+
+/** Copies being made, by size and original URL. */
+let downscaling = new Map<string, Promise<string | undefined>>();
+
+/** A new Profile must neither join outstanding reads nor reuse artwork from the previous Authority. */
+export function clearArtworkCopies(): void {
+    downscaling = new Map();
+    downscaledCopies.clear();
+    unshrinkable.clear();
+}
+
+async function encodeDownscaled(url: string, size: { width: number; height: number }): Promise<string | undefined> {
+    const bitmap = await artworkBitmap(url, size);
+    if (bitmap === undefined) return undefined;
+    try {
+        const canvas = new OffscreenCanvas(size.width, size.height);
+        const context = canvas.getContext("2d");
+        // No 2D context would encode a blank canvas, so the card keeps its original.
+        if (context === null) return undefined;
+        context.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const blob = await canvas.convertToBlob({ type: "image/webp", quality: 0.9 });
+        return await new Promise<string | undefined>(resolve => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : undefined);
+            reader.onerror = () => resolve(undefined);
+            reader.readAsDataURL(blob);
+        });
+    } catch {
+        return undefined;
+    } finally {
+        // Closing twice is harmless; this covers a canvas or context that threw before the draw.
+        bitmap.close();
+    }
 }
 
 export function thumbnailProgress(fraction: number): HTMLElement {

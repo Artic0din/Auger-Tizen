@@ -15,6 +15,7 @@ import { itemCollectionsRow, type ItemCollectionsRowState } from "./itemCollecti
 import { blurEpisodeStill, episodeDetailPresentation, hidesEpisodeListStill } from "./episodeSpoilers.ts";
 import { personMetadataBadges, personPortrait } from "./personHero.ts";
 import { el, onDecoded } from "./screen.ts";
+import { reducedMotion } from "./performanceMode.ts";
 import { detailAction, detailPanel, ratingAction, ratingHint, ratingStar } from "./detailsActions.ts";
 import { starsText } from "./ratingEditor.ts";
 import { defaultSubtitle, initialSubtitle, matchesSubtitle } from "../player/preplaySubtitles.ts";
@@ -266,7 +267,7 @@ export function decodedLogoTitle(holder: HTMLElement, logo: string | undefined, 
         if (image.parentElement === holder) return;
         const outgoing = Array.from(holder.childNodes);
         holder.replaceChildren(image);
-        if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        if (reducedMotion()) return;
         image.classList.add("details-logo-enter");
         const exit = el("span", "details-title-exit");
         exit.setAttribute("aria-hidden", "true");

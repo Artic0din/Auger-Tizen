@@ -1130,6 +1130,16 @@
     .profile-tile:focus .profile-face, .profile-add:focus .profile-add-circle, .profile-footer .signin-button:focus, .profile-pin .pin-cancel:focus, .pin-key:focus { transform: none; }
     .profile-picker .profile-name, .profile-remembered { transition: none; }
 }
+/* Performance Mode (performanceMode.ts): only spinners move; focus switches at once and keeps its scale. */
+html[data-performance-mode] .signin { scroll-behavior: auto; }
+html[data-performance-mode] .signin :is(
+    .marquee-field:focus-within, .marquee-button:focus,
+    .profile-tile:focus, .profile-tile:focus .profile-face,
+    .profile-footer .signin-button:focus, .profile-preset:focus, [data-focus="create-submit"]:focus
+) { box-shadow: none; }
+html[data-performance-mode] .signin :not(.marquee-spinner),
+html[data-performance-mode] .signin *::before, html[data-performance-mode] .signin *::after,
+html[data-performance-mode] .marquee-backdrop-tint { animation: none !important; transition: none !important; }
 
 .profile-tile {
     width: 100%;
