@@ -50,7 +50,35 @@ Auger stays a web app; a native `.tpk` client is [out of scope](../.out-of-scope
   - Tizen has no OS per-app language setting; bundling all catalogs into `main.js` added 277 ms to S95C first paint (#595).
   - `navSampling` stays off by default: S95C p95 noise (top-bar dropdown swing ~22 ms) exceeded the 4.2 ms overhead ceiling (#876).
 
+## Tizen 5.0 to 7.0
+
+One `.wgt` holds two builds of the same source.
+`app/boot.js` asks for three features Chromium 108 has (`Object.hasOwn`, `AbortSignal.prototype.throwIfAborted`, `:has()`) and loads `main.css` and `main.js` when all are there, or `main-legacy.css`, `legacy-dom.js` and `main-legacy.js` when any is missing.
+Tizen 8.0 and later never reads the second set.
+
+| Tizen | Chromium | Flow checked in that Chromium, on a Mac |
+|---|---|---|
+| 5.0 | 63 | yes |
+| 5.5 | 69 | yes |
+| 6.0 | 76 | yes |
+| 6.5 | 85 | yes |
+| 7.0 | 94 | yes |
+
+The flow is sign-in, profile, Home, Settings, Search, Details and the player, against fake Silo and AVPlay. **None of these versions has been tested on a TV.**
+
+- **Missing web APIs:** `src/compat/tizen5.ts`, imported first by `src/mainLegacy.ts`. It also stops `focus({ preventScroll: true })` from scrolling on Chromium 63.
+- **Regular expressions and syntax:** esbuild targets `chrome63`, and `scripts/lower-regex.ts` turns `\p{…}` into plain ranges.
+- **CSS:** `scripts/lower-css.ts` rewrites the finished stylesheet, and stops the build at a value it has no rule for.
+  - Flex `gap` (Chromium 84) becomes margins worked out from `--tz-*` custom properties, inside `@supports not (appearance: none)`, so 6.5 and 7.0 keep real gaps.
+  - `legacy-dom.js` adds `tz-*` classes where a selector is not enough: `:has()`, `:where()`, and text or `auto` margins beside a gap.
+  - Children of a scrolling column get `flex-shrink: 0`, because a flex box there has no smallest height before Chromium 72.
+  - `src/compat/tizen5.css` holds the few styles written for these versions only.
+- **Checking a change:** `test/ui/legacyBundle.test.ts` boots the package both ways and compares where the two stylesheets put everything, in both directions.
+- **Known differences:** language names are codes below Chromium 81; Chromium 63 has no `scroll-margin` and no audiobook progress ring; watch party and player info outlines have square corners below 94; the glow on missing artwork is an ellipse.
+- **Unproven:** Inter's optical sizes are set by hand for Chromium below 79. macOS ignores the setting there, so whether a TV applies it is unknown.
+- **Size, 19 Dec 2026:** `main.js` 3.32 MB, `main.css` 0.38 MB, `main-legacy.js` 4.19 MB, `main-legacy.css` 0.57 MB, `legacy-dom.js` 17 KB.
+
 ## Hardware validation status
 
 - **Proven on S95C (Tizen 9):** HTTPS discovery, device-code sign-in, profile/catalog reads, relaunch restore, Direct Play with 60 s resume/seek/progress, one audio-track replan, mp3 theme music release before AVPlay, sign-out revocation.
-- **Still open on hardware:** Tizen 8.0 physical TV (#14), TV IME keyboard, full Remux/Transcode acceptance, audible track switches, suspend/restore, Watch Party S95C mixed-client gate (#54), live Subtitle Sync / AI subtitles, `2×` audio speed.
+- **Still open on hardware:** every version from Tizen 5.0 to 7.0, Tizen 8.0 physical TV (#14), TV IME keyboard, full Remux/Transcode acceptance, audible track switches, suspend/restore, Watch Party S95C mixed-client gate (#54), live Subtitle Sync / AI subtitles, `2×` audio speed.
