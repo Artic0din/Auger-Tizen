@@ -1,5 +1,5 @@
 // What the Tizen 5.0-7.0 bundle (Chromium 63 and up) needs before the app runs. Only src/mainLegacy.ts imports this,
-// so Tizen 8.0 and later never load it. Each installer changes nothing on an engine that already has the API.
+// so Tizen 8.0 and later never load it. Each is skipped on an engine that already has what it adds.
 import "core-js/actual/global-this.js";
 import "core-js/actual/array/at.js";
 import "core-js/actual/array/flat.js";
@@ -198,6 +198,42 @@ export function installFocusScrollShim(scope: FocusHost): boolean {
     return true;
 }
 
+/**
+ * Before Chromium 86 a right-to-left scroller's `scrollLeft` counts down to 0 at its far end. The standard, and src/, has 0 at its
+ * start and runs negative from there.
+ */
+export function installRightToLeftScrollShim(scope: { readonly document: Document; readonly Element: typeof Element }): boolean {
+    const prototype = scope.Element.prototype, native = Object.getOwnPropertyDescriptor(prototype, "scrollLeft");
+    const get = native?.get, set = native?.set;
+    if (get === undefined || set === undefined) return false;
+    const probe = scope.document.createElement("div");
+    probe.style.cssText = "position: fixed; width: 1px; height: 1px; overflow: hidden; direction: rtl";
+    probe.appendChild(scope.document.createElement("div")).style.cssText = "width: 9px; height: 1px";
+    scope.document.body.appendChild(probe);
+    const fromFarEnd = get.call(probe) > 0;
+    probe.remove();
+    if (!fromFarEnd) return false;
+    const start = (node: Element): number => getComputedStyle(node).direction === "rtl" ? node.scrollWidth - node.clientWidth : 0;
+    Object.defineProperty(prototype, "scrollLeft", {
+        ...native,
+        get(this: Element) { return get.call(this) - start(this); },
+        set(this: Element, left: number) { set.call(this, left + start(this)); },
+    });
+    return true;
+}
+
+/** Chromium 63 has no OffscreenCanvas, which Performance Mode shrinks artwork with. A canvas on no page does the same there. */
+export function installOffscreenCanvasShim(scope: { readonly document: Document; OffscreenCanvas?: unknown }): boolean {
+    if (scope.OffscreenCanvas !== undefined) return false;
+    scope.OffscreenCanvas = function (width: number, height: number) {
+        const canvas = scope.document.createElement("canvas");
+        return Object.assign(canvas, { width, height, convertToBlob: (options: ImageEncodeOptions = {}) => new Promise<Blob>((resolve, reject) => {
+            canvas.toBlob(blob => { if (blob === null) reject(new Error("Canvas not encoded")); else resolve(blob); }, options.type, options.quality);
+        }) });
+    };
+    return true;
+}
+
 /** Chromium before 102 has no `inert`: a page behind a dialog would keep the remote's focus. */
 function installInert(scope: DomHost): void {
     const prototype = scope.HTMLElement.prototype as HTMLElement;
@@ -226,5 +262,7 @@ if (typeof window !== "undefined") {
     if (!("signal" in Request.prototype)) installBodyAbortShim(window);
     installResizeObserverShim(window);
     installFocusScrollShim(window);
+    installRightToLeftScrollShim(window);
+    installOffscreenCanvasShim(window);
     installDomShims(window);
 }

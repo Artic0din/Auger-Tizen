@@ -80,7 +80,7 @@ test("the Tizen 8.0 bundle carries none of the older TVs' code and keeps its own
     assert.doesNotMatch(css, /--tz-/);
 });
 
-test("the lowered bundle holds nothing Chromium 63 cannot read", () => {
+test("the lowered bundle holds no syntax, selector, gap, logical property or container unit Chromium 63 cannot read", () => {
     const script = staged("js/main-legacy.js"), css = staged("js/main-legacy.css");
     parse(script, { ecmaVersion: 2018, sourceType: "script" });
     assert.doesNotMatch(script, /\\[pP]\{/);

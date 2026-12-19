@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
 import { lowerCssSource } from "../../scripts/lower-css.ts";
-import { CARD_PRESENTATION_KEY } from "../../src/contracts/v2/settings.ts";
+import { APP_LANGUAGE_KEY, CARD_PRESENTATION_KEY } from "../../src/contracts/v2/settings.ts";
 import { registerSourceCatalogs } from "../native/support/catalogs.ts";
 import { FakeCatalog } from "../native/support/fakeCatalog.ts";
 import { FakePlayback } from "../native/support/fakePlayback.ts";
@@ -14,7 +14,8 @@ import { afterPaint, homeDetailsRead, launchBrowser, openTv, type Tv } from "./s
 
 registerSourceCatalogs();
 
-const BACK = 10009, KEYBOARD_DONE = 65376;
+const BACK = 10009, KEYBOARD_DONE = 65376, LEFT = 37, RIGHT = 39;
+const PACKAGE = new URL("../../dist/wgt/", import.meta.url);
 const MODERN = ["boot.js", "js/main.css", "js/main.js"];
 const LEGACY = ["boot.js", "js/legacy-dom.js", "js/main-legacy.css", "js/main-legacy.js"];
 
@@ -32,10 +33,14 @@ async function ageEngine(page: Page): Promise<void> {
         drop(Promise, "allSettled", "any");
         drop(Element.prototype, "replaceChildren", "toggleAttribute");
         drop(HTMLImageElement.prototype, "decode");
-        drop(window, "ResizeObserver", "AbortController", "AbortSignal", "queueMicrotask", "structuredClone");
+        drop(window, "ResizeObserver", "AbortController", "AbortSignal", "queueMicrotask", "structuredClone", "OffscreenCanvas");
         drop(Request.prototype, "signal");
         const supports = CSS.supports.bind(CSS);
         CSS.supports = (...query: [string] | [string, string]) => !String(query[0]).startsWith("selector(") && (supports as (...each: string[]) => boolean)(...query);
+        // Before Chromium 86 a right-to-left row counts from its far end down to 0.
+        const scroll = Object.getOwnPropertyDescriptor(Element.prototype, "scrollLeft")!;
+        const past = (node: Element): number => getComputedStyle(node).direction === "rtl" ? node.scrollWidth - node.clientWidth : 0;
+        Object.defineProperty(Element.prototype, "scrollLeft", { configurable: true, get(this: Element) { return scroll.get!.call(this) as number + past(this); }, set(this: Element, left: number) { scroll.set!.call(this, left - past(this)); } });
         // Chromium 63 ignores the two styles and prints its default numeric date.
         const Native = Intl.DateTimeFormat;
         Object.defineProperty(Intl, "DateTimeFormat", { configurable: true, writable: true, value: new Proxy(Native, {
@@ -127,6 +132,12 @@ test("an older TV loads only the lowered bundle and signs in, opens Details and 
             abort.abort();
             return answer.text().then(() => "read", () => "ended");
         }), "ended", "a request can still time out once its headers are here");
+        assert.equal(await tv.page.evaluate(() => new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" }).format(0)), "Jan 1, 1970");
+        assert.deepEqual(await tv.page.evaluate(async () => {
+            const canvas = new OffscreenCanvas(4, 3);
+            canvas.getContext("2d")!.fillRect(0, 0, 4, 3);
+            return [canvas.width, canvas.height, (await canvas.convertToBlob({ type: "image/webp", quality: 0.9 })).type];
+        }), [4, 3, "image/webp"], "Performance Mode can shrink artwork");
         await openDetails(tv);
         assert.notEqual(await tv.page.locator('[class*="tz-has-"]').count(), 0, "the page script stands in for :has()");
         await play(tv);
@@ -153,6 +164,53 @@ test("an older TV loads only the lowered bundle and signs in, opens Details and 
         assert.deepEqual(violations, []);
         assert.deepEqual(tv.console, []);
     } finally { await tv.page.context().close(); }
+});
+
+test("an older TV keeps a right-to-left row's focused card where Tizen 8.0 puts it", async () => {
+    const walk = async (prepare?: (page: Page) => Promise<void>): Promise<unknown[]> => {
+        const { tv } = await openPackage(prepare);
+        try {
+            const settings = new FakeSettings(tv.fake);
+            settings.revision = 28;
+            settings.profile().set(APP_LANGUAGE_KEY, "ar");
+            await tv.page.emulateMedia({ reducedMotion: "reduce" });
+            await signIn(tv);
+            const row = tv.page.locator(".browse-row", { has: tv.page.locator(".browse-card:nth-child(10)") }).first();
+            await row.locator(".browse-card").first().focus();
+            const seen: unknown[] = [];
+            for (const key of [...Array<number>(9).fill(LEFT), ...Array<number>(8).fill(RIGHT)]) {
+                await tv.remote(key);
+                await afterPaint(tv);
+                seen.push(await tv.page.evaluate(() => {
+                    const card = document.activeElement!, box = card.getBoundingClientRect();
+                    return [card.getAttribute("data-focus"), getComputedStyle(card).direction, Math.round(box.left), box.left >= 0 && box.right <= innerWidth];
+                }));
+            }
+            return seen;
+        } finally { await tv.page.context().close(); }
+    };
+    const modern = await walk(), older = await walk(ageEngine);
+    assert.ok(modern.every(seen => Array.isArray(seen) && seen[1] === "rtl" && seen[3] === true), "the walk stays on screen");
+    assert.deepEqual(older, modern);
+});
+
+test("a held button gives way on an older TV as it does on Tizen 8.0", async () => {
+    const page = await browser.newPage();
+    try {
+        const sizes = async (bundle: string): Promise<Record<string, number[]>> => {
+            await page.setContent(`<style>${readFileSync(new URL(`js/${bundle}.css`, PACKAGE), "utf8")}\n* { transition: none !important } button { width: 400px !important }</style><div class="browse"><div class="details-editorial"><button class="browse-button details-play">Play</button></div><div class="requests-detail-actions"><button class="browse-button">Request</button></div></div><div class="player-error-wall"><div class="player-error-actions"><button class="player-button">Retry</button></div></div>`);
+            return page.evaluate(() => Object.fromEntries([...document.querySelectorAll("button")].map(button => {
+                const size = (): number => Math.round(button.getBoundingClientRect().width / button.offsetWidth * 1e4) / 1e4;
+                button.focus();
+                const focused = size();
+                button.dataset.pressed = "";
+                const held = size();
+                return [button.textContent, [focused, held]];
+            })));
+        };
+        assert.deepEqual(await sizes("main"), { Play: [1.025, 1.0045], Request: [1.025, 1.0045], Retry: [1.06, 1.0388] });
+        assert.deepEqual(await sizes("main-legacy"), await sizes("main"));
+    } finally { await page.close(); }
 });
 
 test("an auto margin takes its gap from the last element that shows", async () => {
@@ -235,7 +293,7 @@ test("the lowered stylesheet puts everything where Tizen 8.0's does", async () =
     const { tv } = await openPackage();
     try {
         for (const name of ["main", "main-legacy"]) {
-            const css = readFileSync(new URL(`../../dist/wgt/js/${name}.css`, import.meta.url), "utf8").replace("@supports not (appearance: none)", "@supports (appearance: none)") + STILL;
+            const css = readFileSync(new URL(`js/${name}.css`, PACKAGE), "utf8").replace("@supports not (appearance: none)", "@supports (appearance: none)") + STILL;
             await tv.page.route(`**/js/${name}.css`, route => route.fulfill({ contentType: "text/css", body: css }));
         }
         await tv.page.reload();
