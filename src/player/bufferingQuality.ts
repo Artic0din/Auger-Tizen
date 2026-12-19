@@ -483,6 +483,29 @@ export class BufferingQualityController {
     }
 
     /**
+     * The lower plan this controller asked for cannot play on this TV, and the plan before it plays on (#1112). Not in silo-apple.
+     * Answers the title at this quality, and returns the replan that puts the server back on it.
+     */
+    lowerPlanUnplayable(): ReplanRequest {
+        this.kept = this.pendingReplan?.priorKeptEstimateKbps ?? null;
+        this.pendingReplan = null;
+        // The lowering is settled: its rearm would time the stall in progress again from zero.
+        this.cancelRearmTimer?.();
+        this.cancelRearmTimer = null;
+        this.answered = true;
+        this.cantLower();
+        const request: ReplanRequest = { operation: "quality_change", qualityPreference: this.current?.plan.quality ?? AUTO_QUALITY };
+        // Only an Auto lowering sends the estimate a server learns a limit from.
+        if (this.sendsBufferingQualityFields && request.qualityPreference === AUTO_QUALITY) {
+            request.learnedLimit = "clear";
+        }
+        if (this.kept !== null) {
+            request.bandwidthEstimateKbps = this.kept;
+        }
+        return request;
+    }
+
+    /**
      * The plan failed before its first frame because the player's own start deadline passed. On Auto
      * in `always`, when `measuredThroughputKbps` shows the plan's media arriving below its delivered
      * bitrate, it lowers as a long stall would. True when that replan was sent; false leaves the

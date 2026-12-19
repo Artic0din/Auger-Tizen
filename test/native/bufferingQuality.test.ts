@@ -509,3 +509,30 @@ test("a start deadline lowers Auto only on evidence the plan's media arrived too
     picked.at(20_000, (controller) => assert.equal(controller.startDeadlinePassed(), false));
     assert.deepEqual(picked.shown, []);
 });
+
+test("a lower plan that cannot play leaves the stall it was for running past the rearm", () => {
+    const harness = new Harness("always");
+    harness.startPlaying(plan("p1"));
+    harness.at(125_000, (controller) => controller.waiting());
+    harness.clock.advance(131_000);
+    harness.controller.lowerPlanUnplayable();
+    const changes: boolean[] = [];
+    harness.controller.onStalledChange = (stalled) => changes.push(stalled);
+    harness.clock.advance(131_000 + 2 * REARM_AFTER_UNADOPTED_MS);
+    assert.equal(harness.controller.stalled, true);
+    assert.deepEqual(changes, [], "the stall is never timed again");
+    assert.equal(harness.shown.filter((recorded) => recorded.output.kind === "replan").length, 1);
+});
+
+test("the replan after a lower plan that cannot play clears a learned limit only where the lowering could teach one", () => {
+    for (const [quality, advertises, learnedLimit] of [[AUTO_QUALITY, true, "clear"], [AUTO_QUALITY, false, undefined], ["1080p-high", true, undefined]] as const) {
+        const harness = new Harness("ask", advertises);
+        harness.startPlaying(plan("p1", { quality, deliveredKbps: 10_000 }));
+        harness.at(125_000, (controller) => controller.waiting());
+        harness.at(131_000, (controller) => controller.selectLower());
+        assert.equal(harness.shown.at(-1)?.output.kind, "replan");
+        const rollback = harness.controller.lowerPlanUnplayable();
+        assert.equal(rollback.qualityPreference, quality);
+        assert.equal(rollback.learnedLimit, learnedLimit, `${quality}, advertised ${advertises}`);
+    }
+});
