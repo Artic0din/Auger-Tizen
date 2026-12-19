@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.33.0] - 2026-12-19
+
+### Features
+
+- **Settings**: Add an opt-in Performance Mode for slower TVs ([#1141](https://github.com/threadalus/Auger-Tizen/pull/1141), [`5760e673`](https://github.com/threadalus/Auger-Tizen/commit/5760e673))
+
+### Refactors & Maintenance
+
+- **Dependencies**: Bump actions/setup-node from 7.1.0 to 7.2.0 ([#1114](https://github.com/threadalus/Auger-Tizen/pull/1114), [`fc52668b`](https://github.com/threadalus/Auger-Tizen/commit/fc52668b))
+- **Dependencies**: Bump playwright from 1.65.1 to 1.66.0 ([#1144](https://github.com/threadalus/Auger-Tizen/pull/1144), [`6bececb3`](https://github.com/threadalus/Auger-Tizen/commit/6bececb3))
+- **Dependencies**: Bump @types/node from 26.6.11 to 26.6.12 ([#1145](https://github.com/threadalus/Auger-Tizen/pull/1145), [`c4a3d20e`](https://github.com/threadalus/Auger-Tizen/commit/c4a3d20e))
+
 ## [0.32.5] - 2026-12-19
 
 ### Fixes
