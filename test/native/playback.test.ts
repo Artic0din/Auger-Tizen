@@ -6800,6 +6800,140 @@ test("the master and the variant share one five-second budget (#650)", async () 
     r.controller.destroy();
 });
 
+// --- HLS links whose path carries the signed stream reference (#314, silo-server#6001): any query on them brings #EXT-X-DEFINE back ---
+
+const SUBPATH_SERVER = "https://silo.example.test/silo";
+
+/** Counts the account-token reads that end in a media URL. */
+function mediaTokenReads(r: Rig): () => number {
+    const read = r.h.core.session.mediaToken.bind(r.h.core.session);
+    let count = 0;
+    r.h.core.session.mediaToken = signal => {
+        count++;
+        return read(signal);
+    };
+    return () => count;
+}
+
+function transcodeReads(r: Rig): string[] {
+    return r.h.fake.requests.filter(request => request.path.startsWith("/playback/transcode/")).map(request => request.path);
+}
+
+for (const [name, delivery, url, server] of [
+    ["under /api/v2", "server_transcode_hls", (id: string) => `/api/v2/playback/transcode/${id}/st/si%2Bg.n-ed/master.m3u8`, undefined],
+    ["at the server root", "server_transcode_hls", (id: string) => `/playback/transcode/${id}/st/si%2Bg.n-ed/master.m3u8`, undefined],
+    ["of a remux", "server_remux_hls", (id: string) => `/api/v2/playback/transcode/${id}/st/si%2Bg.n-ed/master.m3u8`, undefined],
+    ["under /api/v2 behind a path prefix", "server_transcode_hls", (id: string) => `/api/v2/playback/transcode/${id}/st/si%2Bg.n-ed/master.m3u8`, SUBPATH_SERVER],
+    ["at the server root behind a path prefix", "server_transcode_hls", (id: string) => `/playback/transcode/${id}/st/si%2Bg.n-ed/master.m3u8`, SUBPATH_SERVER],
+] as const) test(`a path-referenced HLS link ${name} is checked and opened exactly as published (#314)`, async () => {
+    const r = await rig("p-owner", server);
+    const tokens = mediaTokenReads(r);
+    r.h.fake.streamPlaylist = PLAYLIST_REPLY(PLAIN_PLAYLIST);
+    r.server.next.push({ delivery, protocol: "hls", container: "mpegts", url });
+    r.controller.play(MOVIE);
+    await r.h.clock.advance(0);
+    const published = url(only(sessionIds(r.server)));
+    assert.deepEqual(r.avplay.urls, [`${r.h.fake.origin}${published}`]);
+    assert.deepEqual(transcodeReads(r), [published.replace("/api/v2", "")], "the playlist check reads the same address, with no query");
+    assert.equal(tokens(), 0, "no account token is read for a link that does not need one");
+    assert.doesNotMatch(JSON.stringify(only(bodies(r.h, "/start"))), /hls_variable_substitution/, "AVPlay cannot substitute playlist variables");
+    r.controller.destroy();
+});
+
+test("an absolute same-origin path-referenced HLS link keeps its published bytes, and one on another origin is untouched (#314)", async () => {
+    for (const origin of ["https://silo.example.test", "https://node.example.test"]) {
+        const r = await rig();
+        r.server.next.push({ delivery: "server_transcode_hls", protocol: "hls", url: id => `${origin}/playback/transcode/${id}/st/si%2Bg.n-ed/master.m3u8` });
+        r.controller.play(MOVIE);
+        await r.h.clock.advance(0);
+        assert.deepEqual(r.avplay.urls, [`${origin}/playback/transcode/${only(sessionIds(r.server))}/st/si%2Bg.n-ed/master.m3u8`]);
+        r.controller.destroy();
+    }
+});
+
+const HLS_PLAN = { delivery: "server_transcode_hls", protocol: "hls" } as const;
+for (const [name, plan, url, server] of [
+    ["an HLS link with ?st=", HLS_PLAN, (id: string) => `/api/v2/playback/transcode/${id}/master.m3u8?st=signed`, undefined],
+    ["an HLS link with /st/ under /stream", HLS_PLAN, (id: string) => `/api/v2/stream/${id}/st/signed/master.m3u8`, undefined],
+    ["an HLS link with an empty reference", HLS_PLAN, (id: string) => `/api/v2/playback/transcode/${id}/st//master.m3u8`, undefined],
+    ["an HLS link with a segment after the reference", HLS_PLAN, (id: string) => `/api/v2/playback/transcode/${id}/st/signed/720p/master.m3u8`, undefined],
+    ["an HLS link to another playlist name", HLS_PLAN, (id: string) => `/api/v2/playback/transcode/${id}/st/signed/video.m3u8`, undefined],
+    ["an HLS link below an unknown prefix", HLS_PLAN, (id: string) => `/other/playback/transcode/${id}/st/signed/master.m3u8`, undefined],
+    ["an HLS link outside the server's path prefix", HLS_PLAN, (id: string) => `https://silo.example.test/playback/transcode/${id}/st/signed/master.m3u8`, SUBPATH_SERVER],
+    ["an HLS link under a sibling of the server's path prefix", HLS_PLAN, (id: string) => `https://silo.example.test/silo2/playback/transcode/${id}/st/signed/master.m3u8`, SUBPATH_SERVER],
+    ["a direct file with the reference in its path", {}, (id: string) => `/api/v2/playback/transcode/${id}/st/signed/master.m3u8`, undefined],
+    ["a direct file", {}, (id: string) => `/api/v2/stream/${id}/video.mkv?st=signed`, undefined],
+] as const) test(`${name} still carries the account token (#314)`, async () => {
+    const r = await rig("p-owner", server);
+    r.server.next.push({ ...plan, url });
+    r.controller.play(MOVIE);
+    await r.h.clock.advance(0);
+    const published = url(only(sessionIds(r.server)));
+    const address = published.startsWith("/") ? `${r.h.fake.origin}${published}` : published;
+    const token = encodeURIComponent(await r.h.core.session.mediaToken());
+    assert.deepEqual(r.avplay.urls, [`${address}${address.includes("?") ? "&" : "?"}token=${token}`]);
+    r.controller.destroy();
+});
+
+test("seek, quality and failure replans and a warm restore all open a path-referenced HLS link as published (#314)", async () => {
+    const r = await rig();
+    r.h.fake.streamPlaylist = PLAYLIST_REPLY(PLAIN_PLAYLIST);
+    const link = (reference: string) => ({
+        ...HLS_PLAN,
+        url: (id: string) => `/api/v2/playback/transcode/${id}/st/${reference}/master.m3u8`,
+        timeline: { can_seek_anywhere: false },
+        availableQualities: [{ label: "720p", height: 720, bitrate_kbps: 3000, preserves_source: false }],
+    });
+    r.server.next.push(link("start"), link("seek"), link("quality"), link("failure"));
+    const id = await playMovie(r);
+    const address = (reference: string): string => `${r.h.fake.origin}/api/v2/playback/transcode/${id}/st/${reference}/master.m3u8`;
+    const settle = async (): Promise<void> => {
+        await r.h.clock.advance(0);
+        r.avplay.finishPrepare();
+        await r.h.clock.advance(0);
+        if (r.avplay.calls.at(-1)?.startsWith("seekTo")) r.avplay.finishSeek();
+        await r.h.clock.advance(0);
+        assert.equal(r.avplay.state, "PLAYING");
+    };
+    r.avplay.tick(30_000);
+    r.controller.seekBy(-10);
+    await settle();
+    r.controller.selectQuality("720p");
+    await settle();
+    r.avplay.listener?.onerror("PLAYER_ERROR_NOT_SUPPORTED_FORMAT");
+    await settle();
+    assert.deepEqual(bodies(r.h, "/replan").map(body => body.operation), ["seek_reanchor", "quality_change", "failure_recovery"]);
+
+    r.controller.suspend();
+    r.controller.restore();
+    await r.h.clock.advance(0);
+    assert.match(r.avplay.calls.at(-1) ?? "", /^restoreAsync /);
+    r.avplay.finishRestore();
+    await r.h.clock.advance(0);
+    assert.deepEqual(r.avplay.urls, ["start", "seek", "quality", "failure", "failure"].map(address));
+    r.controller.destroy();
+});
+
+test("a path-referenced HLS playlist with #EXT-X-DEFINE or a variable in a segment is still refused before AVPlay opens it (#314)", async () => {
+    const warnings = mock.method(console, "warn", () => undefined);
+    try {
+        for (const playlist of [DEFINE_PLAYLIST, PLAIN_PLAYLIST.replace("st=abc", "{$silo_query}")]) {
+            const r = await rig();
+            r.h.fake.streamPlaylist = PLAYLIST_REPLY(playlist);
+            r.server.next.push({ ...HLS_PLAN, url: id => `/api/v2/playback/transcode/${id}/st/signed/master.m3u8` });
+            r.controller.play(MOVIE);
+            await r.h.clock.advance(0);
+            assert.equal(transcodeReads(r).length, 1);
+            assert.deepEqual(opens(r), []);
+            const view = last(r.views);
+            assert.equal(view.phase === "error" && view.error.kind, "playback_failed");
+            r.controller.destroy();
+        }
+    } finally {
+        warnings.mock.restore();
+    }
+});
+
 // --- Incident capture (#873): the report follows the failed attempt from Play through recovery ---
 
 test("a failed capped HLS attempt after a working Direct Play reports only its own plan, settings, stage and position (#864)", async () => {

@@ -97,7 +97,7 @@ export class FakeSilo {
     private readonly dropped: string[] = [];
     /** Further operations, e.g. playback; answered before the 404 fallback. */
     readonly extraRoutes: ((method: string, path: string, headers: Record<string, string>, body: Record<string, unknown> | undefined) => Reply | undefined)[] = [];
-    /** Answers GET /stream/... without sign-in, as a media URL carries its own token. Unset, it falls through to the 404. */
+    /** Answers GET /stream/... and /playback/transcode/... without sign-in, as a media URL carries its own credential. Unset, it falls through to the 404. */
     streamPlaylist: Reply | ((path: string) => Reply) | undefined;
     /** Browse reads (test/native/support/fakeCatalog.ts); unset, they answer 404. */
     catalog: CatalogRoutes | undefined;
@@ -194,7 +194,8 @@ export class FakeSilo {
     // --- transport ---
 
     readonly fetch = async (url: string, init: RequestInit): Promise<Response> => {
-        const prefix = `${this.origin}/api/v2`;
+        // The server also publishes transcode playlists at its root, outside /api/v2.
+        const prefix = url.startsWith(`${this.origin}/playback/transcode/`) ? this.origin : `${this.origin}/api/v2`;
         if (!url.startsWith(prefix)) {
             throw new TypeError("Failed to fetch");
         }
@@ -288,7 +289,7 @@ export class FakeSilo {
                 return { status: 204 };
             }
         }
-        if (method === "GET" && path.startsWith("/stream/") && this.streamPlaylist !== undefined) {
+        if (method === "GET" && /^\/(?:stream|playback\/transcode)\//.test(path) && this.streamPlaylist !== undefined) {
             return typeof this.streamPlaylist === "function" ? this.streamPlaylist(path) : this.streamPlaylist;
         }
         // Until the password changes, the session may only log out (auth-api.md, temporary passwords).

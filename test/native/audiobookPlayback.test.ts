@@ -10,7 +10,8 @@ import { FakeAVPlay } from "./support/fakeAVPlay.ts";
 import { FakeAudiobooks } from "./support/fakeAudiobooks.ts";
 import { FakePlayback } from "./support/fakePlayback.ts";
 import { FakeSettings } from "./support/fakeSettings.ts";
-import { problem, fixture, type RecordedRequest } from "./support/fakeSilo.ts";
+import { ManualClock } from "./support/clock.ts";
+import { FakeSilo, problem, fixture, type RecordedRequest } from "./support/fakeSilo.ts";
 import { connected, type Harness, signIn } from "./support/harness.ts";
 
 interface Rig {
@@ -24,8 +25,9 @@ interface Rig {
     readonly exits: string[];
 }
 
-async function setup(profileId = "p-owner", withSetSpeed = true): Promise<Rig> {
-    const h = await connected();
+async function setup(profileId = "p-owner", withSetSpeed = true, origin?: string): Promise<Rig> {
+    const clock = new ManualClock();
+    const h = await connected({ clock, fake: new FakeSilo(clock, undefined, origin) });
     await signIn(h);
     const profiles = await h.core.profiles.list();
     const chosen = profiles.find(profile => profile.id === profileId);
@@ -159,6 +161,72 @@ test("stream URL rejects unsafe origins and never appends token to a non-API ori
     assert.equal(r.views.at(-1)?.phase, "error");
     assert.equal(r.avplay.urls.length, 1, "#EXT-X-DEFINE playlist must not reach avplay.open");
     assert.equal(stopRequests(r).length, 3, "allocated session for unreadable playlist is stopped");
+    r.controller.destroy();
+});
+
+// silo-server#6001 signs the stream in the path; any query on the link brings #EXT-X-DEFINE back.
+for (const [name, url, server] of [
+    ["under /api/v2", (id: string) => `/api/v2/playback/transcode/${id}/st/si%2Bg.n-ed/master.m3u8`, undefined],
+    ["at the server root", (id: string) => `/playback/transcode/${id}/st/si%2Bg.n-ed/master.m3u8`, undefined],
+    ["behind a path prefix", (id: string) => `/api/v2/playback/transcode/${id}/st/si%2Bg.n-ed/master.m3u8`, "https://silo.example.test/silo"],
+] as const) test(`a path-referenced HLS link ${name} opens as published on start, part change and restore (#314)`, async () => {
+    const r = await setup("p-owner", true, server);
+    const read = r.h.core.session.mediaToken.bind(r.h.core.session);
+    let tokens = 0;
+    r.h.core.session.mediaToken = signal => {
+        tokens++;
+        return read(signal);
+    };
+    r.h.fake.streamPlaylist = { status: 200, text: "#EXTM3U\n#EXT-X-VERSION:3\n" };
+    r.playback.next.push({ protocol: "hls", delivery: "server_transcode_hls", url }, { protocol: "hls", delivery: "server_remux_hls", url });
+    void r.controller.start({ contentId: "audiobook:multipart" });
+    await settlePlay(r);
+    r.controller.seekTo(1500);
+    await settlePlay(r);
+    assert.equal(playingView(r).partIndex, 1);
+    r.controller.suspend();
+    void r.controller.restore();
+    await r.h.clock.advance(0);
+    r.avplay.finishRestore();
+    await r.h.clock.advance(0);
+    assert.equal(r.avplay.state, "PLAYING");
+
+    const [first, second] = [...r.playback.sessions.keys()].map(url);
+    assert.ok(first !== undefined && second !== undefined);
+    assert.deepEqual(r.avplay.urls, [first, second, second].map(published => `${r.h.fake.origin}${published}`));
+    assert.deepEqual(
+        r.h.fake.requests.filter(request => request.path.startsWith("/playback/transcode/")).map(request => request.path),
+        [first, second].map(published => published.replace("/api/v2", "")),
+        "the playlist check reads the same addresses, with no query",
+    );
+    assert.equal(tokens, 0, "no account token is read for a link that does not need one");
+    r.controller.destroy();
+});
+
+for (const [name, plan, url] of [
+    ["an HLS link with ?st=", { protocol: "hls", delivery: "server_transcode_hls" }, (id: string) => `/api/v2/playback/transcode/${id}/master.m3u8?st=signed`],
+    ["an HLS link with /st/ elsewhere", { protocol: "hls", delivery: "server_transcode_hls" }, (id: string) => `/api/v2/stream/${id}/st/signed/master.m3u8`],
+    ["a direct file with the reference in its path", {}, (id: string) => `/api/v2/playback/transcode/${id}/st/signed/master.m3u8`],
+] as const) test(`${name} still carries the account token in the audiobook player (#314)`, async () => {
+    const r = await setup();
+    r.playback.next.push({ ...plan, url });
+    void r.controller.start({ contentId: "audiobook:dune" });
+    await settlePlay(r);
+    const published = url([...r.playback.sessions.keys()][0] ?? "");
+    const token = encodeURIComponent(await r.h.core.session.mediaToken());
+    assert.deepEqual(r.avplay.urls, [`${r.h.fake.origin}${published}${published.includes("?") ? "&" : "?"}token=${token}`]);
+    r.controller.destroy();
+});
+
+test("a path-referenced HLS playlist with #EXT-X-DEFINE is still refused in the audiobook player (#314)", async () => {
+    const r = await setup();
+    r.playback.next.push({ protocol: "hls", delivery: "server_transcode_hls", url: id => `/api/v2/playback/transcode/${id}/st/signed/master.m3u8` });
+    r.h.fake.streamPlaylist = { status: 200, text: "#EXTM3U\n#EXT-X-DEFINE:NAME=\"x\",VALUE=\"y\"\n" };
+    void r.controller.start({ contentId: "audiobook:dune" });
+    await r.h.clock.advance(0);
+    assert.equal(r.h.fake.requests.filter(request => request.path.startsWith("/playback/transcode/")).length, 1);
+    assert.equal(r.views.at(-1)?.phase, "error");
+    assert.deepEqual(r.avplay.urls, []);
     r.controller.destroy();
 });
 
