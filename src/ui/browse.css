@@ -1344,8 +1344,8 @@ svg.library-empty-icon { width: auto; }
 }
 /* Performance Mode (performanceMode.ts): no backdrop on Home, For You, library landings or the Requests hub; this hides art drawn before the toggle. */
 html[data-performance-mode] :is(.skyline-wash, .skyline-hero-scrim, .skyline-marquee-art, .requests-hero:not(.requests-detail-hero) .skyline-backdrop) { display: none; }
-/* Performance Mode: nothing outside the player moves except loading spinners and the wrong-entry shake. */
-html[data-performance-mode] .browse :not(.section-catalog-loading svg, .search-progress-icon, .requests-loading-spinner, .requests-action-spinner, .marquee-spinner, .signin-shake),
+/* Performance Mode: nothing outside the player moves except loading spinners. */
+html[data-performance-mode] .browse :not(.section-catalog-loading svg, .search-progress-icon, .requests-loading-spinner, .requests-action-spinner, .marquee-spinner),
 html[data-performance-mode] .browse *::before, html[data-performance-mode] .browse *::after { animation: none !important; transition: none !important; }
 html[data-performance-mode] .skyline-route-outgoing { display: none; }
 /* Apple TVCardOutlineButtonStyle and TVCardCaption share artwork focus across screens. */
@@ -2695,6 +2695,8 @@ button.watch-party-seat-invite { box-sizing: content-box; padding: 0; margin: 0;
 
 /* Performance Mode (performanceMode.ts): focused controls outside cards drop their blurred drop shadows and glows; white rings that mark focus stay. */
 html[data-performance-mode] .browse :is(
+    .watch-party-ui .watch-party-button:focus,
+    .watch-party-sheet .watch-party-option:focus,
     .details-person:focus .browse-art,
     .requests-detail-actions .browse-button:focus,
     .details-editorial .details-play:focus,

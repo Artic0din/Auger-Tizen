@@ -87,3 +87,6 @@ html[data-performance-mode] .confirm-dialog,
 html[data-performance-mode] .confirm-dialog-scrim {
     animation: none;
 }
+
+html[data-performance-mode] .skyline-selector[data-confirmation] .browse-button:focus,
+html[data-performance-mode] .confirm-dialog .skyline-confirm-actions button:focus { box-shadow: none; }
