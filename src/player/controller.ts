@@ -26,7 +26,6 @@ import { type Clock, sleep } from "../api/clock.ts";
 import { ApiError } from "../api/errors.ts";
 import { abortedError, type RequestSpec } from "../api/http.ts";
 import { operations } from "../api/operations.ts";
-import { isPermittedUrl } from "../api/serverUrl.ts";
 import { CONNECTION_SPEED_FEATURE } from "../contracts/v2/connectionSpeed.ts";
 import type { FileVersionTracks, PlaybackCapabilities, PlaybackDecision, PlaybackDefaults, PlaybackMutation, PlaybackPlan, ReplanOperation, ReplanPlaybackBody, SelectedTracks, StartPlaybackBody, TrackIdentity } from "../contracts/v2/playback.ts";
 import type { PublicStorage, RandomBytes } from "../session/deviceIdentity.ts";
@@ -63,6 +62,7 @@ import { audioRow, qualityMenuLabel } from "./trackLabels.ts";
 import { HUDState } from "./hudState.ts";
 import { AudiobookSleepTimer } from "./audiobookSleepTimer.ts";
 import type { StartupSettings, StartupSettingsCache } from "./startupSettings.ts";
+import { streamUrl, withMediaToken } from "./streamUrl.ts";
 import { textIsRightToLeft } from "../i18n/direction.ts";
 import { UP_NEXT_PREVIEW, upNextPreviewLeft } from "./upNextPreview.ts";
 import { type LiveStats, type PlaybackStatus, planStats, videoOptions, type PlayerHUD } from "./playerHUD.ts";
@@ -2603,22 +2603,13 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             attempt.deferredOpen = true;
             return;
         }
-        const base = this.deps.session.http.base;
-        // Root-relative URLs are on the API origin, below any path prefix the server sits behind.
-        const published = plan.streamUrl.charAt(0) === "/" ? base.baseUrl + plan.streamUrl : plan.streamUrl;
-        let media: URL;
-        try {
-            media = new URL(published);
-            if (!isPermittedUrl(media, base.baseUrl)) {
-                this.fail(attempt, { kind: "server" }, true);
-                return;
-            }
-        } catch {
+        const stream = streamUrl(plan, this.deps.session.http.base);
+        if (stream === undefined) {
             this.fail(attempt, { kind: "server" }, true);
             return;
         }
-        let url = published;
-        if (media.origin === base.origin) {
+        let url = stream.published;
+        if (stream.needsToken) {
             // Gate C candidate (playback-api.md, Delivery): the signed `st` the plan carries plus the
             // account bearer as `token`, because AVPlay cannot send headers. Never sent to another origin.
             let token: string;
@@ -2634,7 +2625,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             }
             if (transport !== this.transport || !attempt.live) return;
             reachedStage(attempt.trace, "media_token");
-            url = withMediaToken(published, token);
+            url = withMediaToken(stream.published, token);
         }
         if (attempt.hidden || attempt.restoring) {
             attempt.deferredOpen = true;
@@ -4361,21 +4352,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     }
 
     private urlWithToken(plan: PlaybackPlan, token: string): string | undefined {
-        const base = this.deps.session.http.base;
-        const published = plan.streamUrl.charAt(0) === "/" ? base.baseUrl + plan.streamUrl : plan.streamUrl;
-        let media: URL;
-        try {
-            media = new URL(published);
-        } catch {
-            return undefined;
-        }
-        if (!isPermittedUrl(media, base.baseUrl)) {
-            return undefined;
-        }
-        if (media.origin !== base.origin) {
-            return published;
-        }
-        return withMediaToken(published, token);
+        const stream = streamUrl(plan, this.deps.session.http.base);
+        return stream?.needsToken === true ? withMediaToken(stream.published, token) : stream?.published;
     }
 
     private restartProgress(attempt: Attempt): void {
@@ -5705,17 +5683,6 @@ function startAt(plan: PlaybackPlan, seconds: number): PlaybackPlan | undefined 
     const playerStartSeconds = Math.max(0, seconds - timeline.timelineOffsetSeconds);
     if (seconds === timeline.sourceStartSeconds && playerStartSeconds === timeline.playerStartSeconds) return plan;
     return { ...plan, timeline: { ...timeline, sourceStartSeconds: seconds, playerStartSeconds } };
-}
-
-/**
- * Adds the media credential to the query, before any fragment, so the HTTP request carries it.
- * The published URL stays byte-for-byte otherwise: reserializing would re-encode the signed `st`.
- */
-function withMediaToken(published: string, token: string): string {
-    const hash = published.indexOf("#");
-    const head = hash === -1 ? published : published.slice(0, hash);
-    const fragment = hash === -1 ? "" : published.slice(hash);
-    return `${head}${head.indexOf("?") === -1 ? "?" : "&"}token=${encodeURIComponent(token)}${fragment}`;
 }
 
 function playbackWatch(watch: { readonly played: boolean; readonly isInProgress?: boolean; readonly positionSeconds?: number | undefined } | undefined): PlayRequest["watch"] {
