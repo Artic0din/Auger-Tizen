@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 <!-- changelog:releases -->
 
+## [0.34.0] - 2026-12-19
+
+### Features
+
+- **Platform**: Run on Samsung TVs from 2019 (Tizen 5.0 to 7.0) ([#1152](https://github.com/threadalus/Auger-Tizen/pull/1152), [`6c120fd9`](https://github.com/threadalus/Auger-Tizen/commit/6c120fd9))
+
 ## [0.33.0] - 2026-12-19
 
 ### Features
