@@ -6,6 +6,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import postcss, { type AtRule, type Declaration, type Root, type Rule } from "postcss";
 import parser from "postcss-selector-parser";
+import { STRETCH_RANGE, stretchOf } from "./lower-font.ts";
 
 type Weight = readonly [ids: number, classes: number, tags: number];
 
@@ -176,14 +177,12 @@ const CAPTION_GAP = "--card-caption-gap", ART_HEIGHT = "--card-art-height", ROW_
 /** Whether a focused card's artwork, 1.05 times its size, comes within 8px of the caption, which browse.css then moves down. */
 const captionMoves = (gap: string, art: string): boolean => Number(/(\d+)px/.exec(art)?.[1]) * 0.025 + 8 > Number.parseFloat(gap);
 
-/**
- * Inter draws each size in its own shape (its `opsz` axis), and Chromium before 79 leaves every size in the smallest one, which is wider.
- * A size that is not a plain number keeps its parent's shape.
- */
-function opticalSize(prop: string, value: string): string | undefined {
-    const size = prop === "font-size" ? value : prop === "font" ? /\d+px(?=\/)/.exec(value)?.[0] : undefined;
-    const number = /^([\d.]+)px$/.exec(size ?? "")?.[1] ?? /^calc\([\d.]+px \* var\([\w-]+\)\)$/.exec(size ?? "")?.[0].replace("px", "");
-    return number === undefined || Number(number) === 0 ? undefined : `"opsz" ${number}`;
+/** The shape of Inter for a size, which lower-font.ts ties to `font-stretch`. A size that is not a plain number keeps its parent's shape. */
+function shapeOf(prop: string, value: string, capScale: number): string | undefined {
+    const size = prop === "font-size" ? value : prop === "font" ? /[\d.]+px(?=\/)/.exec(value)?.[0] : undefined;
+    const [, plain, scaled] = /^(?:([\d.]+)px|calc\(([\d.]+)px \* var\(--silo-sf-cap-scale\)\))$/.exec(size ?? "") ?? [];
+    const px = plain === undefined ? Number(scaled) * capScale : Number(plain);
+    return px > 0 ? stretchOf(px) : undefined;
 }
 
 function lowerValue(declaration: Declaration): string {
@@ -258,7 +257,14 @@ class Lowering {
     readonly pushed = new Set<string>();
     /** Rules for the children of a container, in the order of the rules for the container itself. */
     readonly #children: { readonly source: Rule; readonly css: string }[] = [];
+    #capScale = NaN;
     constructor(root: Root) {
+        root.walkDecls("--silo-sf-cap-scale", node => { this.#capScale = Number(node.value); });
+        root.walkDecls("src", node => {
+            if (!node.value.includes("InterVariable.woff2")) return;
+            node.value = node.value.replace("InterVariable.woff2", "InterVariable-legacy.woff2");
+            node.cloneAfter({ prop: "font-stretch", value: STRETCH_RANGE });
+        });
         root.walkRules(rule => {
             if (inKeyframes(rule)) return;
             this.#selectors(rule);
@@ -319,8 +325,8 @@ class Lowering {
             if (margins.start !== undefined) keep(own("s", margins.start, margins.rtlStart));
             if (margins.top !== undefined) keep(own("t", margins.top));
             if (node.prop === "direction" && (node.value === "ltr" || node.value === "rtl")) keep(DIRECTIONS[node.value].split("; ").map(each => each.split(": ") as [string, string]));
-            const shape = opticalSize(node.prop, node.value);
-            if (shape !== undefined) keep([["font-variation-settings", shape]]);
+            const shape = shapeOf(node.prop, node.value, this.#capScale);
+            if (shape !== undefined) keep([["font-stretch", shape]]);
             if (node.prop === CAPTION_GAP) keep([["--tz-cap", captionMoves(node.value, valueOf(rule, ART_HEIGHT) ?? ROW_ART_HEIGHT) ? "1" : "0"]]);
             if (node.prop === "position" && drawn === undefined) keep([["--tz-a", /^(absolute|fixed)$/.test(node.value) ? "0" : "1"]]);
             if (node.prop === "aspect-ratio") {
@@ -418,39 +424,66 @@ var INSIDE = ${JSON.stringify(inside)};
 var GAPPED = ${JSON.stringify([...lowering.gapped].join(","))};
 var PUSHED = ${JSON.stringify([...lowering.pushed].join(","))};
 var SQUARE = ${JSON.stringify([...lowering.squares].join(","))};
+var FOCUSED = HAS.filter(function (rule) { return rule[1].indexOf(":focus") >= 0; });
 var WAIT = 50, last = -WAIT, waiting = false;
+// Where PUSHED is looked at again: everything under \`wide\` places, and the own children of \`near\` ones.
+var wide = [document], near = [];
+function add(list, place) { if (place && list.indexOf(place) < 0) list.push(place); }
 function all(root, selector, run) { for (var i = 0, list = selector ? root.querySelectorAll(selector) : []; i < list.length; i++) run(list[i]); }
-function mark(element, name, on) { if (element.classList.contains(name) !== on) element.classList[on ? "add" : "remove"](name); }
+function mark(element, name, on) {
+    if (element.classList.contains(name) === on) return false;
+    element.classList[on ? "add" : "remove"](name);
+    return true;
+}
+// A mark the stylesheet reads like any class, so what is beside and under the element may have changed with it.
+function tell(element, name, on) {
+    if (!mark(element, name, on)) return;
+    add(wide, element.parentNode);
+    beside(element);
+}
 function holds(element, query) {
     if (query.charAt(0) !== "+") return element.querySelector(query) !== null;
     return element.nextElementSibling !== null && element.nextElementSibling.matches(query.slice(1));
 }
+function ask(rules) { rules.forEach(function (rule) { all(document, rule[0], function (element) { tell(element, rule[2], holds(element, rule[1])); }); }); }
 function sync() {
     waiting = false;
     last = Date.now();
     // Focus can move before the observer has been told what was rendered; the last line here drops only this function's own changes.
     read(observer.takeRecords());
-    HAS.forEach(function (rule) { all(document, rule[0], function (element) { mark(element, rule[2], holds(element, rule[1])); }); });
+    ask(HAS);
     INSIDE.forEach(function (rule) {
-        function fits(element) { mark(element, rule[3], element.matches(rule[1]) && !(rule[2] && element.matches(rule[2]))); }
+        function fits(element) { tell(element, rule[3], element.matches(rule[1]) && !(rule[2] && element.matches(rule[2]))); }
         all(document, "." + rule[3], fits);
         if (!rule[0] || document.querySelector(rule[0])) all(document, rule[1], fits);
     });
-    var pushing = [];
-    all(document, PUSHED, function (element) {
-        var before = element.previousElementSibling, style;
-        while (before && getComputedStyle(before).display === "none") before = before.previousElementSibling;
-        if (!before || element.hidden || !element.parentNode.matches(GAPPED || ":not(*)")) return;
-        style = getComputedStyle(element);
-        if (/auto/.test(style.getPropertyValue("--tz-as") + style.getPropertyValue("--tz-at"))) pushing.push(before);
-    });
-    all(document, ".tz-ba", function (element) { if (pushing.indexOf(element) < 0) mark(element, "tz-ba", false); });
-    pushing.forEach(function (element) { mark(element, "tz-ba", true); });
-    all(document, SQUARE, function (element) {
-        var width = element.offsetWidth + "px";
-        if (element.offsetWidth > 0 && element.style.height !== width) element.style.height = width;
+    if (wide.length > 20) wide = [document];
+    wide.forEach(function (place) { push(place, false); });
+    near.forEach(function (place) { push(place, true); });
+    wide = [];
+    near = [];
+    // Measured together and written together, so the page is laid out once.
+    var squares = [];
+    all(document, SQUARE, function (element) { squares.push([element, element.offsetWidth]); });
+    squares.forEach(function (square) {
+        var width = square[1] + "px";
+        if (square[1] > 0 && square[0].style.height !== width) square[0].style.height = width;
     });
     observer.takeRecords();
+}
+function push(place, own) {
+    var pushing = [];
+    function each(selector, run) { all(place, selector, function (element) { if (!own || element.parentNode === place) run(element); }); }
+    each(PUSHED, function (element) {
+        var before = element.previousElementSibling, style = before && element.parentNode.matches(GAPPED || ":not(*)") && getComputedStyle(element);
+        if (!style || style.display === "none") return;
+        // Only an \`auto\` margin along the line takes the gap's place.
+        if (!/auto/.test(style.getPropertyValue(style.getPropertyValue("--tz-r").trim() === "0" ? "--tz-at" : "--tz-as"))) return;
+        while (before && getComputedStyle(before).display === "none") before = before.previousElementSibling;
+        if (before) pushing.push(before);
+    });
+    each(".tz-ba", function (element) { if (pushing.indexOf(element) < 0) mark(element, "tz-ba", false); });
+    pushing.forEach(function (element) { mark(element, "tz-ba", true); });
 }
 // At once for a lone change, so code that measures next sees it; in a burst once a frame, which is still before it shows.
 function soon() {
@@ -480,7 +513,11 @@ function beside(parent) {
 }
 function read(records) {
     records.forEach(function (record) {
-        beside(record.type === "childList" ? record.target : record.target.parentNode);
+        // Children coming or going, like \`hidden\`, can show or hide the element itself, which its siblings' gaps depend on.
+        if (record.type === "childList") add(wide, record.target);
+        add(record.type === "childList" || record.attributeName === "hidden" ? near : wide, record.target.parentNode);
+        beside(record.target);
+        if (record.type !== "childList") beside(record.target.parentNode);
         for (var i = 0; i < record.addedNodes.length; i++) {
             if (record.addedNodes[i].nodeType !== 1) continue;
             beside(record.addedNodes[i]);
@@ -490,8 +527,15 @@ function read(records) {
 }
 var observer = new MutationObserver(function (records) { read(records); soon(); });
 observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ${JSON.stringify(attributes)} });
-document.addEventListener("focusin", soon);
-document.addEventListener("focusout", function () { setTimeout(soon, 0); });
+// A focus move by itself changes only what asks about focus. With it may come things just rendered, which need the rest.
+function moved() {
+    read(observer.takeRecords());
+    ask(FOCUSED);
+    observer.takeRecords();
+    if (wide.length || near.length) soon();
+}
+document.addEventListener("focusin", moved);
+document.addEventListener("focusout", function () { setTimeout(moved, 0); });
 all(document, "*", beside);
 sync();
 })();

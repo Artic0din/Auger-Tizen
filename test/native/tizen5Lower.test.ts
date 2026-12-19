@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { parse } from "acorn";
 import { expandIs, lowerCss, lowerCssSource } from "../../scripts/lower-css.ts";
+import { lowerFontSource } from "../../scripts/lower-font.ts";
 import { lowerRegex, lowerRegexSource } from "../../scripts/lower-regex.ts";
 
 const css = (source: string): string => lowerCssSource(source).css.replace(/\s+/g, " ").trim();
@@ -102,12 +103,29 @@ test("values and properties Chromium 63 lacks fall back to the closest it has", 
     assert.equal(body(".a { display: grid; row-gap: 1px; column-gap: 2px }"), ".a { display: grid; grid-row-gap: 1px; grid-column-gap: 2px }");
 });
 
-test("text keeps Inter's shape for its size, which Chromium before 79 does not choose itself", () => {
-    const shape = (value: string): string | undefined => /font-variation-settings: ([^;}]+?) ?[;}]/.exec(css(`.a { ${value} }`))?.[1];
-    assert.equal(shape("font-size: 24px"), '"opsz" 24');
-    assert.equal(shape("font-size: calc(22px * var(--silo-sf-cap-scale))"), '"opsz" calc(22 * var(--silo-sf-cap-scale))');
-    assert.equal(shape("font: 500 24px/29px var(--silo-font)"), '"opsz" 24');
-    for (const inherited of ["font: inherit", "font-size: 0.85em", "font-size: calc(var(--avatar-size) * .45)"]) assert.equal(shape(inherited), undefined, inherited);
+test("text asks for Inter's shape for its size through font-stretch, which Chromium before 79 shares between elements", () => {
+    const sheet = (value: string): string => css(`:root { --silo-sf-cap-scale: 0.9685 } .a { ${value} }`);
+    const stretch = (value: string): string | undefined => /font-stretch: ([^;}]+?) ?[;}]/.exec(sheet(value))?.[1];
+    assert.equal(stretch("font-size: 24px"), "105%");
+    assert.equal(stretch("font-size: calc(22px * var(--silo-sf-cap-scale))"), "103.75%");
+    assert.equal(stretch("font: 500 24px/29px var(--silo-font)"), "105%");
+    assert.equal(stretch("font-size: 12px"), "100%", "Inter's smallest shape is for 14px");
+    assert.equal(stretch("font-size: 92px"), "109%", "and its largest for 32px");
+    for (const inherited of ["font: inherit", "font-size: 0.85em", "font-size: calc(var(--avatar-size) * .45)"]) assert.equal(stretch(inherited), undefined, inherited);
+    assert.doesNotMatch(sheet("font-size: 24px"), /font-variation-settings/, "which costs Chromium 63 a font for every element");
+});
+
+test("the lowered stylesheet loads the copy of Inter that font-stretch works on", () => {
+    assert.equal(body('@font-face { font-family: "Inter"; src: url(../fonts/InterVariable.woff2) format("woff2"); font-weight: 100 900 }'),
+        '@font-face { font-family: "Inter"; src: url(../fonts/InterVariable-legacy.woff2) format("woff2"); font-stretch: 100% 109%; font-weight: 100 900 }');
+    const mono = '@font-face { font-family: "Roboto Mono"; src: url(../fonts/RobotoMono-Variable.ttf) }';
+    assert.equal(body(mono), mono);
+});
+
+test("a font without the size axis stops the build", () => {
+    const inter = readFileSync(new URL("../../app/fonts/InterVariable.woff2", import.meta.url));
+    assert.throws(() => lowerFontSource(lowerFontSource(inter)), /size axis/);
+    assert.throws(() => lowerFontSource(readFileSync(new URL("../../app/fonts/RobotoMono-Variable.ttf", import.meta.url))), /WOFF2/);
 });
 
 test("a value nobody has taught the build to lower stops it", () => {

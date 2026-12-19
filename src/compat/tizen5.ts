@@ -113,10 +113,12 @@ export function installBodyAbortShim(scope: { fetch: typeof fetch }): void {
         const answer = await load(input, init);
         if (!signal || answer.body === null || [204, 205, 304].includes(answer.status)) return answer;
         const reader = answer.body.getReader();
-        let release = (): void => undefined;
+        let ended = false, release = (): void => undefined;
+        const end = (): void => { ended = true; release(); };
         const body = new ReadableStream<Uint8Array>({
             start(controller) {
                 const stop = (): void => {
+                    end();
                     controller.error(new DOMException("The operation was aborted", "AbortError"));
                     void reader.cancel().catch(() => undefined);
                 };
@@ -125,13 +127,13 @@ export function installBodyAbortShim(scope: { fetch: typeof fetch }): void {
                 if (signal.aborted) stop();
             },
             async pull(controller) {
-                const { done, value } = await reader.read();
-                if (signal.aborted) return;
-                if (!done) { controller.enqueue(value); return; }
-                release();
+                const part = await reader.read().catch((reason: unknown) => { end(); throw reason; });
+                if (ended) return;
+                if (!part.done) { controller.enqueue(part.value); return; }
+                end();
                 controller.close();
             },
-            cancel(reason) { release(); return reader.cancel(reason); },
+            cancel(reason) { end(); return reader.cancel(reason); },
         }, { highWaterMark: 0 });
         return new Response(body, answer);
     };

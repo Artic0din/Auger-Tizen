@@ -129,7 +129,7 @@ test("build stamps staged config.xml and APP_VERSION from an exact release tag w
     try {
         cpSync(join(repoRoot, "app"), join(workDir, "app"), { recursive: true });
         mkdirSync(join(workDir, "scripts"), { recursive: true });
-        for (const script of ["build.mjs", "catalog-files.ts", "check-cycles.mjs", "lower-css.ts", "lower-regex.ts"]) {
+        for (const script of ["build.mjs", "catalog-files.ts", "check-cycles.mjs", "lower-css.ts", "lower-font.ts", "lower-regex.ts"]) {
             cpSync(join(repoRoot, "scripts", script), join(workDir, "scripts", script));
         }
         symlinkSync(join(repoRoot, "src"), join(workDir, "src"));

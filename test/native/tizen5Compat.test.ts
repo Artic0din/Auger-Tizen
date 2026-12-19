@@ -1,5 +1,6 @@
 // The Tizen 5.0-7.0 bundle's runtime shims, run against stand-ins for an engine that lacks each API.
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { installAbortSignalShim, installBodyAbortShim, installDateTimeStyleShim, installDomShims, installFocusScrollShim, installNumberFormatPartsShim, installResizeObserverShim } from "../../src/compat/tizen5.ts";
@@ -194,6 +195,19 @@ test("a body nobody aborts arrives whole, an empty answer stays empty, and a rea
     installBodyAbortShim(stalled.scope);
     await (await stalled.scope.fetch("/", { signal })).body!.cancel();
     assert.equal(stalled.cancelled(), true);
+});
+
+test("a body that breaks off fails for its reader, and a later abort has nothing left to end", async () => {
+    let drop: ReadableStreamDefaultController | undefined;
+    const scope: { fetch: typeof fetch } = { fetch: async () => new Response(new ReadableStream({ start(controller) { drop = controller; } })) };
+    installBodyAbortShim(scope);
+    const abort = new AbortController();
+    const reading = (await scope.fetch("/", { signal: abort.signal })).text();
+    await delay(5);
+    drop!.error(new TypeError("network"));
+    await assert.rejects(reading, { message: "network" });
+    // Chromium 63 throws when an ended stream is told to fail again.
+    assert.equal(getEventListeners(abort.signal, "abort").length, 0);
 });
 
 test("replaceChildren swaps every child for the given ones", () => {

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { writeCatalogFiles } from "./catalog-files.ts";
 import { checkCycles } from "./check-cycles.mjs";
 import { lowerCss } from "./lower-css.ts";
+import { lowerFont } from "./lower-font.ts";
 import { lowerRegex } from "./lower-regex.ts";
 
 const DEFAULT_VERSION = "0.0.1";
@@ -75,6 +76,7 @@ const [result] = await Promise.all([
 ]);
 lowerRegex(join(stageDir, "js", "main-legacy.js"));
 lowerCss(join(stageDir, "js", "main-legacy.css"), join(stageDir, "js", "legacy-dom.js"));
+lowerFont(join(stageDir, "fonts", "InterVariable.woff2"), join(stageDir, "fonts", "InterVariable-legacy.woff2"));
 
 checkCycles(result.metafile, undefined, { rootDir: root, srcDir: realpathSync(join(root, "src")) });
 

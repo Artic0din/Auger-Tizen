@@ -52,6 +52,10 @@ async function ageEngine(page: Page): Promise<void> {
     });
 }
 
+async function afterFrames(page: Page): Promise<void> {
+    await page.evaluate(() => new Promise<void>(done => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => done())), 0)));
+}
+
 async function openPackage(prepare?: (page: Page) => Promise<void>): Promise<{ tv: Tv; violations: string[] }> {
     const violations: string[] = [];
     const tv = await openTv(browser, { packaged: true, prepare: async page => {
@@ -213,13 +217,87 @@ test("a held button gives way on an older TV as it does on Tizen 8.0", async () 
     } finally { await page.close(); }
 });
 
+/** A page with the lowered `css` and its script, as below Chromium 84. */
+async function openLowered(css: string, body: string): Promise<Page> {
+    const lowered = lowerCssSource(css), page = await browser.newPage();
+    await page.setContent(`<style>${lowered.css.replace("@supports not (appearance: none)", "@supports (appearance: none)")} * { gap: 0px !important }</style>${body}`);
+    await page.evaluate(lowered.domScript);
+    return page;
+}
+
 test("an auto margin takes its gap from the last element that shows", async () => {
-    const { css, domScript } = lowerCssSource(".row { display: flex; gap: 20px } .end { margin-inline-start: auto } .off { display: none }");
-    const page = await browser.newPage();
+    const page = await openLowered(".row { display: flex; gap: 20px } .end { margin-inline-start: auto } .off { display: none }",
+        '<div class="row"><i>1</i><i class="off">2</i><i class="end">3</i></div><div class="row"><i>4</i><i class="end off">5</i></div>');
     try {
-        await page.setContent(`<style>${css}</style><div class="row"><i>1</i><i class="off">2</i><i class="end">3</i></div>`);
-        await page.evaluate(domScript);
-        assert.equal(await page.locator(".tz-ba").textContent(), "1");
+        assert.deepEqual(await page.locator(".tz-ba").allTextContents(), ["1"]);
+        await page.evaluate(() => { document.querySelector(".off")!.className = ""; });
+        await afterFrames(page);
+        assert.deepEqual(await page.locator(".tz-ba").allTextContents(), ["2"], "and follows it");
+        await page.evaluate(() => { document.querySelectorAll("i")[1]!.hidden = true; });
+        await afterFrames(page);
+        assert.deepEqual(await page.locator(".tz-ba").allTextContents(), ["1"], "back again");
+    } finally { await page.close(); }
+});
+
+test("an auto margin across the line leaves the gap as it is", async () => {
+    const page = await openLowered(".col { display: flex; flex-direction: column; gap: 24px } .mid { margin: 0 auto }", '<div class="col"><i>1</i><i class="mid">2</i></div>');
+    try {
+        assert.equal(await page.evaluate(() => {
+            const [first, second] = [...document.querySelectorAll("i")].map(each => each.getBoundingClientRect());
+            return second!.top - first!.bottom;
+        }), 24);
+    } finally { await page.close(); }
+});
+
+test("text keeps its gap in a box that only later becomes a row", async () => {
+    const page = await openLowered(".row, .box:has(b) { display: flex; gap: 20px }", '<div class="box">Label<b>1</b></div><div class="late">Label<i>2</i></div>');
+    try {
+        assert.deepEqual(await page.locator(".tz-at").allTextContents(), ["1"]);
+        await page.evaluate(() => { document.querySelector(".late")!.className = "row"; });
+        await afterFrames(page);
+        assert.deepEqual(await page.locator(".tz-at").allTextContents(), ["1", "2"]);
+    } finally { await page.close(); }
+});
+
+test("moving focus on a full page looks again only at what changed", async () => {
+    const page = await openLowered(".row { display: flex; gap: 20px } .end { margin-inline-start: auto } .bar:has(:focus) + .row .end { margin: 0 }",
+        `<div><div class="bar"><button>1</button></div><div class="row"><i>3</i><i class="end">4</i></div></div>${'<div class="row"><button>1</button><i class="end">2</i></div>'.repeat(200)}`);
+    try {
+        await page.evaluate(() => {
+            const native = window.getComputedStyle.bind(window), seen = window as unknown as { looks: number };
+            seen.looks = 0;
+            window.getComputedStyle = (...of) => { seen.looks++; return native(...of); };
+        });
+        const looks = async (act: () => void): Promise<number> => {
+            await page.waitForTimeout(60);
+            await page.evaluate(() => { (window as unknown as { looks: number }).looks = 0; });
+            await page.evaluate(act);
+            await afterFrames(page);
+            return page.evaluate(() => (window as unknown as { looks: number }).looks);
+        };
+        assert.equal(await looks(() => { document.querySelectorAll("button")[9]!.focus(); }), 0);
+        assert.equal(await page.locator("div > div > .tz-ba").textContent(), "3");
+        const asked = await looks(() => { document.querySelector("button")!.focus(); });
+        assert.ok(asked > 0 && asked < 10, `${asked} looks where a rule asks about focus`);
+        assert.equal(await page.locator("div > div > .tz-ba").count(), 0, "and that rule holds at once");
+        const changed = await looks(() => { document.querySelectorAll("button")[9]!.className = "on"; });
+        assert.ok(changed > 0 && changed < 10, `${changed} looks for one changed row`);
+    } finally { await page.close(); }
+});
+
+test("text on an older TV is as wide as on Tizen 8.0 at every size", async () => {
+    const sizes = [13, 16, 20, 24, 30, 36, 64], weights = [400, 700], page = await browser.newPage();
+    const face = (file: string): string => `url(data:font/woff2;base64,${readFileSync(new URL(`fonts/${file}.woff2`, PACKAGE)).toString("base64")})`;
+    const styles = `@font-face { font-family: "Inter"; src: url(InterVariable.woff2); font-weight: 100 900 } ${sizes.map(size => `.s${size} { font-size: ${size}px }`).join(" ")}`;
+    const widths = async (css: string): Promise<number[]> => {
+        await page.setContent(`<style>${css} i { position: absolute; font-family: Inter; white-space: nowrap }</style>${sizes.flatMap(size => weights.map(weight => `<b class="s${size}"><i style="font-weight: ${weight}">The Return of the King</i></b>`)).join("")}`);
+        await page.evaluate(() => document.fonts.ready);
+        return page.evaluate(() => [...document.querySelectorAll("i")].map(each => each.getBoundingClientRect().width));
+    };
+    try {
+        const expected = await widths(styles.replace("url(InterVariable.woff2)", face("InterVariable")));
+        const actual = await widths(lowerCssSource(styles).css.replace("url(InterVariable-legacy.woff2)", face("InterVariable-legacy")));
+        expected.forEach((width, index) => { assert.ok(Math.abs(width - (actual[index] ?? 0)) < width * 0.003, `${sizes[index >> 1]}px: ${width} became ${actual[index]}`); });
     } finally { await page.close(); }
 });
 
