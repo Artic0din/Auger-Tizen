@@ -3,7 +3,6 @@ import type { Clock } from "../api/clock.ts";
 import { ApiError } from "../api/errors.ts";
 import type { RequestSpec } from "../api/http.ts";
 import { operations } from "../api/operations.ts";
-import { isPermittedUrl } from "../api/serverUrl.ts";
 import {
     AUDIOBOOK_SEEK_KEYS, type Audiobook, type AudiobookChapter, bookPosition, chapterAt, playerStartPosition,
     relativeSeekTarget,
@@ -19,6 +18,7 @@ import { type PendingTransport, transportLock } from "./avplayTransport.ts";
 import {
     AUDIOBOOK_CAPABILITIES, AUDIOBOOK_CLIENT_FEATURES, audiobookAvailableRates, audiobookPlaybackContext,
 } from "./capabilities.ts";
+import { streamUrl, withMediaToken } from "./streamUrl.ts";
 
 const PROGRESS_INTERVAL_MS = 10_000;
 const STARTUP_TIMEOUT_MS = 15_000;
@@ -173,13 +173,6 @@ function formatUuid(bytes: Uint8Array): string {
     bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
     const hex = [...bytes].map(byte => byte.toString(16).padStart(2, "0")).join("");
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
-}
-
-function appendMediaToken(published: string, token: string): string {
-    const hash = published.indexOf("#");
-    const head = hash === -1 ? published : published.slice(0, hash);
-    const fragment = hash === -1 ? "" : published.slice(hash);
-    return `${head}${head.indexOf("?") === -1 ? "?" : "&"}token=${encodeURIComponent(token)}${fragment}`;
 }
 
 function authorSummary(book: Audiobook): string | undefined {
@@ -996,18 +989,10 @@ export class AudiobookController {
     }
 
     private async resolveStreamUrl(attempt: Attempt, plan: PlaybackPlan): Promise<string | undefined> {
-        const base = this.deps.session.http.base;
-        const published = plan.streamUrl.charAt(0) === "/" ? base.baseUrl + plan.streamUrl : plan.streamUrl;
-        let media: URL;
-        try {
-            media = new URL(published);
-            if (!isPermittedUrl(media, base.baseUrl)) return undefined;
-        } catch {
-            return undefined;
-        }
-        if (media.origin !== base.origin) return published;
+        const stream = streamUrl(plan, this.deps.session.http.base);
+        if (stream?.needsToken !== true) return stream?.published;
         const token = await this.deps.session.mediaToken(attempt.abort.signal);
-        return appendMediaToken(published, token);
+        return withMediaToken(stream.published, token);
     }
 
     private async playlistUnreadable(attempt: Attempt, plan: PlaybackPlan, url: string): Promise<boolean> {
