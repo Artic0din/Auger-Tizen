@@ -66,16 +66,16 @@ Tizen 8.0 and later never reads the second set.
 
 The flow is sign-in, profile, Home, Settings, Search, Details and the player, against fake Silo and AVPlay. **None of these versions has been tested on a TV.**
 
-- **Missing web APIs:** `src/compat/tizen5.ts`, imported first by `src/mainLegacy.ts`. It also stops `focus({ preventScroll: true })` from scrolling on Chromium 63.
+- **Missing web APIs:** `src/compat/tizen5.ts`, imported first by `src/mainLegacy.ts`. It also ends stalled downloads, stops `focus({ preventScroll: true })` from scrolling on Chromium 63, and gives right-to-left rows the standard `scrollLeft` below Chromium 85.
 - **Regular expressions and syntax:** esbuild targets `chrome63`, and `scripts/lower-regex.ts` turns `\p{…}` into plain ranges.
-- **CSS:** `scripts/lower-css.ts` rewrites the finished stylesheet, and stops the build at a value it has no rule for.
+- **CSS:** `scripts/lower-css.ts` rewrites the finished stylesheet, and stops the build at a selector, a container or new viewport unit, or a `min()`, `max()` or `clamp()` it has no rule for. `conic-gradient`, `backdrop-filter` and `color-mix()` pass through unchecked, so a new use needs a look on Chromium 63.
   - Flex `gap` (Chromium 84) becomes margins worked out from `--tz-*` custom properties, inside `@supports not (appearance: none)`, so 6.5 and 7.0 keep real gaps.
   - `legacy-dom.js` adds `tz-*` classes where a selector is not enough: `:has()`, `:where()`, and text or `auto` margins beside a gap.
   - Children of a scrolling column get `flex-shrink: 0`, because a flex box there has no smallest height before Chromium 72.
   - `src/compat/tizen5.css` holds the few styles written for these versions only.
 - **Checking a change:** `test/ui/legacyBundle.test.ts` boots the package both ways and compares where the two stylesheets put everything, in both directions.
-- **Known differences:** language names are codes below Chromium 81; Chromium 63 has no `scroll-margin` and no audiobook progress ring; watch party and player info outlines have square corners below 94; the glow on missing artwork is an ellipse.
-- **Unproven:** Inter's optical sizes are set by hand for Chromium below 79. macOS ignores the setting there, so whether a TV applies it is unknown.
+- **Known differences:** language names are codes below Chromium 81; Chromium 63 has no `scroll-margin` and no audiobook progress ring; panels have no background blur below 76; posters load all at once instead of as they come near below 77; watch party and player info outlines and the Requests rating chip have square corners below 94; the glow on missing artwork is an ellipse.
+- **Unproven:** `src/player/capabilities.ts` sends every version the formats Samsung lists for its 2021 TVs, so a 2019 or 2020 TV may be offered one it cannot play. Inter's optical sizes are set by hand for Chromium below 79. macOS ignores the setting there, so whether a TV applies it is unknown.
 - **Size, 19 Dec 2026:** `main.js` 3.32 MB, `main.css` 0.38 MB, `main-legacy.js` 4.19 MB, `main-legacy.css` 0.57 MB, `legacy-dom.js` 17 KB.
 
 ## Hardware validation status
