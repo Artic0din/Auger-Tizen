@@ -721,6 +721,7 @@ test("a restore the server cannot answer, or refuses, reconnects to the plan it 
         ["unanswered", { status: 503 }, { status: 503 }, { status: 503 }],
         ["malformed", { status: 200, body: { unexpected: true } }],
         ["session gone", problem(404, "not_found", "Gone")],
+        ["unknown decision", { status: 200, body: { ...fixture("playback_start_opaque_ids"), outcome: "from_a_newer_server" } }],
         ["terminal"],
     ] as const) {
         const r = await rig();
@@ -732,6 +733,9 @@ test("a restore the server cannot answer, or refuses, reconnects to the plan it 
         if (how === "unanswered") await r.h.clock.advance(3000);
         const view = last(r);
         assert.equal(view.phase === "loading" && view.detail, "reconnecting", how);
+        if (how === "unknown decision" || how === "terminal") {
+            assert.equal(r.controller.incidentTrace()?.first?.code, how === "terminal" ? "adaptation_unavailable" : "server_error");
+        }
         await r.h.clock.advance(1000);
         await finishOpen(r);
         assert.equal(last(r).phase, "playing", how);
@@ -829,23 +833,62 @@ test("a second lowering AVPlay cannot read goes back to the first one's quality,
     r.controller.destroy();
 });
 
-test("Restore quality that AVPlay cannot read keeps the lowered stream and asks once (#1112)", async () => {
+test("Restore quality that AVPlay cannot read keeps the lowered stream and asks once, whatever the server advertises (#1112)", async () => {
+    for (const serverFeatures of [[...BASE_FEATURES, FEATURE], BASE_FEATURES]) {
+        const r = await rig();
+        const source: PlanShape = { availableQualities: LADDER, serverFeatures };
+        const unreadable: PlanShape = { ...LOWERED_HLS, serverFeatures };
+        r.h.fake.streamPlaylist = { status: 200, text: UNREADABLE_PLAYLIST };
+        r.server.next.push(source, { ...source, effectiveFileId: "43", recipeKbps: STEP_DOWN_KBPS }, unreadable, unreadable);
+        await playPastGrace(r);
+        r.avplay.listener?.onbufferingstart();
+        await r.h.clock.advance(6000);
+        await finishOpen(r);
+        r.avplay.calls.length = 0;
+        r.controller.selectBufferingPrimary();
+        await r.h.clock.advance(0);
+        assert.equal(qualityChanges(r).length, 2, "the restore is not followed by a rollback");
+        assert.equal(qualityChanges(r)[1]?.learned_limit, serverFeatures.includes(FEATURE) ? "clear" : undefined);
+        assert.equal(notice(r), undefined, "a restore never says the quality cannot be lowered");
+        assert.deepEqual(transportCalls(r), []);
+        const view = last(r);
+        assert.equal(view.phase === "playing" && view.tracks.change.state, "idle");
+        r.controller.destroy();
+    }
+});
+
+test("a stall that outlasts a lowering AVPlay could not read stays Stalled past the 60 s rearm (#1112)", async () => {
     const r = await rig();
-    r.h.fake.streamPlaylist = { status: 200, text: UNREADABLE_PLAYLIST };
-    r.server.next.push(advertised(), advertised({ effectiveFileId: "43", recipeKbps: STEP_DOWN_KBPS }), LOWERED_HLS, LOWERED_HLS);
-    await playPastGrace(r);
-    r.avplay.listener?.onbufferingstart();
-    await r.h.clock.advance(6000);
-    await finishOpen(r);
-    r.avplay.calls.length = 0;
-    r.controller.selectBufferingPrimary();
-    await r.h.clock.advance(0);
-    assert.equal(qualityChanges(r).length, 2);
-    assert.equal(qualityChanges(r)[1]?.learned_limit, "clear");
-    assert.deepEqual(transportCalls(r), []);
-    const view = last(r);
-    assert.equal(view.phase === "playing" && view.tracks.change.state, "idle");
+    await stallOnDirectPlay(r, UNREADABLE_PLAYLIST, LOWERED_HLS);
+    await r.h.clock.advance(10_000);
+    for (let second = 0; second < 70; second++) {
+        const view = last(r);
+        assert.equal(view.phase === "playing" && view.hud?.stats.stream.find((row) => row.label === "Playback status")?.value, "Stalled", `${second} s`);
+        await r.h.clock.advance(1000);
+    }
     r.controller.destroy();
+});
+
+test("a lowering that is not HLS gets its media token only when it opens (#1112)", async () => {
+    for (const fails of [false, true]) {
+        const r = await rig();
+        r.server.next.push(advertised(), advertised({ recipeKbps: STEP_DOWN_KBPS }));
+        await playPastGrace(r);
+        r.avplay.calls.length = 0;
+        const { session: signedIn } = r.h.core;
+        const read = signedIn.mediaToken.bind(signedIn);
+        const closedBefore: boolean[] = [];
+        signedIn.mediaToken = (signal) => {
+            closedBefore.push(r.avplay.calls.includes("close"));
+            return fails ? Promise.reject(new Error("no credential")) : read(signal);
+        };
+        r.avplay.listener?.onbufferingstart();
+        await r.h.clock.advance(6000);
+        assert.deepEqual(closedBefore, [true], "asked for once, by the open that follows the close");
+        if (fails) assert.equal(r.controller.incidentTrace()?.first?.stage, "media_token");
+        else await finishOpen(r);
+        r.controller.destroy();
+    }
 });
 
 test("leaving while a lowering's playlist is read neither restores nor opens anything (#1112)", async () => {

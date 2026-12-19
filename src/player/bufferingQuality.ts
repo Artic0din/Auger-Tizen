@@ -83,7 +83,7 @@ export interface ReplanRequest {
     bandwidthEstimateKbps?: number;
     /** Only set when the server advertises `buffering_quality_v1`. */
     bandwidthEstimateSource?: "observed_rebuffer";
-    /** Only set when the server advertises `buffering_quality_v1`, except by `lowerPlanUnplayable`: the player leaves it out for other servers. */
+    /** Only set when the server advertises `buffering_quality_v1`. */
     learnedLimit?: "clear";
     /** What the plan's media measurably arrived at, as evidence for the lowering. */
     observedThroughputKbps?: number;
@@ -489,9 +489,16 @@ export class BufferingQualityController {
     lowerPlanUnplayable(): ReplanRequest {
         this.kept = this.pendingReplan?.priorKeptEstimateKbps ?? null;
         this.pendingReplan = null;
+        // The lowering is settled: its rearm would time the stall in progress again from zero.
+        this.cancelRearmTimer?.();
+        this.cancelRearmTimer = null;
         this.answered = true;
         this.cantLower();
-        const request: ReplanRequest = { operation: "quality_change", qualityPreference: this.current?.plan.quality ?? AUTO_QUALITY, learnedLimit: "clear" };
+        const request: ReplanRequest = { operation: "quality_change", qualityPreference: this.current?.plan.quality ?? AUTO_QUALITY };
+        // Only an Auto lowering sends the estimate a server learns a limit from.
+        if (this.sendsBufferingQualityFields && request.qualityPreference === AUTO_QUALITY) {
+            request.learnedLimit = "clear";
+        }
         if (this.kept !== null) {
             request.bandwidthEstimateKbps = this.kept;
         }

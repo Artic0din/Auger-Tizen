@@ -391,6 +391,9 @@ export const AUTOPLAY_COUNTDOWN_SECONDS = 10;
 /** PlayerViewModel.updateNextUpCountdownForActivePlayback: this little of the plan left plays the next item. */
 const NEXT_UP_END_SECONDS = 0.35;
 
+/** What a buffering replan asks for: a lower quality, the viewer's Restore quality, or the plan of the stream still playing after a lowering it cannot play. */
+type BufferingReplanRole = "lower" | "restore" | "rollback";
+
 type TrackInfo = { readonly state: "loading" | "failed" } | { readonly state: "ready"; readonly versions: readonly FileVersionTracks[] };
 
 /** Plain-text notices for the plan's degradation warnings a viewer can notice (protocol v3 §7.2). */
@@ -1841,7 +1844,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         attempt.change = { state: "changing", kind: "quality" };
         this.showPlayback(attempt);
         attempt.subtitles.onTransportChangeStarted();
-        void this.replan(attempt, plan, "quality_change", attempt.sourceSeconds, undefined, attempt.subtitles.chosenTracks(plan), { qualityPreference: request.qualityPreference, bandwidthCapKbps: cap }, request);
+        void this.replan(attempt, plan, "quality_change", attempt.sourceSeconds, undefined, attempt.subtitles.chosenTracks(plan), { qualityPreference: request.qualityPreference, bandwidthCapKbps: cap }, request, restore ? "restore" : "lower");
         return true;
     }
 
@@ -2272,6 +2275,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         selected: SelectedTracks = attempt.subtitles.chosenTracks(plan),
         quality: PlaybackDefaults = attempt,
         buffering?: ReplanRequest,
+        bufferingRole?: BufferingReplanRole,
     ): Promise<void> {
         const sessionId = attempt.sessionId;
         const installationId = attempt.installationId;
@@ -2281,7 +2285,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         const transport = this.transport;
         const current = (): boolean => attempt.live && attempt.sessionId === sessionId && this.transport === transport;
         // The server holds a lowered plan this TV cannot play while the stream before it plays on: this replan asks for that stream's plan back (#1112).
-        const restoresStream = buffering !== undefined && plan.planId !== attempt.plan?.planId;
+        const restoresStream = bufferingRole === "rollback";
         enterStage(attempt.trace, REPLAN_STAGES[operation]);
         attempt.trace.buffering = buffering !== undefined;
         const replan = this.buildReplanSpec(attempt, sessionId, installationId, plan, operation, positionSeconds, classification, selected, quality, buffering);
@@ -2345,7 +2349,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
         if (restoresStream && decision.outcome !== "playable") {
             this.holdPlan(attempt, plan);
             attempt.change = { state: "idle" };
-            this.recoverConnection(attempt, "adaptation_unavailable");
+            this.recoverConnection(attempt, decision.outcome === "adaptation_unavailable" ? "adaptation_unavailable" : "server_error");
             return;
         }
         if ((operation === "track_change" || operation === "quality_change") && decision.outcome === "adaptation_unavailable") {
@@ -2364,8 +2368,8 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             const restored = restoresStream && attempt.plan !== undefined && sameDirectTransport(attempt.plan, decision.plan, selected);
             const checked = restored ? undefined : await this.checkPlaylist(attempt, decision.plan, current);
             if (!current()) return;
-            if (checked?.unreadable === true && buffering.learnedLimit !== "clear") {
-                await this.replan(attempt, decision.plan, "quality_change", attempt.sourceSeconds, undefined, selected, attempt, attempt.bufferingQuality.replanUnplayable(buffering));
+            if (checked?.unreadable === true && bufferingRole === "lower") {
+                await this.replan(attempt, decision.plan, "quality_change", attempt.sourceSeconds, undefined, selected, attempt, attempt.bufferingQuality.replanUnplayable(buffering), "rollback");
                 return;
             }
             if (restored || checked?.unreadable === true) {
@@ -2438,10 +2442,11 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
     }
 
     /**
-     * Checks a plan as `open` does, while the stream it would replace still plays. `open` then takes `url` and reads nothing twice.
+     * Checks an HLS plan as `open` does, while the stream it would replace still plays. `open` then takes `url` and reads nothing twice.
      * Without a `url` there is no verdict, and `open` reports what is wrong.
      */
     private async checkPlaylist(attempt: Attempt, plan: PlaybackPlan, current: () => boolean): Promise<{ readonly unreadable: boolean; readonly url?: string }> {
+        if (!servesHls(plan)) return { unreadable: false };
         const stream = streamUrl(plan, this.deps.session.http.base);
         if (stream === undefined) return { unreadable: false };
         let url = stream.published;
@@ -3772,7 +3777,7 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
      * so no timer could catch it. A playlist that cannot be read here is no verdict: AVPlay gets it as before.
      */
     private async playlistUnreadable(attempt: Attempt, plan: PlaybackPlan, url: string): Promise<boolean> {
-        if (plan.delivery !== "server_remux_hls" && plan.delivery !== "server_transcode_hls") return false;
+        if (!servesHls(plan)) return false;
         let heads: string[];
         try {
             heads = await this.deps.session.http.playlistHeads(url, attempt.signal);
@@ -5718,6 +5723,10 @@ function audioChoices(attempt: Attempt, plan: PlaybackPlan): TrackChoice[] {
 /** A track change or subtitle report holds `busy` while its replan is out; a Direct Play embedded switch never does, so a seek may hold it instead. */
 function changeHoldsBusy(attempt: Attempt): boolean {
     return attempt.change.state === "changing" || attempt.subtitles.holdsTransportBusy;
+}
+
+function servesHls(plan: PlaybackPlan): boolean {
+    return plan.delivery === "server_remux_hls" || plan.delivery === "server_transcode_hls";
 }
 
 /** Whether the plan's timeline lets AVPlay seek to `seconds` locally, without the server reanchoring. */
