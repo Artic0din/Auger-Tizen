@@ -280,6 +280,46 @@ test("a Profile switch keeps Performance Mode but drops the previous Profile's a
     } finally { await tv.page.context().close(); }
 });
 
+test("an artwork read that finishes after clearProfile cannot seed the next session", async () => {
+    const tv = await openTv(browser, { app: "browse" });
+    try {
+        let pending: Route | undefined;
+        let reads = 0;
+        const art = { contentType: "image/png", body: BIG_ART };
+        await tv.page.route("**/art/movie%3Am0008.svg", async route => {
+            if (route.request().resourceType() === "fetch" && ++reads === 1) {
+                pending = route;
+                return;
+            }
+            await route.fulfill(art);
+        });
+        await tv.page.evaluate(() => window.browseHarness.useArtworkFetch());
+        await start(tv, new FakeHome(), true);
+        await tv.eventually(async () => pending !== undefined, "pending resize read");
+        assert.ok(pending);
+        await tv.page.evaluate(() => {
+            window.browseHarness.clearProfile();
+            // Wait for the old copy to finish encoding before the new session asks for the same URL.
+            const read = FileReader.prototype.readAsDataURL;
+            FileReader.prototype.readAsDataURL = function(blob) {
+                if (blob.type === "image/webp") {
+                    this.addEventListener("loadend", () => document.body.dataset.encoded = "true");
+                    FileReader.prototype.readAsDataURL = read;
+                }
+                read.call(this, blob);
+            };
+        });
+        await pending.fulfill(art);
+        await tv.page.locator('body[data-encoded="true"]').waitFor({ state: "attached" });
+        await tv.page.evaluate(async () => {
+            await window.browseHarness.selectProfile("p-owner");
+            window.browseHarness.mount();
+        });
+        await tv.page.locator('[data-focus="movie:m0008"] .browse-art-image[src^="data:image/webp"]').first().waitFor({ state: "attached" });
+        assert.equal(reads, 2, "a late copy cannot replace a fresh read");
+    } finally { await tv.page.context().close(); }
+});
+
 /** heroBackdrop with the artwork read and Performance Mode it consults, in one bundle so they share module state. */
 const heroBundle = build({
     stdin: { contents: 'export * from "./src/ui/heroBackdrop.ts"; export { useArtworkFetch } from "./src/ui/artworkFetch.ts";', resolveDir: new URL("../../", import.meta.url).pathname, loader: "ts" },
@@ -334,7 +374,12 @@ test("For You and library landings follow the mode and Browse appends one page w
                 await tv.jump(1000);
                 await afterPaint(tv);
                 assert.equal(await shown(tv, ".skyline-wash") > 0, !on, view);
-                if (on) assert.equal(await tv.page.locator(".skyline-marquee-art").count(), 0, view);
+                if (on) {
+                    assert.equal(await tv.page.locator(".skyline-marquee-art, .skyline-wash canvas").count(), 0, view);
+                } else {
+                    await tv.eventually(async () => await shown(tv, ".skyline-wash canvas") > 0
+                        && await shown(tv, ".skyline-marquee-art img[src]") > 0, `${view} draws its wash and artwork`);
+                }
             }
             await selectLibraryMode(tv, "Browse");
             const cards = tv.page.locator(".catalog-grid .browse-card");
