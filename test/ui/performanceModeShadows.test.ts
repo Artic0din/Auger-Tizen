@@ -106,7 +106,7 @@ test("Performance Mode keeps focus scale, spinners and player motion while stopp
                     <div class="skyline-selector"></div><div class="requests-loading-spinner"></div>
                     <div class="browse-nav"><button class="skyline-profile"></button></div>
                 </div>
-                <div class="signin"><div class="signin-shake"></div></div>
+                <div class="signin"><div class="signin-shake"></div><span class="marquee-spinner" id="signin-spinner"></span></div>
                 <div class="player"><div class="player-error"></div></div>`);
             document.querySelector<HTMLElement>(".browse-card")?.focus();
         });
@@ -118,6 +118,7 @@ test("Performance Mode keeps focus scale, spinners and player motion while stopp
                 animation: style(".skyline-selector").animationName,
                 shakes: Array.from(document.querySelectorAll(".signin-shake"), node => getComputedStyle(node).animationName),
                 spinner: style(".requests-loading-spinner").animationName,
+                signInSpinner: style("#signin-spinner").animationName,
                 player: style(".player-error").transitionDuration,
                 scale: new DOMMatrix(style(".browse-art").transform).a,
                 glow: style(".browse-card-title").textShadow,
@@ -129,9 +130,13 @@ test("Performance Mode keeps focus scale, spinners and player motion while stopp
         assert.notEqual(off.glow, "none");
         assert.deepEqual(off.shakes, ["signin-shake", "signin-shake"]);
         assert.deepEqual(await read(true), {
-            transition: "0s", animation: "none", shakes: ["none", "none"], spinner: "search-spin", player: "0.12s", scale: 1.05, glow: "none",
+            transition: "0s", animation: "none", shakes: ["none", "none"], spinner: "search-spin",
+            signInSpinner: "marquee-spin", player: "0.12s", scale: 1.05, glow: "none",
         });
         await tv.page.emulateMedia({ reducedMotion: "reduce" });
-        assert.equal((await read(false)).scale, 1);
+        const reduced = await read(false);
+        assert.equal(reduced.scale, 1);
+        assert.equal(reduced.signInSpinner, "none");
+        assert.equal((await read(true)).signInSpinner, "none");
     } finally { await tv.page.context().close(); }
 });
