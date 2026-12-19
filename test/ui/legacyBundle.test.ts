@@ -299,6 +299,17 @@ test("text keeps its gap in a box that only later becomes a row", async () => {
     } finally { await page.close(); }
 });
 
+test("a square cover is as tall as it is wide without aspect-ratio (below Chromium 88)", async () => {
+    const page = await openLowered(".cover { aspect-ratio: 1; width: 120px } .wide { width: 200px }", '<style>* { aspect-ratio: auto !important }</style><div class="cover"></div>');
+    const height = (): Promise<number> => page.evaluate(() => document.querySelector(".cover")!.getBoundingClientRect().height);
+    try {
+        assert.equal(await height(), 120);
+        await page.evaluate(() => { document.querySelector(".cover")!.classList.add("wide"); });
+        await afterFrames(page);
+        assert.equal(await height(), 200, "and follows its width");
+    } finally { await page.close(); }
+});
+
 test("moving focus on a full page looks again only at what changed", async () => {
     const page = await openLowered(".row { display: flex; gap: 20px } .end { margin-inline-start: auto } .bar:has(:focus) + .row .end { margin: 0 }",
         `<div><div class="bar"><button>1</button></div><div class="row"><i>3</i><i class="end">4</i></div></div>${'<div class="row"><button>1</button><i class="end">2</i></div>'.repeat(200)}`);

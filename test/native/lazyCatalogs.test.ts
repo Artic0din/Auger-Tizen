@@ -53,6 +53,12 @@ test("the packaging script wraps a catalog so a classic script registers it unde
     assert.deepEqual(JSON.parse(JSON.stringify(page.siloCatalogs)), { "pt-BR": { "a.b": "Olá \"{nome}\"" } });
 });
 
+test("a language file registers on a TV without globalThis (Chromium 63)", () => {
+    const page: { siloCatalogs?: Record<string, Record<string, string>> } = {};
+    runInNewContext(`(function (globalThis) { ${catalogScript("de", { "a.b": "Hallo" })} })();`, page);
+    assert.equal(page.siloCatalogs?.["de"]?.["a.b"], "Hallo");
+});
+
 test("a language file is plain ES5, so the oldest supported TV can read it", () => {
     for (const tag of packagedLanguages()) parse(readFileSync(new URL(`catalog/${tag}.js`, PACKAGED), "utf8"), { ecmaVersion: 5, sourceType: "script" });
 });
