@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { parse } from "acorn";
 import english from "../../src/i18n/catalog/en.json" with { type: "json" };
 import { SHIPPED_LANGUAGES, setAppLanguage } from "../../src/i18n/language.ts";
 import { loadCatalog } from "../../src/i18n/load.ts";
@@ -52,6 +53,16 @@ test("the packaging script wraps a catalog so a classic script registers it unde
     assert.deepEqual(JSON.parse(JSON.stringify(page.siloCatalogs)), { "pt-BR": { "a.b": "Olá \"{nome}\"" } });
 });
 
+test("a language file registers on a TV without globalThis (Chromium 63)", () => {
+    const page: { siloCatalogs?: Record<string, Record<string, string>> } = {};
+    runInNewContext(`(function (globalThis) { ${catalogScript("de", { "a.b": "Hallo" })} })();`, page);
+    assert.equal(page.siloCatalogs?.["de"]?.["a.b"], "Hallo");
+});
+
+test("a language file is plain ES5, so the oldest supported TV can read it", () => {
+    for (const tag of packagedLanguages()) parse(readFileSync(new URL(`catalog/${tag}.js`, PACKAGED), "utf8"), { ecmaVersion: 5, sourceType: "script" });
+});
+
 test("every shipped language is its own packaged file holding exactly its vendored text", () => {
     const others = SHIPPED_LANGUAGES.filter(tag => tag !== "en");
     assert.deepEqual(packagedLanguages(), others);
@@ -59,11 +70,13 @@ test("every shipped language is its own packaged file holding exactly its vendor
     for (const tag of others) assert.deepEqual(packagedCatalog(tag), sourceFile(tag), `${tag} packaged as vendored`);
 });
 
-test("main.js carries English only: no other language's text is in the script", () => {
-    const main = readFileSync(new URL("js/main.js", PACKAGED), "utf8");
-    assert.ok(main.includes(english["settings.title"]), "English is bundled");
-    for (const [tag, text] of [["de", "Einstellungen"], ["fr", "Paramètres"], ["ja", "設定"], ["ru", "Настройки"]] as const) {
-        assert.equal(sourceFile(tag)["settings.title"], text, `${tag} fixture`);
-        assert.equal(main.includes(`"${text}"`), false, `${tag} text is not in main.js`);
+test("both bundles carry English only: no other language's text is in either script", () => {
+    for (const bundle of ["main.js", "main-legacy.js"]) {
+        const main = readFileSync(new URL(`js/${bundle}`, PACKAGED), "utf8");
+        assert.ok(main.includes(english["settings.title"]), `English is in ${bundle}`);
+        for (const [tag, text] of [["de", "Einstellungen"], ["fr", "Paramètres"], ["ja", "設定"], ["ru", "Настройки"]] as const) {
+            assert.equal(sourceFile(tag)["settings.title"], text, `${tag} fixture`);
+            assert.equal(main.includes(`"${text}"`), false, `${tag} text is not in ${bundle}`);
+        }
     }
 });

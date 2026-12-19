@@ -9,7 +9,7 @@ const VENDORED = new URL("../src/i18n/catalog/", import.meta.url);
 
 /** `src/i18n/load.ts` reads `siloCatalogs[tag]` the moment the script has run. */
 export function catalogScript(tag: string, catalog: Readonly<Record<string, string>>): string {
-    return `(globalThis.siloCatalogs ??= {})[${JSON.stringify(tag)}] = ${JSON.stringify(catalog)};\n`;
+    return `(function(g){(g.siloCatalogs||(g.siloCatalogs={}))[${JSON.stringify(tag)}]=${JSON.stringify(catalog)};})(typeof globalThis!=="undefined"?globalThis:this);\n`;
 }
 
 /** The vendored languages other than English, sorted by tag: the order Apple lists them in. */

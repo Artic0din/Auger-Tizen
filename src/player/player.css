@@ -255,10 +255,6 @@
 }
 
 .player-overlay {
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    gap: 12px;
     /* Same-state Apple measurement at 1920x1080 takes precedence over source insets. */
     padding: 0 160px 107px;
 }

@@ -333,8 +333,9 @@
 .browse.search-scene { padding: 60px 76px; overflow-y: auto; scroll-padding-bottom: 103px; font-weight: 400; }
 .search-scene * { font-family: inherit; font-weight: inherit; }
 .search-scene > .browse-title, .search-scene > .browse-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.search-scene .search-field { display: flex; align-items: center; gap: 40px; height: 70px; padding: 0 28px; }
-.search-scene .search-field-icon { flex: 0 0 56px; height: 56px; color: #888; }
+.search-scene .search-field { display: flex; align-items: center; height: 70px; padding: 0 28px; }
+/* The icon holds the space: the field beside it takes its direction from what is typed, so a margin of its own could land on the far side. */
+.search-scene .search-field-icon { flex: 0 0 56px; height: 56px; margin-inline-end: 40px; color: #888; }
 .search-scene .search-field-icon svg { display: block; width: 100%; height: 100%; }
 .search-scene .search-field .browse-input { width: 100%; height: 70px; margin: 0; padding: 0; scroll-margin-top: 60px; border: 0; border-radius: 0; font-size: 56px; font-weight: 600; line-height: 67px; background: transparent; color: #888; appearance: none; }
 .search-scene .search-field .browse-input:focus { outline: none; box-shadow: none; }
@@ -1268,10 +1269,10 @@ svg.library-empty-icon { width: auto; }
 .card-watch-status-played { box-shadow: inset 0 0 0 1px rgba(255,255,255,.35); }
 .card-watch-status svg { display: block; flex: none; fill: none; stroke: #fff; stroke-width: 3.25px; stroke-linecap: round; stroke-linejoin: round; }
 .card-overlays { position: absolute; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none; direction: ltr; }
-.card-overlay-stack { position: absolute; display: flex; flex-direction: column; }
+.card-overlay-stack { position: absolute; display: flex; flex-direction: column; gap: var(--card-overlay-gap); }
 /* A side rail is centred on its edge. */
 .card-overlay-left-edge, .card-overlay-right-edge { top: 50%; transform: translateY(-50%); }
-.card-overlay-row { display: flex; flex-wrap: wrap; align-items: flex-end; }
+.card-overlay-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--card-overlay-gap) var(--card-overlay-edge-gap); }
 .card-overlay-trailing { margin-left: auto; }
 .card-overlay { position: relative; box-sizing: border-box; display: inline-flex; align-items: center; flex: none; min-width: 0; max-width: 100%; text-transform: uppercase; white-space: nowrap; }
 /* strokeBorder inside the badge; a rail tab's stroke runs past the card edge and is clipped there, so it is open on that side. */
@@ -1614,7 +1615,7 @@ html[data-performance-mode] .skyline-title { text-shadow: none; }
 .details-loading-label { font-size: calc(12px * var(--silo-sf-cap-scale)); font-weight: 700; line-height: 14.13px; letter-spacing: 1.6px; color: rgba(255,255,255,.42); }
 .details-loading-actions { display: flex; gap: 14px; margin-top: 6px; }
 .details-loading-rail { display: flex; flex-direction: column; gap: 14px; margin-inline-start: 12px; overflow: hidden; }
-.details-loading-cards { display: flex; }
+.details-loading-cards { display: flex; gap: var(--details-loading-gap); }
 .details-episodes .skyline-progress { bottom: 8px; left: 10px; right: 10px; height: 4px; border-radius: 999px; background: rgba(0,0,0,.55); box-shadow: 0 0 0 1px rgba(0,0,0,.35), 0 1px 3px rgba(0,0,0,.45); }
 .details-episodes .skyline-progress-fill { border-radius: 999px; background: var(--silo-text); box-sizing: border-box; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,.4); }
 .browse:has(.details-hero) > .browse-row:has(+ .browse-section-title) { margin-bottom: 35px; }

@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
+import { parse } from "acorn";
 
 const EXPECTED_PRIVILEGES = [
     "http://developer.samsung.com/privilege/productinfo",
@@ -14,9 +16,11 @@ const EXPECTED_PRIVILEGES = [
 ];
 const TMDB_LOGO_SHA256 = "8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c";
 
-test("the packaged app requires Tizen 8.0", () => {
+const staged = (path: string): string => readFileSync(new URL(`../../dist/wgt/${path}`, import.meta.url), "utf8");
+
+test("the packaged app installs on Tizen 5.0 and later", () => {
     const config = readFileSync(new URL("../../dist/wgt/config.xml", import.meta.url), "utf8");
-    assert.match(config, /<tizen:application\b[^>]*\brequired_version="8\.0"/);
+    assert.match(config, /<tizen:application\b[^>]*\brequired_version="5\.0"/);
 });
 
 test("the package requests only the three allowed privileges and enables hardware keys", () => {
@@ -33,14 +37,56 @@ test("the package requests only the three allowed privileges and enables hardwar
     }
 });
 
-test("index.html loads Samsung webapis before the app bundle", () => {
+test("index.html loads Samsung webapis, then the loader that picks a bundle", () => {
     for (const rel of ["../../app/index.html", "../../dist/wgt/index.html"]) {
         const html = readFileSync(new URL(rel, import.meta.url), "utf8");
         const webapisIndex = html.indexOf('<script src="$WEBAPIS/webapis/webapis.js"></script>');
-        const bundleIndex = html.indexOf('<script src="js/main.js"></script>');
+        const bootIndex = html.indexOf('<script src="boot.js"></script>');
         assert.ok(webapisIndex >= 0, `${rel} loads $WEBAPIS/webapis/webapis.js`);
-        assert.ok(bundleIndex > webapisIndex, `${rel} loads js/main.js after webapis.js`);
+        assert.ok(bootIndex > webapisIndex, `${rel} loads boot.js after webapis.js`);
+        assert.doesNotMatch(html, /js\/main/, `${rel} leaves the bundle to boot.js`);
     }
+});
+
+/** What boot.js adds to the page on an engine with these features. */
+function booted(engine: { readonly hasOwn: boolean; readonly abortSignal: boolean; readonly has: boolean }): string[] {
+    const written: string[] = [];
+    runInNewContext(staged("boot.js"), {
+        Object: engine.hasOwn ? { hasOwn: () => true } : {},
+        ...(engine.abortSignal ? { AbortSignal: { prototype: { throwIfAborted: () => undefined } } } : {}),
+        CSS: { supports: (query: string) => engine.has && query === "selector(:has(*))" },
+        document: { write: (html: string) => written.push(html) },
+    });
+    return Array.from(written.join("").matchAll(/(?:href|src)="([^"]+)"/g), match => match[1] ?? "");
+}
+
+test("boot.js is ES5 and gives a Tizen 8.0 engine its own bundle and any older one the lowered bundle", () => {
+    parse(staged("boot.js"), { ecmaVersion: 5, sourceType: "script" });
+    const lowered = ["js/main-legacy.css", "js/legacy-dom.js", "js/main-legacy.js"];
+    assert.deepEqual(booted({ hasOwn: true, abortSignal: true, has: true }), ["js/main.css", "js/main.js"]);
+    assert.deepEqual(booted({ hasOwn: true, abortSignal: false, has: false }), lowered, "Tizen 7.0, Chromium 94");
+    assert.deepEqual(booted({ hasOwn: false, abortSignal: false, has: false }), lowered, "Tizen 5.0, Chromium 63");
+});
+
+test("the Tizen 8.0 bundle carries none of the older TVs' code and keeps its own CSS", () => {
+    const script = staged("js/main.js"), css = staged("js/main.css");
+    // Text only the code of core-js, abortcontroller-polyfill and FormatJS holds: Acknowledgements names all three on every TV.
+    for (const polyfill of ["__core-js_shared__", "signal is aborted without reason", "initializedLocale"]) {
+        assert.equal(staged("js/main-legacy.js").includes(polyfill), true, `${polyfill} still marks the polyfill`);
+        assert.equal(script.includes(polyfill), false, polyfill);
+    }
+    assert.match(css, /:has\(/);
+    assert.match(css, /[^-]gap:/);
+    assert.doesNotMatch(css, /--tz-/);
+});
+
+test("the lowered bundle holds no syntax, selector, gap, logical property or container unit Chromium 63 cannot read", () => {
+    const script = staged("js/main-legacy.js"), css = staged("js/main-legacy.css");
+    parse(script, { ecmaVersion: 2018, sourceType: "script" });
+    assert.doesNotMatch(script, /\\[pP]\{/);
+    assert.doesNotMatch(css, /:(?:has|is|where)\(|[^-]gap:|(?:margin|padding|border|inset)-(?:inline|block)|\bmax\(|\dcq/);
+    assert.match(css, /@supports not \(appearance: none\)/);
+    parse(staged("js/legacy-dom.js"), { ecmaVersion: 5, sourceType: "script" });
 });
 
 test("the WGT stage ships the unmodified TMDB logo asset", () => {
@@ -83,9 +129,9 @@ test("build stamps staged config.xml and APP_VERSION from an exact release tag w
     try {
         cpSync(join(repoRoot, "app"), join(workDir, "app"), { recursive: true });
         mkdirSync(join(workDir, "scripts"), { recursive: true });
-        cpSync(join(repoRoot, "scripts", "build.mjs"), join(workDir, "scripts", "build.mjs"));
-        cpSync(join(repoRoot, "scripts", "catalog-files.ts"), join(workDir, "scripts", "catalog-files.ts"));
-        cpSync(join(repoRoot, "scripts", "check-cycles.mjs"), join(workDir, "scripts", "check-cycles.mjs"));
+        for (const script of ["build.mjs", "catalog-files.ts", "check-cycles.mjs", "lower-css.ts", "lower-font.ts", "lower-regex.ts"]) {
+            cpSync(join(repoRoot, "scripts", script), join(workDir, "scripts", script));
+        }
         symlinkSync(join(repoRoot, "src"), join(workDir, "src"));
         symlinkSync(nodeModulesDir, join(workDir, "node_modules"));
         const buildScript = join(workDir, "scripts", "build.mjs");
@@ -123,7 +169,9 @@ test("build stamps staged config.xml and APP_VERSION from an exact release tag w
         assert.match(stagedConfig, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
         assert.match(stagedConfig, /<widget\b[^>]*\bversion="0\.10\.0"/);
         assert.match(readFileSync(join(workDir, "app", "config.xml"), "utf8"), /<widget\b[^>]*\bversion="0\.0\.1"/);
-        assert.match(readFileSync(join(workDir, "dist", "wgt", "js", "main.js"), "utf8"), /"0\.10\.0"/);
+        for (const bundle of ["main.js", "main-legacy.js"]) {
+            assert.match(readFileSync(join(workDir, "dist", "wgt", "js", bundle), "utf8"), /"0\.10\.0"/, bundle);
+        }
 
         const sourceConfig = readFileSync(join(workDir, "app", "config.xml"), "utf8");
         writeFileSync(

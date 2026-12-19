@@ -341,7 +341,7 @@ export function overlayLayer(card: Card, prefs: CardOverlayPrefs, variant: "post
     layer.setAttribute("aria-hidden", "true");
     const stack = (name: string, badges: readonly Resolved[], align: "flex-start" | "flex-end" | "stretch", rail?: Rail): HTMLElement => {
         const node = el("span", `card-overlay-stack card-overlay-${name}`);
-        node.style.gap = px(preset.gap);
+        node.style.setProperty("--card-overlay-gap", px(preset.gap));
         node.style.alignItems = align;
         for (const badge of badges) node.appendChild(badgeNode(badge, preset, scale, px, rail));
         return layer.appendChild(node);
@@ -378,8 +378,7 @@ export function overlayLayer(card: Card, prefs: CardOverlayPrefs, variant: "post
         node.style.bottom = bottom;
         for (let level = 0; level < levels; level += 1) {
             const row = node.appendChild(el("span", "card-overlay-row"));
-            row.style.columnGap = px(EDGE_GAP);
-            row.style.rowGap = px(preset.gap);
+            row.style.setProperty("--card-overlay-edge-gap", px(EDGE_GAP));
             const leading = left[left.length - levels + level];
             const trailing = right[right.length - levels + level];
             if (leading !== undefined) row.appendChild(badgeNode(leading, preset, scale, px));

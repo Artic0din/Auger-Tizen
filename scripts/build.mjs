@@ -1,5 +1,5 @@
-// Stage the Tizen web app in dist/wgt: static files from app/ plus one
-// classic-script bundle of src/main.ts for Tizen 8.0's Chromium 108 engine.
+// Stage the Tizen web app in dist/wgt: static files from app/ plus two classic-script bundles, of which app/boot.js
+// loads one: src/main.ts for Tizen 8.0's Chromium 108, and src/mainLegacy.ts lowered for Tizen 5.0's Chromium 63.
 import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import { cpSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -7,6 +7,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeCatalogFiles } from "./catalog-files.ts";
 import { checkCycles } from "./check-cycles.mjs";
+import { lowerCss } from "./lower-css.ts";
+import { lowerFont } from "./lower-font.ts";
+import { lowerRegex } from "./lower-regex.ts";
 
 const DEFAULT_VERSION = "0.0.1";
 const WIDGET_VERSION = /(<widget\b[^>]*\bversion=")([^"]+)(")/;
@@ -54,21 +57,28 @@ if (version !== configVersion) {
     writeFileSync(join(stageDir, "config.xml"), config.replace(WIDGET_VERSION, `$1${version}$3`));
 }
 
-const result = await build({
+const bundle = (entry, outfile, target) => build({
     absWorkingDir: root,
-    entryPoints: [join(root, "src", "main.ts")],
-    outfile: join(stageDir, "js", "main.js"),
+    entryPoints: [join(root, "src", entry)],
+    outfile: join(stageDir, "js", outfile),
     bundle: true,
     format: "iife",
-    target: "chrome108",
+    target,
     // app/fonts is copied beside js/; the stylesheet's relative URL must stay as written.
     external: ["../fonts/*"],
     define: { APP_VERSION: JSON.stringify(version) },
     metafile: true,
     logLevel: "info"
 });
+const [result] = await Promise.all([
+    bundle("main.ts", "main.js", "chrome108"),
+    bundle("mainLegacy.ts", "main-legacy.js", "chrome63"),
+]);
+lowerRegex(join(stageDir, "js", "main-legacy.js"));
+lowerCss(join(stageDir, "js", "main-legacy.css"), join(stageDir, "js", "legacy-dom.js"));
+lowerFont(join(stageDir, "fonts", "InterVariable.woff2"), join(stageDir, "fonts", "InterVariable-legacy.woff2"));
 
 checkCycles(result.metafile, undefined, { rootDir: root, srcDir: realpathSync(join(root, "src")) });
 
-// English is in main.js; every other language is its own file, loaded when it is the language shown.
+// English is in both bundles; every other language is its own file, loaded when it is the language shown.
 writeCatalogFiles(join(stageDir, "catalog"));

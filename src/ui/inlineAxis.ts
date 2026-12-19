@@ -16,3 +16,10 @@ export function startsAtOrPast(rect: { readonly left: number; readonly right: nu
 export function startOffset(origin: { readonly left: number; readonly right: number }, target: { readonly left: number; readonly right: number }, rightToLeft: boolean): number {
     return Math.max(0, rightToLeft ? origin.right - target.right : target.left - origin.left);
 }
+
+/** Remembers where everything around `element` is scrolled to, and returns what puts it back. The same numbers go back, so direction does not matter. */
+export function holdScroll(element: Element): () => void {
+    const places: (readonly [Element, number, number])[] = [];
+    for (let node = element.parentElement; node !== null; node = node.parentElement) places.push([node, node.scrollLeft, node.scrollTop]);
+    return () => { for (const [node, left, top] of places) { node.scrollLeft = left; node.scrollTop = top; } };
+}

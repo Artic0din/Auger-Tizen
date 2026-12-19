@@ -5,6 +5,7 @@ import { ApiError } from "../../src/api/errors.ts";
 import { NativeHttp, SubtitleTruncated } from "../../src/api/http.ts";
 import { operations } from "../../src/api/operations.ts";
 import { isPermittedUrl, parseServerUrl, plainHttpFallbacks } from "../../src/api/serverUrl.ts";
+import { installBodyAbortShim } from "../../src/compat/tizen5.ts";
 import { deviceHeaders } from "../../src/session/deviceIdentity.ts";
 import { ManualClock } from "./support/clock.ts";
 import { FakeSilo, fixture } from "./support/fakeSilo.ts";
@@ -295,6 +296,65 @@ test("leaving, the size limit and a refused answer are not cuts", async () => {
     assert.ok(!((await big) instanceof SubtitleTruncated));
     const refused = new NativeHttp(http.base, device, async () => new Response("", { status: 502 }), clock).subtitleText(`${http.base.baseUrl}/api/v2/stream/s/subtitles/9.vtt`, new AbortController().signal).then(() => undefined, (error: unknown) => error);
     assert.ok(!((await refused) instanceof SubtitleTruncated));
+});
+
+/** The Tizen 5.0 bundle's fetch: an abort does not reach the stream once headers arrive, so the compat layer has to end it. */
+function tizen5Stream(head: string): { fetch: (url: string, init: RequestInit) => Promise<Response>; cancelled: () => boolean } {
+    let cancelled = false;
+    const scope: { fetch: typeof fetch } = {
+        fetch: async () => new Response(new ReadableStream<Uint8Array>({
+            start(controller) { controller.enqueue(new TextEncoder().encode(head)); },
+            cancel() { cancelled = true; },
+        }), { status: 200 }),
+    };
+    installBodyAbortShim(scope);
+    return { fetch: scope.fetch, cancelled: () => cancelled };
+}
+
+test("leaving a stalled playlist check ends it on Tizen 5.0", async () => {
+    const { clock, http } = setup();
+    const stalled = tizen5Stream("#EXTM3U\n");
+    const leave = new AbortController();
+    const pending = new NativeHttp(http.base, device, stalled.fetch, clock).playlistHeads(`${http.base.baseUrl}/api/v2/stream/s?st=1`, leave.signal).then(() => undefined, (error: unknown) => error);
+    await clock.advance(10);
+    leave.abort();
+    assert.ok(await pending instanceof Error, "a half-read playlist is unknown, not a verdict");
+    assert.equal(stalled.cancelled(), true);
+});
+
+test("a stalled playlist check gives up after 5 s on Tizen 5.0", async () => {
+    const { clock, http } = setup();
+    const stalled = tizen5Stream("#EXTM3U\n");
+    let settled = false;
+    const pending = new NativeHttp(http.base, device, stalled.fetch, clock).playlistHeads(`${http.base.baseUrl}/api/v2/stream/s?st=1`, new AbortController().signal).then(() => undefined, (error: unknown) => error).finally(() => { settled = true; });
+    await clock.advance(4999);
+    assert.equal(settled, false);
+    await clock.advance(1);
+    assert.ok(await pending instanceof Error);
+    assert.equal(stalled.cancelled(), true);
+});
+
+test("leaving a subtitle ends its download on Tizen 5.0", async () => {
+    const { clock, http } = setup();
+    const stalled = tizen5Stream("WEBVTT\n\n");
+    const leave = new AbortController();
+    const pending = new NativeHttp(http.base, device, stalled.fetch, clock).subtitleText(`${http.base.baseUrl}/api/v2/stream/s/subtitles/9.vtt`, leave.signal).then(() => undefined, (error: unknown) => error);
+    await clock.advance(10);
+    leave.abort();
+    const failure = await pending;
+    assert.ok(failure instanceof Error && failure.name === "AbortError");
+    assert.equal(stalled.cancelled(), true);
+});
+
+test("a quiet subtitle download counts as cut after 60 s on Tizen 5.0", async () => {
+    const { clock, http } = setup();
+    const stalled = tizen5Stream("WEBVTT\n\n");
+    const pending = new NativeHttp(http.base, device, stalled.fetch, clock).subtitleText(`${http.base.baseUrl}/api/v2/stream/s/subtitles/9.vtt`, new AbortController().signal).then(() => undefined, (error: unknown) => error);
+    await clock.advance(60000);
+    const failure = await pending;
+    assert.ok(failure instanceof SubtitleTruncated);
+    assert.equal(failure.text, "WEBVTT\n\n");
+    assert.equal(stalled.cancelled(), true);
 });
 
 test("a playlist check reads only the head, stays on permitted origins and sends no headers (#650)", async () => {

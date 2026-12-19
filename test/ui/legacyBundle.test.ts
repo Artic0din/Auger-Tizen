@@ -1,0 +1,459 @@
+// The built package on a TV older than Tizen 8.0: which bundle it loads, that the app works on it, and that it looks the same.
+// Desktop Chromium runs both bundles here; what an old engine is missing is taken away first. It is not a Samsung TV.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { after, before, test } from "node:test";
+import type { Browser, Page } from "playwright";
+import { lowerCssSource } from "../../scripts/lower-css.ts";
+import { APP_LANGUAGE_KEY, CARD_PRESENTATION_KEY } from "../../src/contracts/v2/settings.ts";
+import { registerSourceCatalogs } from "../native/support/catalogs.ts";
+import { FakeCatalog } from "../native/support/fakeCatalog.ts";
+import { FakePlayback } from "../native/support/fakePlayback.ts";
+import { FakeSettings } from "../native/support/fakeSettings.ts";
+import { afterPaint, homeDetailsRead, launchBrowser, openTv, type Tv } from "./support/tv.ts";
+
+registerSourceCatalogs();
+
+const BACK = 10009, KEYBOARD_DONE = 65376, LEFT = 37, RIGHT = 39;
+const PACKAGE = new URL("../../dist/wgt/", import.meta.url);
+const MODERN = ["boot.js", "js/main.css", "js/main.js"];
+const LEGACY = ["boot.js", "js/legacy-dom.js", "js/main-legacy.css", "js/main-legacy.js"];
+
+let browser: Browser;
+before(async () => { browser = await launchBrowser(); });
+after(async () => { await browser.close(); });
+
+/** Takes away what Chromium 63 does not have, before any of the package runs. */
+async function ageEngine(page: Page): Promise<void> {
+    await page.addInitScript(() => {
+        const drop = (from: object, ...names: string[]): void => { for (const name of names) Reflect.deleteProperty(from, name); };
+        drop(Object, "hasOwn", "fromEntries");
+        drop(Array.prototype, "at", "flat", "flatMap", "findLast", "findLastIndex");
+        drop(String.prototype, "at", "replaceAll", "matchAll");
+        drop(Promise, "allSettled", "any");
+        drop(Element.prototype, "replaceChildren", "toggleAttribute");
+        drop(HTMLImageElement.prototype, "decode");
+        drop(window, "ResizeObserver", "AbortController", "AbortSignal", "queueMicrotask", "structuredClone", "OffscreenCanvas");
+        drop(Request.prototype, "signal");
+        const supports = CSS.supports.bind(CSS);
+        CSS.supports = (...query: [string] | [string, string]) => !String(query[0]).startsWith("selector(") && (supports as (...each: string[]) => boolean)(...query);
+        // Before Chromium 86 a right-to-left row counts from its far end down to 0.
+        const scroll = Object.getOwnPropertyDescriptor(Element.prototype, "scrollLeft")!;
+        const past = (node: Element): number => getComputedStyle(node).direction === "rtl" ? node.scrollWidth - node.clientWidth : 0;
+        Object.defineProperty(Element.prototype, "scrollLeft", { configurable: true, get(this: Element) { return scroll.get!.call(this) as number + past(this); }, set(this: Element, left: number) { scroll.set!.call(this, left - past(this)); } });
+        // Chromium 63 ignores the two styles and prints its default numeric date.
+        const Native = Intl.DateTimeFormat;
+        Object.defineProperty(Intl, "DateTimeFormat", { configurable: true, writable: true, value: new Proxy(Native, {
+            construct: (target, [tag, options]: [string | undefined, Intl.DateTimeFormatOptions | undefined]) => {
+                const { dateStyle: _date, timeStyle: _time, ...rest } = options ?? {};
+                return new target(tag, rest);
+            },
+        }) });
+    });
+}
+
+async function afterFrames(page: Page): Promise<void> {
+    await page.evaluate(() => new Promise<void>(done => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => done())), 0)));
+}
+
+async function openPackage(prepare?: (page: Page) => Promise<void>): Promise<{ tv: Tv; violations: string[] }> {
+    const violations: string[] = [];
+    const tv = await openTv(browser, { packaged: true, prepare: async page => {
+        await page.exposeFunction("reportViolation", (what: string) => { violations.push(what); });
+        await page.addInitScript(() => {
+            document.addEventListener("securitypolicyviolation", event => {
+                (window as unknown as { reportViolation(what: string): void }).reportViolation(`${event.effectiveDirective} ${event.blockedURI}`);
+            });
+        });
+        await prepare?.(page);
+    } });
+    const catalog = new FakeCatalog(), playback = new FakePlayback(tv.fake);
+    for (const id of ["movie:m0001", "movie:k1"]) { catalog.fileIds.set(id, "42"); playback.items.set(id, ["42"]); }
+    tv.fake.catalog = catalog;
+    return { tv, violations };
+}
+
+async function signIn(tv: Tv): Promise<void> {
+    await tv.page.fill("#signin-address", "silo.example.test");
+    await tv.page.getByRole("button", { name: "Connect", exact: true }).click();
+    await tv.page.locator('[data-screen="code"]').waitFor();
+    tv.fake.approve([...tv.fake.devices.keys()].pop() ?? "");
+    await tv.jump(5000);
+    await tv.page.locator('[data-screen="approved"], [data-screen="notice"], [data-screen="profiles"]').first().waitFor();
+    if (await tv.screen() === "approved") await tv.jump(1000);
+    await tv.page.locator('[data-screen="notice"], [data-screen="profiles"]').first().waitFor();
+    if (await tv.screen() === "notice") await tv.page.getByRole("button", { name: "Continue", exact: true }).click();
+    await tv.page.locator('[data-focus="profile:p-owner"]').click();
+    await tv.page.locator('[data-focus="ask-every-launch"]').click();
+    await tv.page.locator('[data-view="home"] [data-focus="movie:m0001"]').first().waitFor();
+    await homeDetailsRead(tv);
+}
+
+const bundleReads = (tv: Tv): string[] => tv.packageReads.filter(path => path === "boot.js" || path.startsWith("js/")).sort();
+
+async function openDetails(tv: Tv): Promise<void> {
+    await tv.page.locator('.browse-card:not(.skyline-continue)[data-focus="movie:m0001"]').first().click();
+    await tv.page.locator('[data-focus="play"]').waitFor();
+}
+
+async function play(tv: Tv): Promise<void> {
+    await tv.page.locator('[data-focus="play"]').click();
+    await tv.eventually(() => tv.page.evaluate(() => window.webapis.avplay.pendingPrepares > 0), "AVPlay preparation");
+    await tv.page.evaluate(() => {
+        const { avplay } = window.webapis;
+        avplay.finishPrepare();
+        if (avplay.calls[avplay.calls.length - 1]?.startsWith("seekTo") === true) avplay.finishSeek();
+    });
+    await tv.eventually(() => tv.page.evaluate(() => window.webapis.avplay.state === "PLAYING"), "playback");
+    await tv.page.locator(".player-overlay .player-bar").waitFor();
+}
+
+async function openSettings(tv: Tv): Promise<void> {
+    await tv.page.locator('[data-focus="profiles"]').click();
+    await tv.page.locator('[data-focus="settings"]').click();
+    await tv.page.locator(".settings-controls .browse-button").first().waitFor();
+}
+
+test("a Tizen 8.0 TV loads only the bundle made for it", async () => {
+    const { tv, violations } = await openPackage();
+    try {
+        await signIn(tv);
+        assert.deepEqual(bundleReads(tv), MODERN);
+        assert.equal(await tv.page.locator('[class*="tz-"]').count(), 0, "none of the older TVs' marks");
+        assert.deepEqual(violations, []);
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
+test("an older TV loads only the lowered bundle and signs in, opens Details and Settings, and plays", async () => {
+    const { tv, violations } = await openPackage(ageEngine);
+    try {
+        await signIn(tv);
+        assert.deepEqual(bundleReads(tv), LEGACY);
+        assert.equal(await tv.page.evaluate(async () => {
+            const abort = new AbortController();
+            const answer = await window.fetch("index.html", { signal: abort.signal });
+            abort.abort();
+            return answer.text().then(() => "read", () => "ended");
+        }), "ended", "a request can still time out once its headers are here");
+        assert.equal(await tv.page.evaluate(() => new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" }).format(0)), "Jan 1, 1970");
+        assert.deepEqual(await tv.page.evaluate(async () => {
+            const canvas = new OffscreenCanvas(4, 3);
+            canvas.getContext("2d")!.fillRect(0, 0, 4, 3);
+            return [canvas.width, canvas.height, (await canvas.convertToBlob({ type: "image/webp", quality: 0.9 })).type];
+        }), [4, 3, "image/webp"], "Performance Mode can shrink artwork");
+        await openDetails(tv);
+        assert.notEqual(await tv.page.locator('[class*="tz-has-"]').count(), 0, "the page script stands in for :has()");
+        await play(tv);
+        await tv.remote(BACK);
+        await tv.remote(BACK);
+        await tv.page.locator('[data-focus="play"]').waitFor();
+        await tv.remote(BACK);
+        await tv.page.locator('[data-view="home"]').waitFor();
+        await openSettings(tv);
+        await afterPaint(tv);
+        assert.equal(await tv.page.evaluate(() => {
+            const button = document.querySelector<HTMLElement>(".settings-signout");
+            if (button === null) throw new Error("no Sign Out");
+            const fresh = button.cloneNode(true) as HTMLElement;
+            fresh.querySelector(".tz-bt")?.classList.remove("tz-bt");
+            button.replaceWith(fresh);
+            // The page script acts at once when nothing has changed for a while.
+            const now = Date.now;
+            Date.now = () => now() + 1000;
+            fresh.focus();
+            Date.now = now;
+            return Promise.resolve().then(() => fresh.querySelectorAll(".tz-bt").length);
+        }), 1, "text keeps its gap when focus moves in the same turn as the render");
+        assert.deepEqual(violations, []);
+        assert.deepEqual(tv.console, []);
+    } finally { await tv.page.context().close(); }
+});
+
+test("an older TV keeps a right-to-left row's focused card where Tizen 8.0 puts it", async () => {
+    const walk = async (prepare?: (page: Page) => Promise<void>): Promise<unknown[]> => {
+        const { tv } = await openPackage(prepare);
+        try {
+            const settings = new FakeSettings(tv.fake);
+            settings.revision = 28;
+            settings.profile().set(APP_LANGUAGE_KEY, "ar");
+            await tv.page.emulateMedia({ reducedMotion: "reduce" });
+            await signIn(tv);
+            const row = tv.page.locator(".browse-row", { has: tv.page.locator(".browse-card:nth-child(10)") }).first();
+            await row.locator(".browse-card").first().focus();
+            const seen: unknown[] = [];
+            for (const key of [...Array<number>(9).fill(LEFT), ...Array<number>(8).fill(RIGHT)]) {
+                await tv.remote(key);
+                await afterPaint(tv);
+                seen.push(await tv.page.evaluate(() => {
+                    const card = document.activeElement!, box = card.getBoundingClientRect();
+                    return [card.getAttribute("data-focus"), getComputedStyle(card).direction, Math.round(box.left), box.left >= 0 && box.right <= innerWidth];
+                }));
+            }
+            return seen;
+        } finally { await tv.page.context().close(); }
+    };
+    const modern = await walk(), older = await walk(ageEngine);
+    assert.ok(modern.every(seen => Array.isArray(seen) && seen[1] === "rtl" && seen[3] === true), "the walk stays on screen");
+    assert.deepEqual(older, modern);
+});
+
+test("a held button gives way on an older TV as it does on Tizen 8.0", async () => {
+    const page = await browser.newPage();
+    try {
+        const sizes = async (bundle: string): Promise<Record<string, number[]>> => {
+            await page.setContent(`<style>${readFileSync(new URL(`js/${bundle}.css`, PACKAGE), "utf8")}\n* { transition: none !important } button { width: 400px !important }</style><div class="browse"><div class="details-editorial"><button class="browse-button details-play">Play</button></div><div class="requests-detail-actions"><button class="browse-button">Request</button></div></div><div class="player-error-wall"><div class="player-error-actions"><button class="player-button">Retry</button></div></div>`);
+            return page.evaluate(() => Object.fromEntries([...document.querySelectorAll("button")].map(button => {
+                const size = (): number => Math.round(button.getBoundingClientRect().width / button.offsetWidth * 1e4) / 1e4;
+                button.focus();
+                const focused = size();
+                button.dataset.pressed = "";
+                const held = size();
+                return [button.textContent, [focused, held]];
+            })));
+        };
+        assert.deepEqual(await sizes("main"), { Play: [1.025, 1.0045], Request: [1.025, 1.0045], Retry: [1.06, 1.0388] });
+        assert.deepEqual(await sizes("main-legacy"), await sizes("main"));
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        assert.deepEqual((await sizes("main")).Retry, [1, 0.98]);
+        assert.deepEqual(await sizes("main-legacy"), await sizes("main"), "with Reduce Motion");
+    } finally { await page.close(); }
+});
+
+test("an older TV draws the focus ring on the same cards as Tizen 8.0", async () => {
+    const page = await browser.newPage();
+    try {
+        const rings = async (bundle: string): Promise<Record<string, string>> => {
+            const css = readFileSync(new URL(`js/${bundle}.css`, PACKAGE), "utf8").replace("@supports not (scrollbar-gutter: stable)", "@supports (scrollbar-gutter: stable)");
+            const card = (id: string, rest = ""): string => `<button id="${id}" class="browse-card ${rest}><div class="browse-art"></div></button>`;
+            await page.setContent(`<style>${css}\n* { transition: none !important }</style><div class="browse">${card("poster", '"')}${card("current", '" aria-current="true"')}${card("lifted", 'card-menu-lifted" aria-current="true"')}<button id="collection" class="discovery-collection"></button></div>`);
+            return page.evaluate(older => Object.fromEntries([...document.querySelectorAll("button")].flatMap(button => {
+                const ring = (): string => {
+                    const node = button.querySelector(".browse-art") ?? button, outline = getComputedStyle(node), inside = getComputedStyle(node, "::after");
+                    const drawn = [...outline.outlineStyle === "none" ? [] : [`${outline.outlineWidth} ${outline.outlineColor}`], ...older && inside.content !== "none" ? [`inside ${inside.borderTopWidth} ${inside.borderTopColor}`] : []];
+                    return drawn.filter(each => !each.endsWith("rgba(0, 0, 0, 0)")).join(", ");
+                };
+                const resting = ring();
+                button.focus();
+                return [[button.id, resting], [`${button.id} focused`, ring()]];
+            })), bundle !== "main");
+        };
+        const RING = "4px rgba(255, 255, 255, 0.7)", modern = await rings("main");
+        assert.deepEqual(modern, { poster: "", "poster focused": RING, current: RING, "current focused": RING, lifted: "", "lifted focused": "", collection: "", "collection focused": RING });
+        assert.deepEqual(await rings("main-legacy"), Object.fromEntries(Object.entries(modern).map(([card, ring]) => [card, ring && `inside ${ring}`])));
+    } finally { await page.close(); }
+});
+
+test("a word Customize Rows hides leaves no gap before the eye on an older TV", async () => {
+    const page = await browser.newPage();
+    try {
+        const start = async (bundle: string): Promise<number> => {
+            const css = readFileSync(new URL(`js/${bundle}.css`, PACKAGE), "utf8").replace("@supports not (appearance: none)", "@supports (appearance: none)");
+            await page.setContent(`<style>${css}\n${bundle === "main" ? "" : "* { gap: 0px !important }"}</style><div class="browse rows-editor"><button class="rows-editor-row"><span class="rows-editor-cue"><span class="rows-editor-show">Show</span><i class="rows-editor-eye"></i></span></button></div>`);
+            return page.evaluate(() => document.querySelector(".rows-editor-eye")!.getBoundingClientRect().left - document.querySelector(".rows-editor-cue")!.getBoundingClientRect().left);
+        };
+        assert.equal(await start("main"), 0);
+        assert.equal(await start("main-legacy"), 0);
+    } finally { await page.close(); }
+});
+
+/** A page with the lowered `css` and its script, as below Chromium 84. */
+async function openLowered(css: string, body: string): Promise<Page> {
+    const lowered = lowerCssSource(css), page = await browser.newPage();
+    await page.setContent(`<style>${lowered.css.replace("@supports not (appearance: none)", "@supports (appearance: none)")} * { gap: 0px !important }</style>${body}`);
+    await page.evaluate(lowered.domScript);
+    return page;
+}
+
+test("an auto margin takes its gap from the last element that shows", async () => {
+    const page = await openLowered(".row { display: flex; gap: 20px } .end { margin-inline-start: auto } .off { display: none }",
+        '<div class="row"><i>1</i><i class="off">2</i><i class="end">3</i></div><div class="row"><i>4</i><i class="end off">5</i></div>');
+    try {
+        assert.deepEqual(await page.locator(".tz-ba").allTextContents(), ["1"]);
+        await page.evaluate(() => { document.querySelector(".off")!.className = ""; });
+        await afterFrames(page);
+        assert.deepEqual(await page.locator(".tz-ba").allTextContents(), ["2"], "and follows it");
+        await page.evaluate(() => { document.querySelectorAll("i")[1]!.hidden = true; });
+        await afterFrames(page);
+        assert.deepEqual(await page.locator(".tz-ba").allTextContents(), ["1"], "back again");
+    } finally { await page.close(); }
+});
+
+test("an auto margin across the line leaves the gap as it is", async () => {
+    const page = await openLowered(".col { display: flex; flex-direction: column; gap: 24px } .mid { margin: 0 auto }", '<div class="col"><i>1</i><i class="mid">2</i></div>');
+    try {
+        assert.equal(await page.evaluate(() => {
+            const [first, second] = [...document.querySelectorAll("i")].map(each => each.getBoundingClientRect());
+            return second!.top - first!.bottom;
+        }), 24);
+    } finally { await page.close(); }
+});
+
+test("text keeps its gap in a box that only later becomes a row", async () => {
+    const page = await openLowered(".row, .box:has(b) { display: flex; gap: 20px }", '<div class="box">Label<b>1</b></div><div class="late">Label<i>2</i></div>');
+    try {
+        assert.deepEqual(await page.locator(".tz-at").allTextContents(), ["1"]);
+        await page.evaluate(() => { document.querySelector(".late")!.className = "row"; });
+        await afterFrames(page);
+        assert.deepEqual(await page.locator(".tz-at").allTextContents(), ["1", "2"]);
+    } finally { await page.close(); }
+});
+
+test("a square cover is as tall as it is wide without aspect-ratio (below Chromium 88)", async () => {
+    const page = await openLowered(".cover { aspect-ratio: 1; width: 120px } .wide { width: 200px }", '<style>* { aspect-ratio: auto !important }</style><div class="cover"></div>');
+    const height = (): Promise<number> => page.evaluate(() => document.querySelector(".cover")!.getBoundingClientRect().height);
+    try {
+        assert.equal(await height(), 120);
+        await page.evaluate(() => { document.querySelector(".cover")!.classList.add("wide"); });
+        await afterFrames(page);
+        assert.equal(await height(), 200, "and follows its width");
+    } finally { await page.close(); }
+});
+
+test("moving focus on a full page looks again only at what changed", async () => {
+    const page = await openLowered(".row { display: flex; gap: 20px } .end { margin-inline-start: auto } .bar:has(:focus) + .row .end { margin: 0 }",
+        `<div><div class="bar"><button>1</button></div><div class="row"><i>3</i><i class="end">4</i></div></div>${'<div class="row"><button>1</button><i class="end">2</i></div>'.repeat(200)}`);
+    try {
+        await page.evaluate(() => {
+            const native = window.getComputedStyle.bind(window), seen = window as unknown as { looks: number };
+            seen.looks = 0;
+            window.getComputedStyle = (...of) => { seen.looks++; return native(...of); };
+        });
+        const looks = async (act: () => void): Promise<number> => {
+            await page.waitForTimeout(60);
+            await page.evaluate(() => { (window as unknown as { looks: number }).looks = 0; });
+            await page.evaluate(act);
+            await afterFrames(page);
+            return page.evaluate(() => (window as unknown as { looks: number }).looks);
+        };
+        assert.equal(await looks(() => { document.querySelectorAll("button")[9]!.focus(); }), 0);
+        assert.equal(await page.locator("div > div > .tz-ba").textContent(), "3");
+        const asked = await looks(() => { document.querySelector("button")!.focus(); });
+        assert.ok(asked > 0 && asked < 10, `${asked} looks where a rule asks about focus`);
+        assert.equal(await page.locator("div > div > .tz-ba").count(), 0, "and that rule holds at once");
+        const changed = await looks(() => { document.querySelectorAll("button")[9]!.className = "on"; });
+        assert.ok(changed > 0 && changed < 10, `${changed} looks for one changed row`);
+    } finally { await page.close(); }
+});
+
+test("text on an older TV is as wide as on Tizen 8.0 at every size", async () => {
+    const sizes = [13, 16, 20, 24, 30, 36, 64], weights = [400, 700], page = await browser.newPage();
+    const face = (file: string): string => `url(data:font/woff2;base64,${readFileSync(new URL(`fonts/${file}.woff2`, PACKAGE)).toString("base64")})`;
+    const styles = `@font-face { font-family: "Inter"; src: url(InterVariable.woff2); font-weight: 100 900 } ${sizes.map(size => `.s${size} { font-size: ${size}px }`).join(" ")}`;
+    const widths = async (css: string): Promise<number[]> => {
+        await page.setContent(`<style>${css} i { position: absolute; font-family: Inter; white-space: nowrap }</style>${sizes.flatMap(size => weights.map(weight => `<b class="s${size}"><i style="font-weight: ${weight}">The Return of the King</i></b>`)).join("")}`);
+        await page.evaluate(() => document.fonts.ready);
+        return page.evaluate(() => [...document.querySelectorAll("i")].map(each => each.getBoundingClientRect().width));
+    };
+    try {
+        const expected = await widths(styles.replace("url(InterVariable.woff2)", face("InterVariable")));
+        const actual = await widths(lowerCssSource(styles).css.replace("url(InterVariable-legacy.woff2)", face("InterVariable-legacy")));
+        expected.forEach((width, index) => { assert.ok(Math.abs(width - (actual[index] ?? 0)) < width * 0.003, `${sizes[index >> 1]}px: ${width} became ${actual[index]}`); });
+    } finally { await page.close(); }
+});
+
+/**
+ * Elements that do not sit where the Tizen 8.0 stylesheet puts them once the lowered one is on, in both directions.
+ * Flex gap is taken away, as below Chromium 84, so the lowered sheet's margins do the spacing. So is the smallest height
+ * of a flex box inside a flex column, which is nothing below Chromium 72 unless the stylesheet names one.
+ */
+async function moved(tv: Tv): Promise<string[]> {
+    await afterPaint(tv);
+    return tv.page.evaluate(async () => {
+        const load = (node: HTMLLinkElement | HTMLScriptElement): Promise<void> => new Promise((done, failed) => {
+            node.onload = () => done();
+            node.onerror = () => failed(new Error("not loaded"));
+            document.head.append(node);
+        });
+        if (document.querySelector('link[href="js/main-legacy.css"]') === null) {
+            await load(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "js/main-legacy.css" }));
+            await load(Object.assign(document.createElement("script"), { src: "js/legacy-dom.js" }));
+        }
+        const [modern, lowered] = ["js/main.css", "js/main-legacy.css"].map(href => document.querySelector<HTMLLinkElement>(`link[href="${href}"]`)?.sheet);
+        if (modern === null || modern === undefined || lowered === null || lowered === undefined) throw new Error("missing a stylesheet");
+        lowered.disabled = true;
+        const painted = (): Promise<void> => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+        await painted();
+        const all = [...document.body.querySelectorAll<HTMLElement>("*")].filter(node => !node.matches("svg *"));
+        const scrolled = all.filter(node => node.scrollLeft !== 0 || node.scrollTop !== 0).map(node => [node, node.scrollLeft, node.scrollTop] as const);
+        const places = (): number[][] => {
+            for (const [node, left, top] of scrolled) { node.scrollLeft = left; node.scrollTop = top; }
+            return all.map(node => { const box = node.getBoundingClientRect(); return [box.left, box.top, box.width, box.height]; });
+        };
+        // A box nothing is drawn in may differ: a wrapping row is its gap larger than its items, which are compared themselves.
+        const draws = (node: Element): boolean => {
+            const style = getComputedStyle(node);
+            return node.matches("svg, img, canvas, input") || [...node.childNodes].some(each => each.nodeType === Node.TEXT_NODE && (each.textContent ?? "").trim() !== "")
+                || style.backgroundImage !== "none" || !/^rgba\(.*, 0\)$/.test(style.backgroundColor) || style.boxShadow !== "none" || Number.parseFloat(style.borderTopWidth) > 0;
+        };
+        const name = (node: Element): string => `${node.tagName.toLowerCase()}${[...node.classList].filter(each => !each.startsWith("tz-")).map(each => `.${each}`).join("")}`;
+        const direction = document.documentElement.getAttribute("dir"), found: string[] = [];
+        for (const dir of ["ltr", "rtl"]) {
+            document.documentElement.setAttribute("dir", dir);
+            const expected = places();
+            lowered.disabled = false;
+            modern.disabled = true;
+            places();
+            await document.fonts.ready;
+            const gapped = all.filter(node => getComputedStyle(node).display.endsWith("flex"));
+            const squashed = gapped.filter(node => node.parentElement !== null && getComputedStyle(node.parentElement).display.endsWith("flex")
+                && getComputedStyle(node.parentElement).flexDirection.startsWith("column") && getComputedStyle(node).minHeight === "auto");
+            for (const node of gapped) node.style.setProperty("gap", "0px", "important");
+            for (const node of squashed) node.style.minHeight = "0px";
+            const actual = places();
+            all.forEach((node, index) => {
+                // An avatar's letters are sized by a variable, so they keep their parent's shape of Inter and differ by a pixel or two.
+                if (!draws(node) || node.matches(".navigation-avatar-fallback")) return;
+                const was = expected[index] ?? [], now = actual[index] ?? [];
+                if (was.some((value, at) => Math.abs(value - (now[at] ?? NaN)) > 1)) found.push(`${dir} ${node.parentElement === null ? "" : name(node.parentElement)} > ${name(node)}: ${was.map(Math.round)} became ${now.map(Math.round)}`);
+            });
+            for (const node of gapped) node.style.removeProperty("gap");
+            for (const node of squashed) node.style.removeProperty("min-height");
+            modern.disabled = false;
+            lowered.disabled = true;
+        }
+        if (direction === null) document.documentElement.removeAttribute("dir"); else document.documentElement.setAttribute("dir", direction);
+        return found;
+    });
+}
+
+test("the lowered stylesheet puts everything where Tizen 8.0's does", async () => {
+    const STILL = "\n*, *::before, *::after { transition: none !important; animation: none !important; }";
+    const { tv } = await openPackage();
+    try {
+        for (const name of ["main", "main-legacy"]) {
+            const css = readFileSync(new URL(`js/${name}.css`, PACKAGE), "utf8").replace("@supports not (appearance: none)", "@supports (appearance: none)") + STILL;
+            await tv.page.route(`**/js/${name}.css`, route => route.fulfill({ contentType: "text/css", body: css }));
+        }
+        await tv.page.reload();
+        // Compact posters make Search's rows narrower than their column.
+        new FakeSettings(tv.fake).profile().set(CARD_PRESENTATION_KEY, { poster_size: "compact", caption: "title_metadata" });
+        const wrong: Record<string, string[]> = {};
+        const look = async (screen: string): Promise<void> => {
+            const found = await moved(tv);
+            if (found.length > 0) wrong[screen] = found.slice(0, 6);
+        };
+        await tv.page.locator("#signin-address").waitFor();
+        await look("sign-in");
+        await signIn(tv);
+        await look("Home");
+        await openSettings(tv);
+        await look("Settings");
+        await tv.remote(BACK);
+        await tv.page.locator('[data-focus="search"]').click();
+        await tv.page.fill("#browse-search", "Movie 000");
+        await tv.remote(KEYBOARD_DONE);
+        await tv.page.locator('.browse-grid [data-focus="movie:m0002"]').waitFor();
+        await look("Search");
+        await tv.remote(BACK);
+        await tv.page.locator('[data-view="home"]').waitFor();
+        await openDetails(tv);
+        await look("Details");
+        await play(tv);
+        await look("player");
+        await tv.page.evaluate(() => window.webapis.avplay.listener?.onstreamcompleted());
+        await tv.page.locator(".player-next-up").waitFor();
+        await look("finished");
+        assert.deepEqual(wrong, {});
+    } finally { await tv.page.context().close(); }
+});

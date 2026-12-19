@@ -117,7 +117,7 @@ export function detailsLoadingView(route: LoadingRoute, context: Pick<ViewContex
     const landscape = usesLandscapeRail(seed?.type ?? (route.seriesContext !== undefined ? "series" : undefined));
     const rail = el("div", "details-loading-rail");
     const cards = el("div", "details-loading-cards");
-    cards.style.gap = `${landscape ? 34 : 44}px`;
+    cards.style.setProperty("--details-loading-gap", `${landscape ? 34 : 44}px`);
     for (let index = 0; index < (landscape ? 4 : 6); index++) cards.append(landscape ? placeholder(400, 225, 12) : placeholder(220, 330, 12));
     rail.append(placeholder(220, 26, 6), cards);
 

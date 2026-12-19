@@ -7,8 +7,9 @@
 Auger is a third-party Samsung TV client for [Silo](https://siloserver.org), the self-hosted media server.
 It is not made by, endorsed by, or affiliated with Silo Media L.L.C.
 
-It is a Tizen web app (`.wgt`) for Samsung TVs running Tizen 8.0 or later.
-The installed OS version, not the TV's model year, decides compatibility; earlier Tizen versions are not supported.
+It is a Tizen web app (`.wgt`) for Samsung TVs running Tizen 5.0 or later.
+The installed OS version, not the TV's model year, decides compatibility; versions before 5.0 are not supported.
+Support for Tizen 5.0 to 7.0 is experimental: it has run in those versions of Chromium on a computer, but not yet on a TV.
 [FEATURES.md](FEATURES.md) lists what it does today and tracks parity with Silo's Apple TV app.
 
 ## How it works
@@ -60,13 +61,14 @@ npx playwright install chromium   # browser for the screen tests
 npm run build
 ```
 
-`scripts/build.mjs` stages `app/` into `dist/wgt/` and emits `js/main.js` and `js/main.css`.
+`scripts/build.mjs` stages `app/` into `dist/wgt/` and emits the app twice: `js/main.js` and `js/main.css` for Tizen 8.0 and later, and `js/main-legacy.js`, `js/main-legacy.css` and `js/legacy-dom.js` for Tizen 5.0 to 7.0.
+`boot.js` loads one of them when the app starts; see [Tizen 5.0 to 7.0](docs/tizen-platform.md#tizen-50-to-70).
 The bundle's app version comes from `app/config.xml`, or from the checked-out `vX.Y.Z` release tag when `app/config.xml` holds its `0.0.1` placeholder.
 
 Tizen 8.0 uses Chromium 108 ([Samsung web engine specifications](https://developer.samsung.com/smarttv/develop/specifications/web-engine-specifications.html)).
 TypeScript checks ES2022 and DOM code in strict mode; tests additionally load Node types.
-esbuild emits a classic script targeting `chrome108`.
-Neither step supplies missing browser APIs or CSS support.
+esbuild emits a classic script targeting `chrome108`, and a second one targeting `chrome63`.
+Neither step supplies missing browser APIs or CSS support; only the second bundle has that added, from `src/compat/` and `scripts/lower-css.ts`.
 
 ### Test
 

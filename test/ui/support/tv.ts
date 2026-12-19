@@ -16,7 +16,7 @@ const EVENTUALLY_TIMEOUT_MS = 10000;
 const jitterMs = Number(process.env.SILO_REPLY_JITTER_MS ?? 0);
 /** Which screens the page mounts: the sign-in harness or the browse harness. */
 export type TvApp = "signIn" | "browse" | "application";
-const ENTRY: Record<TvApp, string> = { signIn: "../harness.ts", browse: "../browseHarness.ts", application: "../appHarness.ts" };
+const ENTRY: Record<TvApp | "platform", string> = { signIn: "../harness.ts", browse: "../browseHarness.ts", application: "../appHarness.ts", platform: "../platformHarness.ts" };
 const THEME = readFileSync(new URL("../../../src/theme.css", import.meta.url), "utf8");
 const css = (names: readonly string[]): string => names.map((name) => readFileSync(new URL(`../../../src/${name}`, import.meta.url), "utf8")).join("\n");
 // confirmationDialog.css styles a component every screen can show, so each harness loads it as main.ts does.
@@ -26,6 +26,10 @@ const CSS: Record<TvApp, string> = {
     browse: css(["ui/signIn.css", "ui/browse.css", "ui/confirmationDialog.css"]),
     application: css(["ui/signIn.css", "ui/browse.css", "ui/confirmationDialog.css", "ui/accounts.css", "player/player.css", "player/audiobookPlayer.css", "app.css"]),
 };
+const PACKAGE = new URL("../../../dist/wgt/", import.meta.url);
+/** The packaged app's own content policy, which WRT applies to every page in the WGT. */
+const packagePolicy = (): string => /<tizen:content-security-policy>([^<]+)</.exec(readFileSync(new URL("config.xml", PACKAGE), "utf8"))?.[1] ?? "";
+const PACKAGE_TYPES: Readonly<Record<string, string>> = { html: "text/html", css: "text/css", js: "application/javascript", png: "image/png", svg: "image/svg+xml", woff2: "font/woff2", ttf: "font/ttf" };
 const HTML = `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"><title>Silo</title>
@@ -33,7 +37,7 @@ const HTML = `<!DOCTYPE html>
 <body style="margin:0"><main id="root"></main><script src="harness.js"></script></body>
 </html>`;
 
-const bundles = new Map<TvApp, Promise<string>>();
+const bundles = new Map<TvApp | "platform", Promise<string>>();
 
 /** Synthetic artwork: a coloured card with the file name, so screenshots show real images. */
 function svgArt(name: string): string {
@@ -48,7 +52,7 @@ function svgArt(name: string): string {
 }
 
 /** The harness as the TV build bundles it: one classic script lowered to Chrome 108. */
-export function harnessBundle(app: TvApp = "signIn"): Promise<string> {
+export function harnessBundle(app: TvApp | "platform" = "signIn"): Promise<string> {
     const cached = bundles.get(app);
     if (cached !== undefined) {
         return cached;
@@ -91,6 +95,8 @@ export interface Tv {
     offline: boolean;
     /** Requests that failed as unreachable. */
     blocked: number;
+    /** Files of the package the page asked for, when `packaged`. */
+    readonly packageReads: string[];
     /** API calls whose reply has not been delivered to the page. */
     pendingReplies: number;
     /** Moves both clocks; due timers fire once, so one poll runs per step. */
@@ -107,12 +113,16 @@ export interface Tv {
 
 export async function openTv(
     browser: Browser,
-    /** `origin`: where the page and the fake server live; an http one serves Silo over plain HTTP. */
-    options: { sessionOnly?: boolean; profiles?: boolean; production?: boolean; video?: string; app?: TvApp; origin?: string; time?: number; locale?: string; prepare?: (page: Page) => Promise<void> } = {},
+    /**
+     * `origin`: where the page and the fake server live; an http one serves Silo over plain HTTP.
+     * `packaged`: opens the built package (dist/wgt) under its own content policy instead of a harness.
+     */
+    options: { packaged?: boolean; sessionOnly?: boolean; profiles?: boolean; production?: boolean; video?: string; app?: TvApp; origin?: string; time?: number; locale?: string; prepare?: (page: Page) => Promise<void> } = {},
 ): Promise<Tv> {
     const app = options.app ?? "signIn";
     const origin = options.origin ?? ORIGIN;
-    const script = await harnessBundle(app);
+    const script = await harnessBundle(options.packaged === true ? "platform" : app);
+    const policy = options.packaged === true ? packagePolicy() : "";
     const context = await browser.newContext({
         viewport: { width: 1920, height: 1080 },
         ...(options.locale === undefined ? {} : { locale: options.locale }),
@@ -137,6 +147,7 @@ export async function openTv(
         console: logs,
         offline: false,
         blocked: 0,
+        packageReads: [],
         pendingReplies: 0,
         async jump(ms) {
             await clock.advance(ms);
@@ -179,6 +190,14 @@ export async function openTv(
         if (url.origin !== origin || (tv.offline && url.pathname.startsWith("/api/"))) {
             tv.blocked++;
             await route.abort("internetdisconnected");
+            return;
+        }
+        if (options.packaged === true && url.pathname.startsWith("/tv/")) {
+            const path = decodeURIComponent(url.pathname.slice("/tv/".length));
+            tv.packageReads.push(path);
+            const file = new URL(path, PACKAGE), platform = path === "$WEBAPIS/webapis/webapis.js";
+            if (!platform && !existsSync(file)) { await route.fulfill({ status: 404 }); return; }
+            await route.fulfill({ status: 200, contentType: PACKAGE_TYPES[path.split(".").pop() ?? ""] ?? "text/plain", headers: { "Content-Security-Policy": policy }, body: platform ? script : readFileSync(file) });
             return;
         }
         if (url.pathname === "/tv/index.html") {

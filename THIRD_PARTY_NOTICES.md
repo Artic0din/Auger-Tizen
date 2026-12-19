@@ -12,6 +12,14 @@ QR codes for device-code sign-in use [`uqr` 0.1.3](https://github.com/unjs/uqr),
 Person initials use [`unicode-segmenter` 0.17.3](https://github.com/cometkim/unicode-segmenter) for grapheme boundaries, distributed under the MIT license.
 Chromium 108's own `Intl.Segmenter` lacks the Unicode 15.1 Indic conjunct rule.
 
+## Support for older TVs
+
+The bundle for Tizen 5.0 to 7.0 also contains these, all distributed under the MIT license:
+
+- [`core-js` 3.51.0](https://github.com/zloirock/core-js)
+- [`abortcontroller-polyfill` 1.7.8](https://github.com/mo/abortcontroller-polyfill)
+- [`@formatjs/intl-locale` 5.5.3](https://github.com/formatjs/formatjs), with FormatJS's own `fast-memoize`, `intl-getcanonicallocales` and `intl-supportedvaluesof`
+
 ## ThumbHash
 
 `src/ui/thumbhash.ts` is the ThumbHash decoder from [evanw/thumbhash](https://github.com/evanw/thumbhash) by Evan Wallace, distributed under the MIT license; its notice is kept in the file.
@@ -36,4 +44,4 @@ The app runs on Samsung's Tizen web platform and uses the TV's own `webapis` and
 
 ## Build Tools
 
-TypeScript, esbuild and Playwright are development dependencies only and are not shipped in the package; they keep their own licenses.
+TypeScript, esbuild, Playwright, PostCSS, `postcss-selector-parser`, acorn and `regexpu-core` are development dependencies only and are not shipped in the package; they keep their own licenses.

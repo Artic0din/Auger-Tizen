@@ -18,11 +18,19 @@ function ordered(members: readonly RoomMember[]): RoomMember[] {
 
 const PALETTE: readonly (readonly [string, string])[] = [["#5A4A8A", "#2B2450"], ["#8A5A3A", "#4A2C1C"], ["#3A7A6A", "#1C3F36"], ["#7A3A5A", "#3F1C30"], ["#4A6A8A", "#213546"], ["#7A6A2A", "#3F3616"]];
 
-/** WatchPartySeat.avatarGradient: djb2 over the id's scalars, in Swift's wrapping Int. */
+/** WatchPartySeat.avatarGradient: djb2 over the id's scalars, in Swift's wrapping Int. Two 32-bit halves, as Tizen 5.0 cannot parse a BigInt. */
 export function avatarColors(id: string): readonly [string, string] {
-    let hash = 5381n;
-    for (const scalar of id) hash = BigInt.asIntN(64, hash * 33n + BigInt(scalar.codePointAt(0) ?? 0));
-    const index = Number((hash < 0n ? -hash : hash) % BigInt(PALETTE.length));
+    let high = 0, low = 5381;
+    for (const scalar of id) {
+        const next = low * 33 + (scalar.codePointAt(0) ?? 0);
+        high = (high * 33 + Math.floor(next / 2 ** 32)) >>> 0;
+        low = next >>> 0;
+    }
+    if (high >= 2 ** 31) {
+        low = -low >>> 0;
+        high = (~high + (low === 0 ? 1 : 0)) >>> 0;
+    }
+    const index = ((high % PALETTE.length) * (2 ** 32 % PALETTE.length) + low) % PALETTE.length;
     return PALETTE[index] ?? PALETTE[0] as readonly [string, string];
 }
 
