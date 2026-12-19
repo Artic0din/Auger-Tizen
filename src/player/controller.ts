@@ -2363,22 +2363,21 @@ export class PlaybackController implements PlayerControls, WatchPartyPlaybackHos
             return;
         }
         let checkedUrl: string | undefined;
-        if (buffering !== undefined && decision.outcome === "playable" && decision.sessionId === sessionId) {
-            // The stream that plays is closed only for a plan AVPlay can open. The attempt stays busy meanwhile: another replan would name a plan the server no longer holds.
-            const restored = restoresStream && attempt.plan !== undefined && sameDirectTransport(attempt.plan, decision.plan, selected);
-            const checked = restored ? undefined : await this.checkPlaylist(attempt, decision.plan, current);
-            if (!current()) return;
-            if (checked?.unreadable === true && bufferingRole === "lower") {
-                await this.replan(attempt, decision.plan, "quality_change", attempt.sourceSeconds, undefined, selected, attempt, attempt.bufferingQuality.replanUnplayable(buffering), "rollback");
-                return;
-            }
-            if (restored || checked?.unreadable === true) {
-                this.qualityUnsettled(attempt, buffering);
+        if (decision.outcome === "playable" && decision.sessionId === sessionId) {
+            if (bufferingRole === "lower" && buffering !== undefined) {
+                // The stream that plays is closed only for a plan AVPlay can open. The attempt stays busy meanwhile: another replan would name a plan the server no longer holds.
+                const checked = await this.checkPlaylist(attempt, decision.plan, current);
+                if (!current()) return;
+                if (checked.unreadable) {
+                    await this.replan(attempt, decision.plan, "quality_change", attempt.sourceSeconds, undefined, selected, attempt, attempt.bufferingQuality.replanUnplayable(buffering), "rollback");
+                    return;
+                }
+                checkedUrl = checked.url;
+            } else if (restoresStream && attempt.plan !== undefined && sameDirectTransport(attempt.plan, decision.plan, selected)) {
                 this.holdPlan(attempt, decision.plan);
                 this.keepPlaying(attempt);
                 return;
             }
-            checkedUrl = checked?.url;
         }
         attempt.busy = false;
         attempt.seekReanchoring = false;

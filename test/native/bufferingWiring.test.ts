@@ -629,6 +629,15 @@ function transportCalls(r: Rig): string[] {
     return r.avplay.calls.filter((call) => call === "close" || call === "stop" || call.startsWith("open "));
 }
 
+/** `open` refused the playlist: an error is shown, AVPlay never got the address, and the server's session is stopped. */
+function assertUnreadableFailure(r: Rig): void {
+    const view = last(r);
+    assert.equal(view.phase === "error" && view.error.kind, "playback_failed");
+    assert.equal(r.controller.incidentTrace()?.first?.code, "hls_playlist_unreadable");
+    assert.equal(transportCalls(r).some((call) => call.startsWith("open ")), false);
+    assert.equal(r.h.fake.requests.filter((request) => request.method === "DELETE").length, 1, "the session is stopped");
+}
+
 /** Plays past the grace on Direct Play, then stalls for six seconds, which asks for `lowered`. */
 async function stallOnDirectPlay(r: Rig, playlist: string | FakeSilo["streamPlaylist"], ...lowered: NextDecision[]): Promise<void> {
     r.h.fake.streamPlaylist = typeof playlist === "string" ? { status: 200, text: playlist } : playlist;
@@ -690,7 +699,7 @@ test("a refused lowering asks the server for the playing quality back, naming th
     r.controller.destroy();
 });
 
-test("a server without buffering_quality_v1 is asked for the playing quality once, without the members it does not know (#1112)", async () => {
+test("a restore that comes back as a stream AVPlay cannot read fails and stops the session, without the members an older server does not know (#1112)", async () => {
     const r = await rig();
     const { serverFeatures: _, ...plain } = LOWERED_HLS;
     r.h.fake.streamPlaylist = { status: 200, text: UNREADABLE_PLAYLIST };
@@ -703,15 +712,8 @@ test("a server without buffering_quality_v1 is asked for the playing quality onc
     const changes = qualityChanges(r);
     assert.equal(changes.length, 2);
     for (const member of ["bandwidth_estimate_kbps", "learned_limit"]) assert.equal(Object.hasOwn(changes[1] ?? {}, member), false, member);
-    assert.deepEqual(transportCalls(r), []);
-    assert.equal(last(r).phase, "playing");
-    // Direct Play goes on although the server holds another plan, and the next replan names that plan.
-    const current = session(r).planId;
-    r.server.next.length = 0;
-    r.controller.selectAudio("file:42:audio:1");
-    await r.h.clock.advance(0);
-    assert.equal(bodies(r, "/replan").at(-1)?.failed_plan_id, current);
-    await finishOpen(r);
+    // Direct Play must not go on against a server that holds another plan.
+    assertUnreadableFailure(r);
     r.controller.destroy();
 });
 
@@ -833,7 +835,7 @@ test("a second lowering AVPlay cannot read goes back to the first one's quality,
     r.controller.destroy();
 });
 
-test("Restore quality that AVPlay cannot read keeps the lowered stream and asks once, whatever the server advertises (#1112)", async () => {
+test("Restore quality that AVPlay cannot read fails as a viewer's pick does and asks once, whatever the server advertises (#1112)", async () => {
     for (const serverFeatures of [[...BASE_FEATURES, FEATURE], BASE_FEATURES]) {
         const r = await rig();
         const source: PlanShape = { availableQualities: LADDER, serverFeatures };
@@ -850,9 +852,7 @@ test("Restore quality that AVPlay cannot read keeps the lowered stream and asks 
         assert.equal(qualityChanges(r).length, 2, "the restore is not followed by a rollback");
         assert.equal(qualityChanges(r)[1]?.learned_limit, serverFeatures.includes(FEATURE) ? "clear" : undefined);
         assert.equal(notice(r), undefined, "a restore never says the quality cannot be lowered");
-        assert.deepEqual(transportCalls(r), []);
-        const view = last(r);
-        assert.equal(view.phase === "playing" && view.tracks.change.state, "idle");
+        assertUnreadableFailure(r);
         r.controller.destroy();
     }
 });
