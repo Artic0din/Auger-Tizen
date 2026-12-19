@@ -83,7 +83,7 @@ export interface ReplanRequest {
     bandwidthEstimateKbps?: number;
     /** Only set when the server advertises `buffering_quality_v1`. */
     bandwidthEstimateSource?: "observed_rebuffer";
-    /** Only set when the server advertises `buffering_quality_v1`. */
+    /** Only set when the server advertises `buffering_quality_v1`, except by `lowerPlanUnplayable`: the player leaves it out for other servers. */
     learnedLimit?: "clear";
     /** What the plan's media measurably arrived at, as evidence for the lowering. */
     observedThroughputKbps?: number;
@@ -480,6 +480,22 @@ export class BufferingQualityController {
             this.kept = this.pendingReplan.priorKeptEstimateKbps;
         }
         this.pendingReplan = null;
+    }
+
+    /**
+     * The lower plan this controller asked for cannot play on this TV, and the plan before it plays on (#1112). Not in silo-apple.
+     * Answers the title at this quality, and returns the replan that puts the server back on it.
+     */
+    lowerPlanUnplayable(): ReplanRequest {
+        this.kept = this.pendingReplan?.priorKeptEstimateKbps ?? null;
+        this.pendingReplan = null;
+        this.answered = true;
+        this.cantLower();
+        const request: ReplanRequest = { operation: "quality_change", qualityPreference: this.current?.plan.quality ?? AUTO_QUALITY, learnedLimit: "clear" };
+        if (this.kept !== null) {
+            request.bandwidthEstimateKbps = this.kept;
+        }
+        return request;
     }
 
     /**

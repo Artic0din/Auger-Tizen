@@ -196,6 +196,12 @@ export class BufferingBridge {
         this.controller.replanFailed();
     }
 
+    /** The plan that answered this controller's replan cannot play on this TV. Returns the replan that restores the quality still playing. */
+    replanUnplayable(request: ReplanRequest): ReplanRequest {
+        this.evidence.stepEnded(request, "not_adopted");
+        return this.controller.lowerPlanUnplayable();
+    }
+
     noteMediaRequestFailed(): void {
         this.signals.noteMediaRequestFailed();
     }
