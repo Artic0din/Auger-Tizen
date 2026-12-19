@@ -17,6 +17,8 @@ import { translate } from "../i18n/translate.ts";
 
 /** TVCatalogGrid.prefetchRowsRemaining: the next page is read once a card this many rows from the end is on screen. */
 const SEARCH_LOAD_ROWS = 8;
+/** The card column's width, as `--search-row-shift` in browse.css uses it. */
+const SEARCH_COLUMN_WIDTH = 1444;
 
 export interface SearchViewNav {
     readonly context: ViewContext;
@@ -35,14 +37,14 @@ export interface SearchViewNav {
  * the poster itself, so the TV's browser cannot grow a `minmax(0, 1fr)` column, and the grid is as wide as its columns.
  * The count is a literal so `repeat(var())` cannot drop the declaration.
  */
-function lockSearchColumns(node: HTMLElement, columns: number): void {
+function lockSearchColumns(node: HTMLElement, columns: number, scale: number): void {
     node.style.setProperty("--search-columns", String(columns));
     node.style.gridTemplateColumns = `repeat(${columns}, calc(220px * var(--poster-scale, 1)))`;
     node.style.width = "max-content";
     // A full row is wider than its cards' column in SwiftUI only when it cannot shrink; browse.css centres it then.
     // A short last row is its own HStack with flexible spacers, so it keeps the column's edge under the centred rows.
     const count = node.childElementCount, shortFrom = count >= columns && count % columns !== 0 ? count - (count % columns) : count;
-    node.dataset.fullRow = String(count >= columns);
+    node.dataset.fullRow = String(count >= columns && columns * 220 * scale + (columns - 1) * 40 > SEARCH_COLUMN_WIDTH);
     for (const [index, card] of [...node.children].entries()) card.classList.toggle("search-last-row", index >= shortFrom);
 }
 
@@ -108,7 +110,7 @@ export function globalSearchView(module: SearchModule, nav: SearchViewNav): View
         const items = boxSets.map(set => boxSetSearchCard(set, nav.context.baseUrl, () => nav.openBoxSet(set.id, set.libraryId, set.title)));
         const grid = zoneNode("browse-grid", items);
         grid.dataset.section = "search-box-sets";
-        lockSearchColumns(grid, nav.gridColumns);
+        lockSearchColumns(grid, nav.gridColumns, nav.context.posterScale?.() ?? 1);
         content.push(el("h2", "browse-section-title search-box-sets-heading", translate("boxSets.searchHeading")), grid);
         zones.push({ id: "search-box-sets", layout: "grid", spatial: true, columns: nav.gridColumns, items });
     }
@@ -136,7 +138,7 @@ export function globalSearchView(module: SearchModule, nav: SearchViewNav): View
     }
     content.push(...view.content.slice(nav.searchHead.length).filter(node => {
         if (node.classList.contains("search-empty") && (people.length > 0 || boxSets.length > 0 || s.waitingForSupplement)) return false;
-        if (node.classList.contains("browse-grid")) lockSearchColumns(node, nav.gridColumns);
+        if (node.classList.contains("browse-grid")) lockSearchColumns(node, nav.gridColumns, nav.context.posterScale?.() ?? 1);
         return !(node.classList.contains("browse-grid") && node.childElementCount === 0);
     }));
     zones.push(...view.zones.slice(1).map(zone => zone.id === "grid" ? { ...zone, spatial: true, columns: nav.gridColumns } : zone));

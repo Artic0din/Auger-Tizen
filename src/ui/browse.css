@@ -333,8 +333,9 @@
 .browse.search-scene { padding: 60px 76px; overflow-y: auto; scroll-padding-bottom: 103px; font-weight: 400; }
 .search-scene * { font-family: inherit; font-weight: inherit; }
 .search-scene > .browse-title, .search-scene > .browse-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.search-scene .search-field { display: flex; align-items: center; gap: 40px; height: 70px; padding: 0 28px; }
-.search-scene .search-field-icon { flex: 0 0 56px; height: 56px; color: #888; }
+.search-scene .search-field { display: flex; align-items: center; height: 70px; padding: 0 28px; }
+/* The icon holds the space: the field beside it takes its direction from what is typed, so a margin of its own could land on the far side. */
+.search-scene .search-field-icon { flex: 0 0 56px; height: 56px; margin-inline-end: 40px; color: #888; }
 .search-scene .search-field-icon svg { display: block; width: 100%; height: 100%; }
 .search-scene .search-field .browse-input { width: 100%; height: 70px; margin: 0; padding: 0; scroll-margin-top: 60px; border: 0; border-radius: 0; font-size: 56px; font-weight: 600; line-height: 67px; background: transparent; color: #888; appearance: none; }
 .search-scene .search-field .browse-input:focus { outline: none; box-shadow: none; }
