@@ -11,7 +11,7 @@ import { lowerRegex, lowerRegexSource } from "../../scripts/lower-regex.ts";
 
 const css = (source: string): string => lowerCssSource(source).css.replace(/\s+/g, " ").trim();
 /** The sheet without the opening defaults, the closing block of margins or the `--tz-*` notes those margins read. */
-const body = (source: string): string => css(source).replace(/^\* \{[^}]*\} tz-text \{[^}]*\} /, "").replace(/ @supports not .*$/, "").replace(/ --tz-[a-z]+: [^;}]*;?/g, "");
+const body = (source: string): string => css(source).replace(/^\* \{[^}]*\} :root[^}]*\} \[dir="rtl"\] \{[^}]*\} /, "").replace(/ @supports not .*$/, "").replace(/ --tz-[a-z]+: [^;}]*;?/g, "");
 
 test("Unicode property regexes become plain ranges that match the same text", () => {
     const { code, count } = lowerRegexSource(String.raw`var out = ["Ünï 42".match(/\p{L}+/gu), "a-ß!".split(/[^\p{L}\p{N}]+/u), "e\u0301x".replace(new RegExp("\\p{M}", "gu"), ""), "abc".replace(/b/g, "x"), /\P{L}/u.test("\u{1F600}"), "\u{10400}".match(/^\p{L}$/u) !== null];`);
@@ -81,8 +81,10 @@ test("logical margins, padding and borders use names Chromium 63 knows, and logi
     assert.equal(body(".a { padding-inline: 4px 8px; padding-block: 2px }"), ".a { -webkit-padding-start: 4px; -webkit-padding-end: 8px; padding-top: 2px; padding-bottom: 2px }");
     assert.equal(body(".a { border-inline-start: 1px solid red }"), ".a { -webkit-border-start: 1px solid red }");
     assert.equal(body(".a { inset-block: 0; top: 1px }"), ".a { top: 0; bottom: 0; top: 1px }");
-    assert.equal(body(".a, .b { inset-inline-start: 12px }"),
-        '.a, .b { left: 12px } [dir="rtl"] .a, [dir="rtl"] .b { left: auto; right: 12px } [dir="rtl"] [dir="ltr"] .a, [dir="rtl"] [dir="ltr"] .b { right: auto; left: 12px }');
+    assert.equal(body(".a .b::after { inset-inline-start: 12px }"),
+        '.a .b::after { left: 12px }'
+        + ' [dir="rtl"] .a .b::after, .a[dir="rtl"] .b::after, .a .b[dir="rtl"]::after { left: auto; right: 12px }'
+        + ' [dir="rtl"] [dir="ltr"] .a .b::after, [dir="rtl"] .a[dir="ltr"] .b::after, [dir="rtl"] .a .b[dir="ltr"]::after { right: auto; left: 12px }', "the direction can be set above the elements named or on one of them");
     assert.equal(body('.a { left: auto; inset-inline-start: 6px } :root[dir="rtl"] .c { inset-inline-end: 1px }').includes(':root[dir="rtl"] .c { left: 1px }'), true, "a rule already for right to left is written once");
     assert.equal(body(".a { transition: margin-inline-start 1s ease, scale 2s }"), ".a { transition: margin-left 1s ease, margin-right 1s ease, transform 2s }", "a logical margin does not animate there under its own name");
 });
@@ -100,6 +102,14 @@ test("values and properties Chromium 63 lacks fall back to the closest it has", 
     assert.equal(body(".a { display: grid; row-gap: 1px; column-gap: 2px }"), ".a { display: grid; grid-row-gap: 1px; grid-column-gap: 2px }");
 });
 
+test("text keeps Inter's shape for its size, which Chromium before 79 does not choose itself", () => {
+    const shape = (value: string): string | undefined => /font-variation-settings: ([^;}]+?) ?[;}]/.exec(css(`.a { ${value} }`))?.[1];
+    assert.equal(shape("font-size: 24px"), '"opsz" 24');
+    assert.equal(shape("font-size: calc(22px * var(--silo-sf-cap-scale))"), '"opsz" calc(22 * var(--silo-sf-cap-scale))');
+    assert.equal(shape("font: 500 24px/29px var(--silo-font)"), '"opsz" 24');
+    for (const inherited of ["font: inherit", "font-size: 0.85em", "font-size: calc(var(--avatar-size) * .45)"]) assert.equal(shape(inherited), undefined, inherited);
+});
+
 test("a value nobody has taught the build to lower stops it", () => {
     assert.throws(() => lowerCssSource(".a { width: min(1px, 2vw) }"), /min\(/);
     assert.throws(() => lowerCssSource(".a { height: 10dvh }"), /dvh/);
@@ -109,21 +119,37 @@ test("a flex gap becomes margins on engines without it, and keeps its own name o
     const { css: lowered } = lowerCssSource(".a { display: flex; gap: 8px 16px } @media (max-width: 9px) { .b .a { flex-direction: column } }");
     const [sheet = "", margins = ""] = lowered.split("@supports not (appearance: none)");
     assert.match(sheet, /\.a \{ display: flex; grid-gap: 8px 16px \}/);
-    assert.match(margins, /\.a > :not\(\[hidden\]\) ~ :not\(\[hidden\]\) \{ --tz-f: 1; --tz-gx: 16px; --tz-gy: 8px \}/);
-    assert.match(margins, /@media \(max-width: 9px\) \{ \.b \.a > :not\(\[hidden\]\) ~ :not\(\[hidden\]\) \{ --tz-r: 0 \} \}/);
+    assert.match(margins, /\.a > \* \{ --tz-f: 1; --tz-gx: 16px; --tz-gy: 8px \}/);
+    assert.match(margins, /@media \(max-width: 9px\) \{ \.b \.a > \* \{ --tz-r: 0 \} \}/);
+});
+
+test("a margin that differs by direction follows the element's own direction without outranking other rules", () => {
+    const sheet = css(".a { margin: 1px 2px 3px 4px } .b { margin-left: auto } .c { direction: ltr }");
+    assert.match(sheet, /\.a \{[^}]*--tz-ms: calc\(var\(--tz-ltr\) \* 4px \+ \(1 - var\(--tz-ltr\)\) \* 2px\)/);
+    assert.match(sheet, /\.b \{[^}]*--tz-as: var\(--tz-ltr-auto\)/);
+    assert.match(sheet, /\.c \{ direction: ltr;[^}]*--tz-ltr: 1 ?\}/);
+    assert.doesNotMatch(sheet, /\[dir="rtl"\] \.[abc]/);
 });
 
 test("a drawn ::before that takes up room keeps its own margin and gets the gap too", () => {
-    const { css: lowered } = lowerCssSource(".a { display: flex; gap: 7px } .a::before { content: '-'; margin-inline-end: -7px } .b { display: flex; gap: 5px } .b::before { content: ''; position: absolute }");
+    const { css: lowered } = lowerCssSource(".a { display: flex; gap: 7px } .a::before { content: '-'; margin-inline-end: -7px } .b { display: flex; gap: 5px } .b::before { content: ''; position: absolute } .a-chosen::after { content: '+' }");
     assert.match(lowered, /\.a::before \{[^}]*--tz-me: -7px/);
-    assert.match(lowered, /\.a::before \{ -webkit-margin-end: calc\(var\(--tz-me, 0px\) \+ 7px\) !important \}/);
+    assert.match(lowered, /\.a::before, \.a::after \{ --tz-pg: 7px \}/);
+    assert.match(lowered, /\.a::before \{ -webkit-margin-end: calc\(var\(--tz-me, 0px\) \+ var\(--tz-pg, 0px\)\) !important \}/);
+    assert.match(lowered, /\.a-chosen::after \{ -webkit-margin-start: calc\(var\(--tz-me, 0px\) \+ var\(--tz-pg, 0px\)\) !important \}/, "one drawn by another class of the row gets the row's gap");
     assert.doesNotMatch(lowered, /\.b::before \{ -webkit/, "one taken out of the row gets none");
 });
 
+test("what is in a scrolling column keeps its height, which Chromium before 72 takes from a flex box", () => {
+    assert.match(css(".a { display: flex; flex-direction: column; overflow-y: auto }"), /\.a > \* \{ flex-shrink: 0 \}/);
+    assert.match(css(".a { display: flex; flex-direction: column; overflow: hidden auto }"), /\.a > \* \{ flex-shrink: 0 \}/);
+    assert.doesNotMatch(css(".a { display: flex; flex-direction: column; overflow: hidden } .b { display: flex; overflow-x: auto }"), /flex-shrink/);
+});
+
 test("a focused caption moves down only where the enlarged artwork would reach it", () => {
-    const sheet = css(".a { --card-caption-gap: 22px } .b { --card-caption-gap: 12px } .a .c { transform: translateY(max(0px, calc(17px - var(--card-caption-gap)))) }");
-    assert.match(sheet, /\.a \{ --card-caption-gap: 22px ?; --tz-cap: 0 ?\}/);
-    assert.match(sheet, /\.b \{ --card-caption-gap: 12px ?; --tz-cap: 1 ?\}/);
+    const sheet = css(".a { --card-caption-gap: 16px } .b { --card-art-height: calc(390px * var(--s)); --card-caption-gap: 16px } .a .c { transform: translateY(max(0px, calc(17px - var(--card-caption-gap)))) }");
+    assert.match(sheet, /\.a \{ --card-caption-gap: 16px ?; --tz-cap: 0 ?\}/, "1.05 times a row's 312px artwork stays clear of it");
+    assert.match(sheet, /\.b \{[^}]*--card-caption-gap: 16px ?; --tz-cap: 1 ?\}/);
     assert.match(sheet, /translateY\(calc\(var\(--tz-cap\) \* calc\(17px - var\(--card-caption-gap\)\)\)\)/);
 });
 

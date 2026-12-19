@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { installAbortSignalShim, installDateTimeStyleShim, installDomShims, installNumberFormatPartsShim, installResizeObserverShim } from "../../src/compat/tizen5.ts";
+import { installAbortSignalShim, installDateTimeStyleShim, installDomShims, installFocusScrollShim, installNumberFormatPartsShim, installResizeObserverShim } from "../../src/compat/tizen5.ts";
 
 type FormatOptions = Intl.DateTimeFormatOptions;
 
@@ -187,6 +187,38 @@ test("an inert page gives up the remote's focus and refuses it until it is activ
     assert.equal(page.hasAttribute("inert"), false);
     button.focus();
     assert.equal(button.focused, 1);
+});
+
+test("focus with preventScroll stays put on an engine that scrolls anyway, and leaves the app's own scrolling alone", () => {
+    const page = (knows: boolean): { scope: EventTarget & { scrolled: number }; make: () => HTMLElement; install: () => boolean } => {
+        const scope = Object.assign(new EventTarget(), { scrolled: 0 });
+        class Node_ {
+            scrollLeft = 0;
+            scrollTop = 0;
+            parentElement: Node_ | null = null;
+            focus(options?: FocusOptions): void {
+                const held = knows && options?.preventScroll === true;
+                // Chromium scrolls first, then tells the page.
+                if (!held && this.parentElement !== null) this.parentElement.scrollTop = 500;
+                scope.dispatchEvent(new Event("focus"));
+                scope.dispatchEvent(new Event("focusin"));
+            }
+        }
+        const make = (): HTMLElement => Object.assign(new Node_(), { parentElement: Object.assign(new Node_(), { scrollTop: 40 }) }) as unknown as HTMLElement;
+        return { scope, make, install: () => installFocusScrollShim(Object.assign(scope, { HTMLElement: Node_, document: { createElement: () => new Node_() as unknown as HTMLElement } })) };
+    };
+    const old = page(false);
+    assert.equal(old.install(), true);
+    const row = old.make();
+    row.focus({ preventScroll: true });
+    assert.equal(row.parentElement?.scrollTop, 40);
+    row.focus();
+    assert.equal(row.parentElement?.scrollTop, 500, "a plain focus still reveals the element");
+    const own = old.make();
+    old.scope.addEventListener("focusin", () => { if (own.parentElement !== null) own.parentElement.scrollTop = 90; });
+    own.focus({ preventScroll: true });
+    assert.equal(own.parentElement?.scrollTop, 90, "a handler that scrolls on purpose has the last word");
+    assert.equal(page(true).install(), false);
 });
 
 test("decode settles with the image's own load", async () => {

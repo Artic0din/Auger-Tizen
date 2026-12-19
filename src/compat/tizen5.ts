@@ -16,6 +16,7 @@ import "core-js/actual/promise/all-settled.js";
 import "core-js/actual/queue-microtask.js";
 import "abortcontroller-polyfill/dist/polyfill-patch-fetch.js";
 import "@formatjs/intl-locale/polyfill.js";
+import { holdScroll } from "../ui/inlineAxis.ts";
 
 /** The styles src/ asks for: medium and long dates, short times. */
 function writtenOut(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormatOptions {
@@ -140,6 +141,31 @@ export function installDomShims(scope: DomHost): void {
     installInert(scope);
 }
 
+interface FocusHost extends Pick<EventTarget, "addEventListener" | "removeEventListener"> {
+    readonly HTMLElement: { readonly prototype: object };
+    readonly document: { createElement(name: string): HTMLElement };
+}
+
+/** Chromium 63 scrolls to whatever takes focus even when asked not to. */
+export function installFocusScrollShim(scope: FocusHost): boolean {
+    let asked = false;
+    scope.document.createElement("div").focus({ get preventScroll() { asked = true; return true; } });
+    if (asked) return false;
+    const prototype = scope.HTMLElement.prototype as HTMLElement, focus = prototype.focus;
+    prototype.focus = function (this: HTMLElement, options?: FocusOptions): void {
+        if (options?.preventScroll !== true) { focus.call(this, options); return; }
+        const putBack = holdScroll(this);
+        let restored = false;
+        const restore = (): void => { restored = true; putBack(); };
+        // The engine scrolls before it tells anyone, so this runs ahead of the app's own focus handlers, which may scroll on purpose.
+        scope.addEventListener("focus", restore, { capture: true, once: true });
+        focus.call(this, options);
+        scope.removeEventListener("focus", restore, { capture: true });
+        if (!restored) restore();
+    };
+    return true;
+}
+
 /** Chromium before 102 has no `inert`: a page behind a dialog would keep the remote's focus. */
 function installInert(scope: DomHost): void {
     const prototype = scope.HTMLElement.prototype as HTMLElement;
@@ -165,5 +191,6 @@ installNumberFormatPartsShim(Intl.NumberFormat.prototype);
 installAbortSignalShim(AbortSignal, AbortController);
 if (typeof window !== "undefined") {
     installResizeObserverShim(window);
+    installFocusScrollShim(window);
     installDomShims(window);
 }

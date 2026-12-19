@@ -10,10 +10,17 @@ import parser from "postcss-selector-parser";
 type Weight = readonly [ids: number, classes: number, tags: number];
 
 const HEAVIER_CLASS = ":not(.tz-)", HEAVIER_TAG = ":not(tz-)";
-const OWN_DEFAULTS = "--tz-f: 0; --tz-r: 1; --tz-a: 1; --tz-gx: 0px; --tz-gy: 0px; --tz-ms: 0px; --tz-mt: 0px; --tz-as: initial; --tz-at: initial";
-const GAP = "var(--tz-a) * var(--tz-f)";
+/** f: in a flex container, r: it runs along the line, a: in its flow, p: something comes before it, g: its gap, m and a: its own margins. */
+const OWN_DEFAULTS = "--tz-f: 0; --tz-r: 1; --tz-a: 1; --tz-p: 0; --tz-gx: 0px; --tz-gy: 0px; --tz-ms: 0px; --tz-mt: 0px; --tz-as: initial; --tz-at: initial";
+const GAP = "var(--tz-p) * var(--tz-a) * var(--tz-f)";
 const SPACED = `-webkit-margin-start: var(--tz-as, calc(var(--tz-ms) + ${GAP} * var(--tz-r) * var(--tz-gx))) !important; `
     + `margin-top: var(--tz-at, calc(var(--tz-mt) + ${GAP} * (1 - var(--tz-r)) * var(--tz-gy))) !important`;
+/**
+ * Text beside elements is a flex item no selector reaches, so the page script marks the elements after (`tz-at`) and before (`tz-bt`) it.
+ * An `auto` margin has no room for a gap either, so the element before it (`tz-ba`) leaves that one too.
+ */
+const PLACES = `:not([hidden]) ~ *, .tz-at { --tz-p: 1 }
+.tz-bt, .tz-ba { -webkit-margin-end: calc(var(--tz-f) * var(--tz-r) * var(--tz-gx)) !important; margin-bottom: calc(var(--tz-f) * (1 - var(--tz-r)) * var(--tz-gy)) !important }`;
 /** True below Chromium 84, the release that added both flex `gap` and this property without its prefix. */
 const NO_FLEX_GAP = "not (appearance: none)";
 
@@ -164,8 +171,20 @@ const PAIRS: Readonly<Record<string, readonly [string, string]>> = {
 /** Chromium 63 animates a logical margin only under its physical names. */
 const ANIMATED: Readonly<Record<string, string>> = { "scale": "transform", "translate": "transform", "margin-inline-start": "margin-left margin-right", "margin-inline-end": "margin-right margin-left" };
 
-/** The space under a card's artwork, and the least of it that the 1.05 focus enlargement of any card never reaches. */
-const CAPTION_GAP = "--card-caption-gap", CLEAR_CAPTION_GAP = 20;
+/** The space under a card's artwork, and the artwork height of a row that does not name its own. */
+const CAPTION_GAP = "--card-caption-gap", ART_HEIGHT = "--card-art-height", ROW_ART_HEIGHT = "312px";
+/** Whether a focused card's artwork, 1.05 times its size, comes within 8px of the caption, which browse.css then moves down. */
+const captionMoves = (gap: string, art: string): boolean => Number(/(\d+)px/.exec(art)?.[1]) * 0.025 + 8 > Number.parseFloat(gap);
+
+/**
+ * Inter draws each size in its own shape (its `opsz` axis), and Chromium before 79 leaves every size in the smallest one, which is wider.
+ * A size that is not a plain number keeps its parent's shape.
+ */
+function opticalSize(prop: string, value: string): string | undefined {
+    const size = prop === "font-size" ? value : prop === "font" ? /\d+px(?=\/)/.exec(value)?.[0] : undefined;
+    const number = /^([\d.]+)px$/.exec(size ?? "")?.[1] ?? /^calc\([\d.]+px \* var\([\w-]+\)\)$/.exec(size ?? "")?.[0].replace("px", "");
+    return number === undefined || Number(number) === 0 ? undefined : `"opsz" ${number}`;
+}
 
 function lowerValue(declaration: Declaration): string {
     let value = declaration.value;
@@ -184,11 +203,11 @@ function lowerValue(declaration: Declaration): string {
     return value;
 }
 
-/** The margins a child keeps on the two sides a gap may add to. */
+/** The margins a child keeps on the two sides a gap may add to; `rtlStart` where the start side has another one right to left. */
 function ownMargins(prop: string, value: string): { readonly top?: string; readonly start?: string; readonly rtlStart?: string } {
     if (prop === "margin") {
         const [top = "", right = top, , left = right] = split(value, "space");
-        return { top, start: left, ...(left === right ? {} : { rtlStart: right }) };
+        return { top, start: left, rtlStart: right };
     }
     if (prop === "margin-top" || prop === "margin-block-start") return { top: value };
     if (prop === "margin-block") return { top: sides(value)[0] };
@@ -198,24 +217,45 @@ function ownMargins(prop: string, value: string): { readonly top?: string; reado
     return {};
 }
 
-const own = (side: "s" | "t", value: string): (readonly [string, string])[] => value === "auto"
-    ? [[`--tz-a${side}`, "auto"]]
-    : [[`--tz-m${side}`, length(value)], [`--tz-a${side}`, "initial"]];
+/** The direction an element inherits, for a value that depends on it. A selector would do, but it would also outrank the rules around it. */
+const DIRECTIONS = { ltr: "--tz-ltr: 1; --tz-ltr-auto: auto; --tz-rtl-auto: initial", rtl: "--tz-ltr: 0; --tz-ltr-auto: initial; --tz-rtl-auto: auto" } as const;
 
-/** `selector` under a right-to-left ancestor; `back` is a left-to-right part of one. */
-function mirrored(selector: string, back: boolean): string {
-    const root = /^(html|:root)[^\s>+~]*/.exec(selector)?.[0];
-    const rest = root === undefined ? ` ${selector}` : selector.slice(root.length);
-    return `${root ?? ""}[dir="rtl"]${back ? ' [dir="ltr"]' : ""}${rest}`;
+function own(side: "s" | "t", value: string, rtl = value): (readonly [string, string])[] {
+    if (value === "auto" && rtl === "auto") return [[`--tz-a${side}`, "auto"]];
+    const size = (each: string): string => each === "auto" ? "0px" : length(each);
+    return [
+        [`--tz-m${side}`, size(value) === size(rtl) ? size(value) : `calc(var(--tz-ltr) * ${size(value)} + (1 - var(--tz-ltr)) * ${size(rtl)})`],
+        [`--tz-a${side}`, value === "auto" ? "var(--tz-ltr-auto)" : rtl === "auto" ? "var(--tz-rtl-auto)" : "initial"],
+    ];
 }
 
-const classesOf = (selector: string): string[] => /[^\s>+~]*$/.exec(selector.replace(/\([^)]*\)/g, ""))?.[0].match(/\.[\w-]+/g) ?? [];
+/** `selector` with `attribute` on each of its elements in turn. */
+function carrying(selector: string, attribute: string): string[] {
+    const nodes = selectorsOf(selector)[0]?.nodes ?? [];
+    return nodes.flatMap((node, index) => {
+        if (node.type === "combinator" || (index > 0 && nodes[index - 1]?.type !== "combinator")) return [];
+        const [, end] = compoundAround(nodes, index), drawn = nodes.findIndex((each, at) => at >= index && at < end && parser.isPseudoElement(each));
+        const at = drawn === -1 ? end : drawn;
+        return /^(html|:root)$/.test(String(node).trim()) ? [] : [text(nodes.slice(0, at)).trimEnd() + attribute + text(nodes.slice(at))];
+    });
+}
+
+/** `selector` where the nearest `dir` is right to left; `back` is a left-to-right part of a right-to-left page. */
+function mirrored(selector: string, back: boolean): string {
+    const root = /^(html|:root)[^\s>+~]*/.exec(selector)?.[0] ?? "";
+    const under = (each: string): string => `${root}[dir="rtl"]${root === "" ? " " : ""}${each.slice(root.length)}`;
+    if (!back) return [under(selector), ...carrying(selector, '[dir="rtl"]')].join(", ");
+    return [under(`${root}${root === "" ? "" : " "}[dir="ltr"]${root === "" ? " " : ""}${selector.slice(root.length)}`), ...carrying(selector, '[dir="ltr"]').map(under)].join(", ");
+}
+
 const pseudoElement = (selector: string): "before" | "after" | undefined => /::?before$/.test(selector) ? "before" : /::?after$/.test(selector) ? "after" : undefined;
 
 class Lowering {
     readonly page = new PageClasses();
     readonly squares = new Set<string>();
     readonly gapped = new Set<string>();
+    /** What an `auto` margin pushes away from the element before it. */
+    readonly pushed = new Set<string>();
     /** Rules for the children of a container, in the order of the rules for the container itself. */
     readonly #children: { readonly source: Rule; readonly css: string }[] = [];
     constructor(root: Root) {
@@ -252,10 +292,13 @@ class Lowering {
         if (columns !== undefined) set.push(`--tz-gx: ${length(columns)}`);
         if (rows !== undefined) set.push(`--tz-gy: ${length(rows)}`);
         this.#spaced(rule, selectors.map(childOf), set);
+        // Before Chromium 72 a flex box in a column that overflows gives up its height, down to nothing.
+        const scrolls = found.get("overflow-y") ?? split(found.get("overflow") ?? "", "space").at(-1) ?? "";
+        if (direction === "column" && /auto|scroll/.test(scrolls)) rule.after(`\n${selectors.map(childOf).join(", ")} { flex-shrink: 0 }`);
         if (rows !== undefined || columns !== undefined) for (const selector of selectors) this.gapped.add(selector);
         if (!wraps) return;
         // Lines break anywhere, so every child carries the gap after it and the container gives the last one back.
-        this.#spaced(rule, selectors.map(selector => `${selector} > *`), [`-webkit-margin-end: ${length(columns)}`, `margin-bottom: ${length(rows)}`]);
+        this.#spaced(rule, selectors.map(childOf), [`-webkit-margin-end: ${length(columns)} !important`, `margin-bottom: ${length(rows)} !important`]);
         if (!/clip|hidden/.test(found.get("overflow") ?? "")) {
             this.#spaced(rule, selectors, [`-webkit-margin-end: calc(-1 * ${length(columns)})`, `margin-bottom: calc(-1 * ${length(rows)})`]);
         }
@@ -272,13 +315,13 @@ class Lowering {
             const drawn = pseudoElement(selectors[0] ?? "");
             if (drawn !== undefined && node.prop === (drawn === "before" ? "margin-inline-end" : "margin-inline-start")) keep([["--tz-me", length(node.value)]]);
             const margins = drawn === undefined ? ownMargins(node.prop, node.value) : {};
-            if (margins.start !== undefined) keep(own("s", margins.start));
+            if ([margins.start, margins.rtlStart, margins.top].includes("auto")) for (const selector of selectors) this.pushed.add(selector);
+            if (margins.start !== undefined) keep(own("s", margins.start, margins.rtlStart));
             if (margins.top !== undefined) keep(own("t", margins.top));
-            if (margins.rtlStart !== undefined && !rightToLeft) {
-                mirror.rtl.push(...own("s", margins.rtlStart).map(([prop, value]) => `${prop}: ${value}${important}`));
-                mirror.ltr.push(...own("s", margins.start ?? "0px").map(([prop, value]) => `${prop}: ${value}${important}`));
-            }
-            if (node.prop === CAPTION_GAP) keep([["--tz-cap", Number.parseFloat(node.value) >= CLEAR_CAPTION_GAP ? "0" : "1"]]);
+            if (node.prop === "direction" && (node.value === "ltr" || node.value === "rtl")) keep(DIRECTIONS[node.value].split("; ").map(each => each.split(": ") as [string, string]));
+            const shape = opticalSize(node.prop, node.value);
+            if (shape !== undefined) keep([["font-variation-settings", shape]]);
+            if (node.prop === CAPTION_GAP) keep([["--tz-cap", captionMoves(node.value, valueOf(rule, ART_HEIGHT) ?? ROW_ART_HEIGHT) ? "1" : "0"]]);
             if (node.prop === "position" && drawn === undefined) keep([["--tz-a", /^(absolute|fixed)$/.test(node.value) ? "0" : "1"]]);
             if (node.prop === "aspect-ratio") {
                 if (!/^1( \/ 1)?$/.test(node.value)) throw new Error(`Only square boxes keep their shape on Chromium 63: "${node.value}" on ${rule.selector}`);
@@ -306,24 +349,16 @@ class Lowering {
 
     /** A `::before` or `::after` that takes up room is a flex item too, though no selector reaches it as a child. */
     #pseudoElements(root: Root): void {
-        const inFlow = new Map<string, boolean>();
+        const placed = new Set<string>();
         root.walkRules(rule => {
-            for (const selector of rule.selectors.filter(each => pseudoElement(each) !== undefined)) {
-                const position = valueOf(rule, "position");
-                inFlow.set(selector, position === undefined ? inFlow.get(selector) ?? true : !/^(absolute|fixed)$/.test(position));
-            }
-        });
-        const names = { before: new Set<string>(), after: new Set<string>() };
-        for (const [selector, flows] of inFlow) {
-            const pseudo = pseudoElement(selector);
-            if (flows && pseudo !== undefined) for (const name of classesOf(selector.replace(/::?\w+$/, ""))) names[pseudo].add(name);
-        }
-        root.walkRules(rule => {
+            if (/^(absolute|fixed)$/.test(valueOf(rule, "position") ?? "")) for (const selector of rule.selectors) placed.add(selector);
             const gap = valueOf(rule, "grid-column-gap") ?? split(valueOf(rule, "grid-gap") ?? "", "space").at(-1);
-            if (gap === undefined) return;
+            if (gap !== undefined) this.#spaced(rule, rule.selectors.filter(each => !each.includes("::")).flatMap(each => [`${each}::before`, `${each}::after`]), [`--tz-pg: ${length(gap)}`]);
+        });
+        root.walkRules(rule => {
+            if ((valueOf(rule, "content") ?? "none") === "none") return;
             for (const [pseudo, side] of [["before", "end"], ["after", "start"]] as const) {
-                const selectors = rule.selectors.filter(selector => classesOf(selector).some(name => names[pseudo].has(name)));
-                this.#spaced(rule, selectors.map(selector => `${selector}::${pseudo}`), [`-webkit-margin-${side}: calc(var(--tz-me, 0px) + ${length(gap)}) !important`]);
+                this.#spaced(rule, rule.selectors.filter(each => pseudoElement(each) === pseudo && !placed.has(each)), [`-webkit-margin-${side}: calc(var(--tz-me, 0px) + var(--tz-pg, 0px)) !important`]);
             }
         });
     }
@@ -339,12 +374,11 @@ class Lowering {
             }
             return wrapped;
         });
-        return `\n@supports ${NO_FLEX_GAP} {\n${[...this.gapped].map(childOf).join(",\n")} { ${SPACED} }\n${rules.join("\n")}\n}\n`;
+        return `\n@supports ${NO_FLEX_GAP} {\n${PLACES}\n${[...this.gapped].map(childOf).join(",\n")} { ${SPACED} }\n${rules.join("\n")}\n}\n`;
     }
 }
 
-/** Every child but the first: the ones a gap comes before. */
-const childOf = (selector: string): string => `${selector} > :not([hidden]) ~ :not([hidden])`;
+const childOf = (selector: string): string => `${selector} > *`;
 const inKeyframes = (rule: Rule): boolean => rule.parent?.type === "atrule" && /keyframes$/.test((rule.parent as AtRule).name);
 
 function valueOf(rule: Rule, prop: string): string | undefined {
@@ -376,12 +410,13 @@ function lowerDeclaration(node: Declaration): void {
 function pageScript(lowering: Lowering): string {
     const { has, inside } = lowering.page;
     const queried = [...has.flatMap(([where, query]) => [where, query]), ...inside.flat()].join(" ");
-    const attributes = [...new Set(["class", ...[...queried.matchAll(/\[([\w-]+)/g)].map(match => match[1] ?? "")])];
+    const attributes = [...new Set(["class", "dir", "hidden", ...[...queried.matchAll(/\[([\w-]+)/g)].map(match => match[1] ?? "")])];
     return `(function () {
 "use strict";
 var HAS = ${JSON.stringify(has)};
 var INSIDE = ${JSON.stringify(inside)};
 var GAPPED = ${JSON.stringify([...lowering.gapped].join(","))};
+var PUSHED = ${JSON.stringify([...lowering.pushed].join(","))};
 var SQUARE = ${JSON.stringify([...lowering.squares].join(","))};
 var WAIT = 50, last = -WAIT, waiting = false;
 function all(root, selector, run) { for (var i = 0, list = selector ? root.querySelectorAll(selector) : []; i < list.length; i++) run(list[i]); }
@@ -393,12 +428,24 @@ function holds(element, query) {
 function sync() {
     waiting = false;
     last = Date.now();
+    // Focus can move before the observer has been told what was rendered; the last line here drops only this function's own changes.
+    read(observer.takeRecords());
     HAS.forEach(function (rule) { all(document, rule[0], function (element) { mark(element, rule[2], holds(element, rule[1])); }); });
     INSIDE.forEach(function (rule) {
         function fits(element) { mark(element, rule[3], element.matches(rule[1]) && !(rule[2] && element.matches(rule[2]))); }
         all(document, "." + rule[3], fits);
         if (!rule[0] || document.querySelector(rule[0])) all(document, rule[1], fits);
     });
+    var pushing = [];
+    all(document, PUSHED, function (element) {
+        var before = element.previousElementSibling, style;
+        while (before && getComputedStyle(before).display === "none") before = before.previousElementSibling;
+        if (!before || element.hidden || !element.parentNode.matches(GAPPED || ":not(*)")) return;
+        style = getComputedStyle(element);
+        if (/auto/.test(style.getPropertyValue("--tz-as") + style.getPropertyValue("--tz-at"))) pushing.push(before);
+    });
+    all(document, ".tz-ba", function (element) { if (pushing.indexOf(element) < 0) mark(element, "tz-ba", false); });
+    pushing.forEach(function (element) { mark(element, "tz-ba", true); });
     all(document, SQUARE, function (element) {
         var width = element.offsetWidth + "px";
         if (element.offsetWidth > 0 && element.style.height !== width) element.style.height = width;
@@ -413,31 +460,39 @@ function soon() {
     waiting = true;
     requestAnimationFrame(sync);
 }
-// Text beside elements is its own flex item, but no selector can give it a margin until it has an element of its own.
-function wrap(parent) {
-    if (!parent.firstElementChild) return;
-    for (var node = parent.firstChild, next; node; node = next) {
-        next = node.nextSibling;
-        if (node.nodeType !== 3 || !/\\S/.test(node.data)) continue;
-        if (!GAPPED || !parent.matches(GAPPED)) return;
-        parent.insertBefore(document.createElement("tz-text"), node).appendChild(node);
+function isText(node) {
+    while (node && node.nodeType === 3 && !/\\S/.test(node.data)) node = node.nextSibling;
+    return !!node && node.nodeType === 3;
+}
+// Text beside elements is a flex item too: marks the elements it touches, so they leave the gap it cannot.
+function beside(parent) {
+    if (!parent || !parent.firstElementChild) return;
+    var gapped, afterText = false;
+    for (var node = parent.firstChild; node; node = node.nextSibling) {
+        if (node.nodeType === 3) afterText = afterText || /\\S/.test(node.data);
+        if (node.nodeType !== 1) continue;
+        var beforeText = isText(node.nextSibling);
+        if ((afterText || beforeText) && gapped === undefined) gapped = parent.matches(GAPPED || ":not(*)");
+        mark(node, "tz-at", afterText && gapped);
+        mark(node, "tz-bt", beforeText && gapped);
+        afterText = false;
     }
 }
-var observer = new MutationObserver(function (records) {
+function read(records) {
     records.forEach(function (record) {
-        if (record.type !== "childList" || record.addedNodes.length === 0) return;
-        wrap(record.target);
+        beside(record.type === "childList" ? record.target : record.target.parentNode);
         for (var i = 0; i < record.addedNodes.length; i++) {
             if (record.addedNodes[i].nodeType !== 1) continue;
-            wrap(record.addedNodes[i]);
-            all(record.addedNodes[i], "*", wrap);
+            beside(record.addedNodes[i]);
+            all(record.addedNodes[i], "*", beside);
         }
     });
-    soon();
-});
+}
+var observer = new MutationObserver(function (records) { read(records); soon(); });
 observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ${JSON.stringify(attributes)} });
 document.addEventListener("focusin", soon);
 document.addEventListener("focusout", function () { setTimeout(soon, 0); });
+all(document, "*", beside);
 sync();
 })();
 `;
@@ -445,7 +500,7 @@ sync();
 
 export function lowerCssSource(source: string): { readonly css: string; readonly domScript: string } {
     const root = postcss.parse(source), lowering = new Lowering(root);
-    return { css: `* { ${OWN_DEFAULTS} }\ntz-text { letter-spacing: inherit }\n${String(root)}${lowering.spacing()}`, domScript: pageScript(lowering) };
+    return { css: `* { ${OWN_DEFAULTS} }\n:root, [dir="ltr"] { ${DIRECTIONS.ltr} }\n[dir="rtl"] { ${DIRECTIONS.rtl} }\n${String(root)}${lowering.spacing()}`, domScript: pageScript(lowering) };
 }
 
 /** Rewrites `cssFile` in place and writes the script it needs to `scriptFile`. */
