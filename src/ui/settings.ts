@@ -363,7 +363,7 @@ export function mountSettings(root: HTMLElement, session: NativeSession, close: 
         text.style.padding = appearance.backgroundStyle === "box" ? "4px 10px" : "0";
         text.style.borderRadius = "4px";
         preview.style.alignItems = appearance.position === "top" ? "flex-start" : "flex-end";
-        preview.style.paddingBlock = appearance.position === "lower-third" ? "33px" : "12px";
+        preview.style.paddingTop = preview.style.paddingBottom = appearance.position === "lower-third" ? "33px" : "12px";
     };
     const createSubtitlePreview = (appearance: SubtitleAppearance): { readonly preview: HTMLElement; readonly text: HTMLElement } => {
         const preview = el("div", "settings-subtitle-preview");

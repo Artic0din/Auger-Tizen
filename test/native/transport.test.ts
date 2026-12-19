@@ -297,6 +297,64 @@ test("leaving, the size limit and a refused answer are not cuts", async () => {
     assert.ok(!((await refused) instanceof SubtitleTruncated));
 });
 
+/** A stream the request's abort cannot reach once headers arrive, which is how the Tizen 5.0 bundle's fetch behaves. */
+function deafStream(head = ""): { fetch: (url: string, init: RequestInit) => Promise<Response>; cancelled: () => boolean } {
+    let cancelled = false;
+    return {
+        fetch: async () => new Response(new ReadableStream<Uint8Array>({
+            start(controller) { if (head !== "") controller.enqueue(new TextEncoder().encode(head)); },
+            cancel() { cancelled = true; },
+        }), { status: 200 }),
+        cancelled: () => cancelled,
+    };
+}
+
+test("leaving a stalled playlist check ends it even when fetch ignores the abort after headers", async () => {
+    const { clock, http } = setup();
+    const stalled = deafStream("#EXTM3U\n");
+    const leave = new AbortController();
+    const pending = new NativeHttp(http.base, device, stalled.fetch, clock).playlistHeads(`${http.base.baseUrl}/api/v2/stream/s?st=1`, leave.signal).then(() => undefined, (error: unknown) => error);
+    await clock.advance(10);
+    leave.abort();
+    assert.ok(await pending instanceof Error, "a half-read playlist is unknown, not a verdict");
+    assert.equal(stalled.cancelled(), true);
+});
+
+test("a stalled playlist check gives up after 5 s even when fetch ignores the abort after headers", async () => {
+    const { clock, http } = setup();
+    const stalled = deafStream("#EXTM3U\n");
+    let settled = false;
+    const pending = new NativeHttp(http.base, device, stalled.fetch, clock).playlistHeads(`${http.base.baseUrl}/api/v2/stream/s?st=1`, new AbortController().signal).then(() => undefined, (error: unknown) => error).finally(() => { settled = true; });
+    await clock.advance(4999);
+    assert.equal(settled, false);
+    await clock.advance(1);
+    assert.ok(await pending instanceof Error);
+    assert.equal(stalled.cancelled(), true);
+});
+
+test("leaving a subtitle ends its download even when fetch ignores the abort after headers", async () => {
+    const { clock, http } = setup();
+    const stalled = deafStream("WEBVTT\n\n");
+    const leave = new AbortController();
+    const pending = new NativeHttp(http.base, device, stalled.fetch, clock).subtitleText(`${http.base.baseUrl}/api/v2/stream/s/subtitles/9.vtt`, leave.signal).then(() => undefined, (error: unknown) => error);
+    await clock.advance(10);
+    leave.abort();
+    const failure = await pending;
+    assert.ok(failure instanceof ApiError && failure.aborted);
+    assert.equal(stalled.cancelled(), true);
+});
+
+test("a quiet subtitle download counts as cut after 60 s even when fetch ignores the abort after headers", async () => {
+    const { clock, http } = setup();
+    const stalled = deafStream("WEBVTT\n\n");
+    const pending = new NativeHttp(http.base, device, stalled.fetch, clock).subtitleText(`${http.base.baseUrl}/api/v2/stream/s/subtitles/9.vtt`, new AbortController().signal).then(() => undefined, (error: unknown) => error);
+    await clock.advance(60000);
+    const failure = await pending;
+    assert.ok(failure instanceof SubtitleTruncated);
+    assert.equal(failure.text, "WEBVTT\n\n");
+    assert.equal(stalled.cancelled(), true);
+});
+
 test("a playlist check reads only the head, stays on permitted origins and sends no headers (#650)", async () => {
     const { clock, http } = setup();
     let pulled = 0;

@@ -110,6 +110,14 @@ export class SubtitleTruncated extends Error {
     }
 }
 
+/** Ends a body read when `signal` aborts. The Tizen 5.0 bundle's fetch stops listening once headers arrive, so there only the reader can be stopped. */
+function cancelOnAbort(reader: ReadableStreamDefaultReader<Uint8Array>, signal: AbortSignal): () => void {
+    const stop = (): void => { void reader.cancel().catch(() => undefined); };
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) stop();
+    return () => signal.removeEventListener("abort", stop);
+}
+
 export class NativeHttp {
     /**
      * The first 64 KiB of an HLS playlist and, when it is a master, of the first variant it lists, read the way AVPlay will read them
@@ -150,13 +158,21 @@ export class NativeHttp {
         const response = await this.fetch(address.href, { signal, credentials: "omit", redirect: "error", cache: "no-store" });
         if (!response.ok || response.body === null) throw new Error("Playlist read failed");
         const reader = response.body.getReader();
+        const release = cancelOnAbort(reader, signal);
         const decoder = new TextDecoder();
         let text = "";
-        for (let bytes = 0; bytes < PLAYLIST_HEAD_BYTES;) {
-            const chunk = await reader.read();
-            if (chunk.done) break;
-            bytes += chunk.value.byteLength;
-            text += decoder.decode(chunk.value, { stream: true });
+        try {
+            for (let bytes = 0; bytes < PLAYLIST_HEAD_BYTES;) {
+                const chunk = await reader.read();
+                if (chunk.done) {
+                    if (signal.aborted) throw new Error("Playlist read aborted");
+                    break;
+                }
+                bytes += chunk.value.byteLength;
+                text += decoder.decode(chunk.value, { stream: true });
+            }
+        } finally {
+            release();
         }
         await reader.cancel().catch(() => undefined);
         return text + decoder.decode();
@@ -171,6 +187,7 @@ export class NativeHttp {
         signal.addEventListener("abort", cancel, { once: true });
         if (signal.aborted) cancel();
         let timeout = this.clock.schedule(cancel, SUBTITLE_IDLE_TIMEOUT_MS);
+        let release = (): void => undefined;
         const heard = (): void => {
             timeout();
             timeout = this.clock.schedule(cancel, SUBTITLE_IDLE_TIMEOUT_MS);
@@ -184,6 +201,7 @@ export class NativeHttp {
             if (Number(response.headers.get("Content-Length")) > SUBTITLE_MAX_BYTES) throw new Error("Subtitle file too large");
             if (response.body === null) return "";
             const reader = response.body.getReader();
+            release = cancelOnAbort(reader, abort.signal);
             const decoder = new TextDecoder();
             let text = "";
             let bytes = 0;
@@ -196,7 +214,11 @@ export class NativeHttp {
                     if (signal.aborted) throw error;
                     throw new SubtitleTruncated(text + decoder.decode());
                 }
-                if (chunk.done) return text + decoder.decode();
+                if (chunk.done) {
+                    if (signal.aborted) throw abortedError();
+                    if (abort.signal.aborted) throw new SubtitleTruncated(text + decoder.decode());
+                    return text + decoder.decode();
+                }
                 bytes += chunk.value.byteLength;
                 if (bytes > SUBTITLE_MAX_BYTES) {
                     cancel();
@@ -206,6 +228,7 @@ export class NativeHttp {
             }
         } finally {
             timeout();
+            release();
             signal.removeEventListener("abort", cancel);
         }
     }
