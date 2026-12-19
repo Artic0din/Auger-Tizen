@@ -22,6 +22,17 @@ interface Fixture {
 
 const RING_2 = "rgb(255, 255, 255) 0px 0px 0px 2px inset";
 const FIXTURES: readonly Fixture[] = [
+    { name: "Watch Party button", html: '<div class="browse"><div class="watch-party-ui"><button class="watch-party-button" data-focus-target></button></div></div>', on: "none" },
+    { name: "Watch Party code", html: '<div class="browse"><div class="watch-party-ui"><button class="watch-party-button watch-party-code-pill" data-focus-target></button></div></div>', on: "none" },
+    { name: "Watch Party option", html: '<div class="browse"><div class="watch-party-sheet"><button class="watch-party-option" data-focus-target></button></div></div>', on: "none" },
+    { name: "sign-in field", html: '<div class="signin"><div class="marquee-field" data-measure><input data-focus-target></div></div>', on: "none" },
+    { name: "sign-in action", html: '<div class="signin signin-auth"><button class="marquee-button" data-focus-target></button></div>', on: "none" },
+    { name: "Profile face", html: '<div class="signin profile-picker"><button class="profile-tile" data-focus-target><span class="profile-face" data-measure></span></button></div>', on: "none" },
+    { name: "Profile footer", html: '<div class="signin"><div class="profile-footer"><button class="signin-button" data-focus-target></button></div></div>', on: "none" },
+    { name: "Profile preset", html: '<div class="signin"><button class="profile-preset" data-focus-target></button></div>', on: "none" },
+    { name: "Profile submit", html: '<div class="signin profile-editor"><button data-focus="create-submit" data-focus-target></button></div>', on: "none" },
+    { name: "confirmation", html: '<div class="confirm-dialog"><div class="skyline-confirm-actions"><button data-focus-target></button></div></div>', on: "none" },
+    { name: "menu confirmation", html: '<div class="skyline-selector" data-confirmation><button class="browse-button" data-focus-target></button></div>', on: "none" },
     { name: "account card", html: '<div class="accounts-screen"><div class="accounts-pane"><button class="account-card" data-focus-target></button></div></div>', on: "none" },
     { name: "account settings", html: '<div class="accounts-settings"><button data-focus-target></button></div>', on: "none" },
     { name: "Details cast card art", html: '<div class="browse"><div class="details-people"><button class="details-person" data-focus-target><span class="browse-art" data-measure></span></button></div></div>', on: "none" },
@@ -91,9 +102,11 @@ test("Performance Mode keeps focus scale, spinners and player motion while stopp
             document.body.insertAdjacentHTML("beforeend", `
                 <div class="browse">
                     <button class="browse-card"><span class="browse-art"></span><span class="browse-card-title">Title</span></button>
+                    <div class="signin-shake"></div>
                     <div class="skyline-selector"></div><div class="requests-loading-spinner"></div>
                     <div class="browse-nav"><button class="skyline-profile"></button></div>
                 </div>
+                <div class="signin"><div class="signin-shake"></div></div>
                 <div class="player"><div class="player-error"></div></div>`);
             document.querySelector<HTMLElement>(".browse-card")?.focus();
         });
@@ -103,6 +116,7 @@ test("Performance Mode keeps focus scale, spinners and player motion while stopp
             return {
                 transition: style(".skyline-profile").transitionDuration,
                 animation: style(".skyline-selector").animationName,
+                shakes: Array.from(document.querySelectorAll(".signin-shake"), node => getComputedStyle(node).animationName),
                 spinner: style(".requests-loading-spinner").animationName,
                 player: style(".player-error").transitionDuration,
                 scale: new DOMMatrix(style(".browse-art").transform).a,
@@ -113,8 +127,9 @@ test("Performance Mode keeps focus scale, spinners and player motion while stopp
         assert.notEqual(off.transition, "0s");
         assert.notEqual(off.animation, "none");
         assert.notEqual(off.glow, "none");
+        assert.deepEqual(off.shakes, ["signin-shake", "signin-shake"]);
         assert.deepEqual(await read(true), {
-            transition: "0s", animation: "none", spinner: "search-spin", player: "0.12s", scale: 1.05, glow: "none",
+            transition: "0s", animation: "none", shakes: ["none", "none"], spinner: "search-spin", player: "0.12s", scale: 1.05, glow: "none",
         });
         await tv.page.emulateMedia({ reducedMotion: "reduce" });
         assert.equal((await read(false)).scale, 1);
