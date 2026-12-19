@@ -105,6 +105,38 @@ export function installAbortSignalShim(signal: typeof AbortSignal | undefined, C
     return true;
 }
 
+/** The abort polyfill stops listening once an answer's headers arrive, so a body that stalls would never time out. This ends it, and its download. */
+export function installBodyAbortShim(scope: { fetch: typeof fetch }): void {
+    const load = scope.fetch;
+    scope.fetch = async (input, init) => {
+        const signal = init?.signal; // Read first: the polyfill deletes it.
+        const answer = await load(input, init);
+        if (!signal || answer.body === null || [204, 205, 304].includes(answer.status)) return answer;
+        const reader = answer.body.getReader();
+        let release = (): void => undefined;
+        const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+                const stop = (): void => {
+                    controller.error(new DOMException("The operation was aborted", "AbortError"));
+                    void reader.cancel().catch(() => undefined);
+                };
+                signal.addEventListener("abort", stop, { once: true });
+                release = () => signal.removeEventListener("abort", stop);
+                if (signal.aborted) stop();
+            },
+            async pull(controller) {
+                const { done, value } = await reader.read();
+                if (signal.aborted) return;
+                if (!done) { controller.enqueue(value); return; }
+                release();
+                controller.close();
+            },
+            cancel(reason) { release(); return reader.cancel(reason); },
+        }, { highWaterMark: 0 });
+        return new Response(body, answer);
+    };
+}
+
 interface DomHost {
     readonly document: { readonly activeElement: unknown };
     readonly Element: { readonly prototype: object };
@@ -190,6 +222,8 @@ installDateTimeStyleShim(Intl);
 installNumberFormatPartsShim(Intl.NumberFormat.prototype);
 installAbortSignalShim(AbortSignal, AbortController);
 if (typeof window !== "undefined") {
+    // Chromium 66 brought abortable requests, and with them this property.
+    if (!("signal" in Request.prototype)) installBodyAbortShim(window);
     installResizeObserverShim(window);
     installFocusScrollShim(window);
     installDomShims(window);

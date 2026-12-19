@@ -33,6 +33,7 @@ async function ageEngine(page: Page): Promise<void> {
         drop(Element.prototype, "replaceChildren", "toggleAttribute");
         drop(HTMLImageElement.prototype, "decode");
         drop(window, "ResizeObserver", "AbortController", "AbortSignal", "queueMicrotask", "structuredClone");
+        drop(Request.prototype, "signal");
         const supports = CSS.supports.bind(CSS);
         CSS.supports = (...query: [string] | [string, string]) => !String(query[0]).startsWith("selector(") && (supports as (...each: string[]) => boolean)(...query);
         // Chromium 63 ignores the two styles and prints its default numeric date.
@@ -120,6 +121,12 @@ test("an older TV loads only the lowered bundle and signs in, opens Details and 
     try {
         await signIn(tv);
         assert.deepEqual(bundleReads(tv), LEGACY);
+        assert.equal(await tv.page.evaluate(async () => {
+            const abort = new AbortController();
+            const answer = await window.fetch("index.html", { signal: abort.signal });
+            abort.abort();
+            return answer.text().then(() => "read", () => "ended");
+        }), "ended", "a request can still time out once its headers are here");
         await openDetails(tv);
         assert.notEqual(await tv.page.locator('[class*="tz-has-"]').count(), 0, "the page script stands in for :has()");
         await play(tv);

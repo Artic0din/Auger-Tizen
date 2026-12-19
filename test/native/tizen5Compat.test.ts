@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { installAbortSignalShim, installDateTimeStyleShim, installDomShims, installFocusScrollShim, installNumberFormatPartsShim, installResizeObserverShim } from "../../src/compat/tizen5.ts";
+import { installAbortSignalShim, installBodyAbortShim, installDateTimeStyleShim, installDomShims, installFocusScrollShim, installNumberFormatPartsShim, installResizeObserverShim } from "../../src/compat/tizen5.ts";
 
 type FormatOptions = Intl.DateTimeFormatOptions;
 
@@ -148,6 +148,53 @@ function oldPage(): { make: () => FakeElement & Shimmed; image: new () => FakeEl
     assert.equal(typeof Reflect.get(Fragment_.prototype, "replaceChildren"), "function", "fragments too");
     return { make: () => new Element_() as Element_ & Shimmed, image: Image_ as never, active: node => { document.activeElement = node; } };
 }
+
+/** Chromium 63 under the abort polyfill: the answer's headers arrive, its body stalls, and an abort then goes unheard. */
+function stalledFetch(chunk?: string): { scope: { fetch: typeof fetch }; cancelled: () => boolean } {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+        start(controller) { if (chunk !== undefined) controller.enqueue(new TextEncoder().encode(chunk)); },
+        cancel() { cancelled = true; },
+    });
+    return { scope: { fetch: async () => new Response(body, { status: 206, headers: { ETag: "one" } }) }, cancelled: () => cancelled };
+}
+
+test("an abort ends a body that stalls after its headers, however it is read", async () => {
+    const reads: ((answer: Response) => Promise<unknown>)[] = [answer => answer.text(), answer => answer.json(), answer => answer.blob(), async answer => {
+        const reader = answer.body!.getReader();
+        assert.equal(new TextDecoder().decode((await reader.read()).value), "part");
+        return reader.read();
+    }];
+    for (const read of reads) {
+        const { scope, cancelled } = stalledFetch("part");
+        installBodyAbortShim(scope);
+        const abort = new AbortController();
+        const answer = await scope.fetch("/stalled", { signal: abort.signal });
+        assert.equal(answer.status, 206);
+        assert.equal(answer.headers.get("ETag"), "one");
+        const reading = read(answer);
+        await delay(5);
+        abort.abort();
+        await assert.rejects(Promise.race([reading, delay(500)]), { name: "AbortError" });
+        assert.equal(cancelled(), true, "the download stops too");
+    }
+});
+
+test("a body nobody aborts arrives whole, an empty answer stays empty, and a reader can still cancel", async () => {
+    const scope: { fetch: typeof fetch } = { fetch: async () => new Response("whole", { status: 404 }) };
+    installBodyAbortShim(scope);
+    const signal = new AbortController().signal;
+    const answer = await scope.fetch("/", { signal });
+    assert.equal(answer.ok, false);
+    assert.equal(await answer.text(), "whole");
+    const empty: { fetch: typeof fetch } = { fetch: async () => new Response(null, { status: 204 }) };
+    installBodyAbortShim(empty);
+    assert.equal((await empty.fetch("/", { signal })).status, 204);
+    const stalled = stalledFetch();
+    installBodyAbortShim(stalled.scope);
+    await (await stalled.scope.fetch("/", { signal })).body!.cancel();
+    assert.equal(stalled.cancelled(), true);
+});
 
 test("replaceChildren swaps every child for the given ones", () => {
     const { make } = oldPage();
