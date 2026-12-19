@@ -245,6 +245,12 @@ function shrinkOnLoad(image: HTMLImageElement, box: HTMLElement, src: string): v
         const size = pending !== downscaling || !performanceMode() || shrinking || unshrinkable.has(src) ? undefined : drawnSize(image, box);
         if (size === undefined) { void image.decode().then(loaded, loaded); return; }
         shrinking = true;
+        // A second card may have finished the copy while this lazy image waited off screen.
+        const cached = downscaledCopies.get(src);
+        if (cached !== undefined && cached.width >= size.width) {
+            image.src = cached.copy;
+            return;
+        }
         // A slow read shows the original rather than leaving the card blank until the read times out.
         const reveal = window.setTimeout(() => { void image.decode().then(loaded, loaded); }, DOWNSCALE_GRACE_MS);
         void downscaledArtwork(src, size).then(small => {
